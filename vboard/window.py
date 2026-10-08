@@ -2103,8 +2103,11 @@ class VirtualKeyboard(Gtk.Window):
 
     def create_row(self, grid, row_index, keys):
         col = 0
-
+        widths = self.get_layout_config().get("key_widths") or KEY_WIDTHS
         for key_event in keys:
+            if key_event == " ":
+                col += widths.get(key_event, 2)
+                continue
             button = Gtk.Button(label=self.get_button_label(key_event))
             button.add_events(
                 Gdk.EventMask.BUTTON_PRESS_MASK
@@ -2118,19 +2121,20 @@ class VirtualKeyboard(Gtk.Window):
             if key_event in self.modifiers:
                 self.modifier_buttons[key_event] = button
 
-            width = KEY_WIDTHS.get(key_event, 2)
+            width = widths.get(key_event, 2)
 
             grid.attach(button, col, row_index, width, 1)
             col += width
 
     def get_button_label(self, key_event):
+        key_labels = self.get_active_key_labels()
+
         if key_event == "CapsLock":
-            return "Caps"
+            return key_labels.get("CapsLock", "Caps")
 
         if key_event in MODIFIER_KEYS:
-            return key_event[:-2]
+            return key_labels.get(key_event, key_event[:-2])
 
-        key_labels = self.get_active_key_labels()
         shifted_map = self.get_active_shifted_map()
         shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
         key_label = key_labels.get(key_event, key_event)

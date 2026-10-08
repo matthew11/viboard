@@ -62,6 +62,7 @@ class UInputBackend(InputBackend):
             "[": uinput.KEY_LEFTBRACE,
             "]": uinput.KEY_RIGHTBRACE,
             "Enter": uinput.KEY_ENTER,
+            "Enter2": uinput.KEY_ENTER,
             "Ctrl_L": uinput.KEY_LEFTCTRL,
             "Ctrl_R": uinput.KEY_RIGHTCTRL,
             "A": uinput.KEY_A,
