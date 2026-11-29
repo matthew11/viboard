@@ -222,6 +222,8 @@ User layouts can be added or overridden in:
 
 Each layout file defines an `id`, display `label`, `rows`, optional key `labels`, and optional `shifted` output. To customize a packaged layout, copy its JSON file into `~/.config/vboard/layouts/`, edit it, and restart vboard.
 
+Every layout can also declare a `key_map` that maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic event names (`KEY_F13`, `BTN_SOUTH`). The backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
+
 ## Troubleshooting
 
 ### Input does not work
