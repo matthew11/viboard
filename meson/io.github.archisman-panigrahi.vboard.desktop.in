@@ -7,5 +7,6 @@ Exec=@VBOARD_EXEC@
 Icon=io.github.archisman-panigrahi.vboard
 Terminal=false
 X-KDE-Wayland-VirtualKeyboard=true
+X-KDE-Wayland-Interfaces=kde_lockscreen_overlay_v1
 Categories=Utility;Accessibility;
 StartupNotify=true

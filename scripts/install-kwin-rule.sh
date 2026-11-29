@@ -7,6 +7,7 @@ DEFAULT_SCOPE="${VBOARD_INSTALL_SCOPE:-auto}"
 SCOPE="$DEFAULT_SCOPE"
 SYSTEM_PREFIX="${VBOARD_PREFIX:-/usr/local}"
 SYSTEM_CONFIG_FILE="/etc/xdg/kwinrulesrc"
+USER_CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"
 
 for arg in "$@"; do
     case "$arg" in
@@ -38,7 +39,7 @@ fi
 if [[ "$SCOPE" == "system" ]]; then
     CONFIG_FILE="$SYSTEM_CONFIG_FILE"
 else
-    CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"
+    CONFIG_FILE="$USER_CONFIG_FILE"
 fi
 
 reload_kwin_rules() {
@@ -86,15 +87,17 @@ for option in list(config.options(rule_name)):
 for legacy_key in ("title", "titlematch"):
     config.remove_option(rule_name, legacy_key)
 
+geometry_keys = ("position", "positionrule", "size", "sizerule")
+for key in geometry_keys:
+    config.remove_option(rule_name, key)
+
 # KWin stores the application-identity matcher under the historical wmclass keys.
 values = {
-    "Description": "vboard always on top, no focus, remember position",
+    "Description": "vboard always on top, no focus",
     "Enabled": "true",
     "wmclass": app_id,
     "wmclassmatch": "1",
     "wmclasscomplete": "false",
-    "position": "0,0",
-    "positionrule": "4",
     "above": "true",
     "aboverule": "2",
     "acceptfocus": "false",
@@ -116,6 +119,31 @@ config.set("General", "count", str(len(rules)))
 
 with open(config_file, "w", encoding="utf-8") as handle:
     config.write(handle)
+PY
+
+python3 - "$USER_CONFIG_FILE" "$SYSTEM_CONFIG_FILE" "$RULE_NAME" <<'PY'
+import configparser
+import os
+import sys
+
+rule_name = sys.argv[3]
+geometry_keys = ("position", "positionrule", "size", "sizerule")
+
+for config_file in dict.fromkeys(sys.argv[1:3]):
+    if not os.path.exists(config_file) or not os.access(config_file, os.W_OK):
+        continue
+    config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
+    config.optionxform = str
+    config.read(config_file)
+    if not config.has_section(rule_name):
+        continue
+    changed = False
+    for key in geometry_keys:
+        if config.remove_option(rule_name, key):
+            changed = True
+    if changed:
+        with open(config_file, "w", encoding="utf-8") as handle:
+            config.write(handle)
 PY
 
 reload_kwin_rules

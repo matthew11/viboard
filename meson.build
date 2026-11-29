@@ -36,6 +36,7 @@ install_data(
     'vboard/gtk.py',
     'vboard/input_backends.py',
     'vboard/layouts.py',
+    'vboard/plasma_overlay.py',
     'vboard/suggestions.py',
     'vboard/window.py',
   ),
@@ -62,7 +63,10 @@ install_data(
 )
 
 desktop_conf = configuration_data()
-desktop_conf.set('VBOARD_EXEC', 'vboard')
+desktop_conf.set(
+  'VBOARD_EXEC',
+  join_paths(get_option('prefix'), get_option('bindir'), 'vboard'),
+)
 configured_desktop = configure_file(
   input: 'meson/io.github.archisman-panigrahi.vboard.desktop.in',
   output: 'io.github.archisman-panigrahi.vboard.desktop',

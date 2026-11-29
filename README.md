@@ -32,6 +32,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Tray icon support**: Keeps vboard running in the background and you can quickly reopen it when needed
 - **uinput input backend**: Injects keys through Linux `uinput`
+- **KDE Plasma lock-screen support**: On Plasma Wayland, vboard can appear above the lock screen (active session only, not SDDM)
 
 Implementation notes for gesture typing are documented in [GESTURE_TYPING.md](./GESTURE_TYPING.md).
 
@@ -83,7 +84,7 @@ For Debian/Ubuntu, Fedora, Arch, and other distributions, install the dependenci
 
 **For Debian/Ubuntu-based distributions:**
 ```bash
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-uinput gir1.2-ayatanaappindicator3-0.1 meson ninja-build --no-install-recommends
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-uinput gir1.2-ayatanaappindicator3-0.1 libgtk-layer-shell0 meson ninja-build --no-install-recommends
 ```
 Optional for word suggestions:
 ```bash
@@ -92,7 +93,7 @@ sudo apt install hunspell-en-us
 
 **For Fedora-based distributions:**
 ```bash
-sudo dnf install python3-gobject python3-cairo gtk3 python3-uinput python3-setuptools libappindicator-gtk3 meson ninja-build
+sudo dnf install python3-gobject python3-cairo gtk3 python3-uinput python3-setuptools libappindicator-gtk3 gtk-layer-shell meson ninja-build
 ```
 Optional for word suggestions:
 ```bash
@@ -106,7 +107,7 @@ sudo ln -sf /usr/bin/qdbus-qt6 /usr/local/bin/qdbus6
 
 **For Arch-based distributions:**
 ```bash
-sudo pacman -S python-gobject gtk3 python-uinput python-cairo libayatana-appindicator meson ninja
+sudo pacman -S python-gobject gtk3 python-uinput python-cairo libayatana-appindicator gtk-layer-shell meson ninja
 ```
 Optional for word suggestions:
 ```bash
@@ -165,6 +166,15 @@ sudo meson compile -C builddir uninstall-local
 ### KDE Plasma: enable vboard as the default on-screen keyboard
 
 After installation, open **System Settings**, search for **Virtual Keyboard**, and select **Vboard**.
+
+The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets vboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes vboard completely so KWin can launch it again from the lock screen.
+ Closing it also clears KWin's OSK active state and destroys both vboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked.
+ Log out and back in after installing/updating the desktop entry. This does not apply to the SDDM login screen.
+
+On Plasma 6.6, vboard also asks KWin to activate the virtual keyboard when the screen locks. If the mouse-driven lock screen keyboard button still does not show the keyboard, set `KWIN_IM_SHOW_ALWAYS=1` in the KWin session environment and restart Plasma. Restart any already running vboard instance after updating, so the lock screen monitor is active.
+
+For a development-only setup, remove the distro package with `sudo apt purge vboard` so `/usr/bin/vboard` and the system desktop entry cannot take over. Then run `bash scripts/install-dev-desktop.sh`: it compiles a small launcher that ignores KWin's restricted `WAYLAND_SOCKET` and reconnects to the normal display, installs a user-level desktop entry and icon pointing at the source tree, and sets that entry as the Plasma Wayland input method.
+ Use `--no-set-default` to install the entry without changing the input method.
 
 ## Usage
 When launched, vboard presents a compact keyboard with a minimal interface. The keyboard includes:

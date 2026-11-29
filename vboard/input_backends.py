@@ -33,7 +33,8 @@ class UInputBackend(InputBackend):
             raise RuntimeError("python-uinput is not installed")
 
         less_key = self._uinput_key("KEY_LESS", "KEY_102ND", required=False)
-        self.key_map = {
+        self.key_map = {k[4:].capitalize(): v for k, v in sorted(uinput.__dict__.items()) if k.startswith("KEY_")}
+        self.key_map.update({
             "Esc": uinput.KEY_ESC,
             "1": uinput.KEY_1,
             "2": uinput.KEY_2,
@@ -100,7 +101,7 @@ class UInputBackend(InputBackend):
             "↑": uinput.KEY_UP,
             "Super_L": uinput.KEY_LEFTMETA,
             "Super_R": uinput.KEY_RIGHTMETA,
-        }
+        })
         if less_key is not None:
             self.key_map["<"] = less_key
         self.modifier_order = list(MODIFIER_KEYS)

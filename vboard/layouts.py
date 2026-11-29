@@ -79,7 +79,7 @@ def validate_keyboard_layout(layout, path):
             if not isinstance(key, str) or not key:
                 raise ValueError("each key must be a non-empty string")
 
-    for field in ("labels", "shifted"):
+    for field in (b"shifted"):
         if field not in layout:
             continue
         if not isinstance(layout[field], dict):

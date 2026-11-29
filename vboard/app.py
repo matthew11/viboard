@@ -3,6 +3,7 @@ import sys
 from .constants import APP_DISPLAY_NAME, APP_ID
 from .environment import install_kwin_rule_if_needed
 from .gtk import Gio, GLib, Gtk
+from .plasma_overlay import PlasmaLockscreenOverlay
 from .window import BUG_REPORT_URL, VirtualKeyboard
 
 
@@ -15,6 +16,12 @@ Options:
 Report bugs: {BUG_REPORT_URL}
 """
 
+SCREENSAVER_NAME = "org.freedesktop.ScreenSaver"
+SCREENSAVER_PATH = "/ScreenSaver"
+KWIN_NAME = "org.kde.KWin"
+KWIN_VIRTUAL_KEYBOARD_PATH = "/VirtualKeyboard"
+KWIN_VIRTUAL_KEYBOARD_INTERFACE = "org.kde.kwin.VirtualKeyboard"
+
 
 class VboardApplication(Gtk.Application):
     def __init__(self):
@@ -23,33 +30,304 @@ class VboardApplication(Gtk.Application):
             flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
         )
         self.window = None
+        self.lockscreen_window = None
+        self.plasma_overlay = None
+        self._screen_locked = False
+        self._normal_visibility_before_lock = False
+        self._dbus_connection = None
+        self._screensaver_signal_id = None
+        self._kwin_signal_id = None
+        self._ignore_kwin_active_until = 0
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
         GLib.set_prgname(APP_ID)
         GLib.set_application_name(APP_DISPLAY_NAME)
+        self.plasma_overlay = PlasmaLockscreenOverlay.detect()
+        close_action = Gio.SimpleAction.new("close-lockscreen", None)
+        close_action.connect("activate", lambda *_: self.on_lockscreen_close())
+        self.add_action(close_action)
+        self.setup_lock_monitoring()
 
-    def ensure_window(self):
+    def do_shutdown(self):
+        connection = self._dbus_connection
+        if connection is not None:
+            if self._screensaver_signal_id is not None:
+                connection.signal_unsubscribe(self._screensaver_signal_id)
+            if self._kwin_signal_id is not None:
+                connection.signal_unsubscribe(self._kwin_signal_id)
+        Gtk.Application.do_shutdown(self)
+
+    def setup_lock_monitoring(self):
+        try:
+            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error:
+            return
+        self._dbus_connection = connection
+
+        try:
+            result = connection.call_sync(
+                SCREENSAVER_NAME,
+                SCREENSAVER_PATH,
+                SCREENSAVER_NAME,
+                "GetActive",
+                None,
+                GLib.VariantType.new("(b)"),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            locked = bool(result.unpack()[0])
+            self.set_screen_locked(locked)
+            if not locked:
+                self.deactivate_osk()
+        except GLib.Error:
+            self.set_screen_locked(False)
+            self.deactivate_osk()
+
+        try:
+            self._screensaver_signal_id = connection.signal_subscribe(
+                SCREENSAVER_NAME,
+                SCREENSAVER_NAME,
+                "ActiveChanged",
+                SCREENSAVER_PATH,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                self.on_screensaver_active_changed,
+                None,
+            )
+        except GLib.Error:
+            self._screensaver_signal_id = None
+
+        try:
+            self._kwin_signal_id = connection.signal_subscribe(
+                KWIN_NAME,
+                KWIN_VIRTUAL_KEYBOARD_INTERFACE,
+                "activeChanged",
+                KWIN_VIRTUAL_KEYBOARD_PATH,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                self.on_kwin_virtual_keyboard_active_changed,
+                None,
+            )
+        except GLib.Error:
+            self._kwin_signal_id = None
+
+    def on_screensaver_active_changed(
+        self, connection, sender, path, interface, signal, parameters, user_data
+    ):
+        self.set_screen_locked(bool(parameters.unpack()[0]))
+
+    def on_kwin_virtual_keyboard_active_changed(
+        self, connection, sender, path, interface, signal, parameters, user_data
+    ):
+        if not self._screen_locked or self._ignoring_kwin_active():
+            return
+        values = parameters.unpack()
+        if values:
+            if bool(values[0]):
+                self.show_lockscreen_overlay()
+            return
+        connection.call(
+            KWIN_NAME,
+            KWIN_VIRTUAL_KEYBOARD_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", (KWIN_VIRTUAL_KEYBOARD_INTERFACE, "active")),
+            GLib.VariantType.new("(v)"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+            self.on_kwin_active_property,
+            None,
+        )
+
+    def on_kwin_active_property(self, connection, result, user_data):
+        try:
+            value = connection.call_finish(result).unpack()[0]
+            active = bool(value.unpack())
+        except (GLib.Error, ValueError, IndexError, AttributeError):
+            return
+        if active and self._screen_locked and not self._ignoring_kwin_active():
+            self.show_lockscreen_overlay()
+
+    def _ignoring_kwin_active(self):
+        return GLib.get_monotonic_time() < self._ignore_kwin_active_until
+
+    def _ignore_kwin_active_for(self, microseconds):
+        self._ignore_kwin_active_until = (
+            GLib.get_monotonic_time() + microseconds
+        )
+
+    def set_screen_locked(self, locked):
+        locked = bool(locked)
+        if locked == self._screen_locked:
+            if locked:
+                self.show_lockscreen_overlay()
+            return
+
+        self._screen_locked = locked
+        if locked:
+            if self.window is not None:
+                self._normal_visibility_before_lock = self.window.get_visible()
+            else:
+                self._normal_visibility_before_lock = False
+            self.show_lockscreen_overlay()
+            return
+
+        self.hide_lockscreen_overlay()
+        self.deactivate_osk()
+        if self.window is not None:
+            if self._normal_visibility_before_lock and not self.window.get_visible():
+                self.show_normal_window()
+            elif not self._normal_visibility_before_lock and self.window.get_visible():
+                self.window.hide()
+
+    def get_or_create_normal_window(self):
         if self.window is None:
-            self.window = VirtualKeyboard(application=self)
+            self.window = VirtualKeyboard(application=self, role="normal")
             self.window.connect("destroy", lambda w: w.save_settings())
             self.window.connect("destroy", self.on_window_destroy)
             self.window.connect("configure-event", self.window.on_resize)
-            if self.window.config_pos_x > 0 and self.window.config_pos_y > 0:
-                self.window.move(self.window.config_pos_x, self.window.config_pos_y)
-            self.window.show_all()
-            self.window.change_visibility()
-            if self.window.start_minimized and self.window.tray_icon is not None:
-                self.window.hide()
-            self.window.update_tray_menu()
         return self.window
 
-    def do_activate(self):
-        window = self.ensure_window()
+    def ensure_window(self):
+        window = self.get_or_create_normal_window()
+        if window.width > 0 and window.height > 0:
+            window.resize(window.width, window.height)
+        if window.config_pos_x or window.config_pos_y:
+            window.move(window.config_pos_x, window.config_pos_y)
+        self.show_normal_window()
+        return window
+
+    def show_normal_window(self):
+        if self._screen_locked:
+            return
+        window = self.get_or_create_normal_window()
         window.show_all()
         window.present()
         window.request_keep_above()
+        if window.start_minimized and window.tray_icon is not None:
+            window.hide()
         window.update_tray_menu()
+
+    def show_lockscreen_overlay(self):
+        if not self._screen_locked:
+            return
+        state_window = self.get_or_create_normal_window()
+        if self.lockscreen_window is None:
+            self.lockscreen_window = VirtualKeyboard(
+                application=self,
+                role="lockscreen",
+                backend=state_window.backend,
+                plasma_overlay=self.plasma_overlay,
+                on_lockscreen_close=self.on_lockscreen_close,
+            )
+            self.lockscreen_window.connect(
+                "destroy", self.on_lockscreen_window_destroy
+            )
+        self.lockscreen_window.place_at_bottom_full_width()
+        self.lockscreen_window.apply_css()
+        self.lockscreen_window.show_all()
+        self.force_activate_osk()
+
+    def hide_lockscreen_overlay(self):
+        if self.lockscreen_window is not None:
+            self.lockscreen_window.hide()
+            self.lockscreen_window.remove_css_provider()
+
+    def on_lockscreen_close(self):
+        if self.window is not None:
+            self.window.save_settings()
+            self.window.exiting = True
+            self.window.clear_tray_icon()
+            self.window.hide()
+        lockscreen_window = self.lockscreen_window
+        if lockscreen_window is not None:
+            lockscreen_window.exiting = True
+        self.hide_lockscreen_overlay()
+        GLib.idle_add(self.finish_lockscreen_close, lockscreen_window)
+
+    def finish_lockscreen_close(self, lockscreen_window):
+        if lockscreen_window is not None:
+            lockscreen_window.destroy()
+        if self.window is not None:
+            self.window.destroy()
+        self.disable_osk()
+        self.quit()
+        return False
+
+    def on_lockscreen_window_destroy(self, window):
+        if self.lockscreen_window is window:
+            self.lockscreen_window = None
+
+    def set_osk_property(self, name, value):
+        connection = self._dbus_connection
+        if connection is None:
+            return
+        if name == "active" and not value:
+            self._ignore_kwin_active_for(2_000_000)
+        connection.call(
+            KWIN_NAME,
+            KWIN_VIRTUAL_KEYBOARD_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Set",
+            GLib.Variant(
+                "(ssv)",
+                (
+                    KWIN_VIRTUAL_KEYBOARD_INTERFACE,
+                    name,
+                    GLib.Variant("b", value),
+                ),
+            ),
+            None,
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+            self.on_osk_property_done,
+            None,
+        )
+
+    def on_osk_property_done(self, connection, result, user_data):
+        try:
+            connection.call_finish(result)
+        except GLib.Error:
+            pass
+
+    def deactivate_osk(self):
+        self.set_osk_property("active", False)
+
+    def disable_osk(self):
+        self.set_osk_property("active", False)
+        self.set_osk_property("enabled", False)
+
+    def force_activate_osk(self):
+        connection = self._dbus_connection
+        if connection is None:
+            return
+        self._ignore_kwin_active_for(2_000_000)
+        connection.call(
+            KWIN_NAME,
+            KWIN_VIRTUAL_KEYBOARD_PATH,
+            KWIN_VIRTUAL_KEYBOARD_INTERFACE,
+            "forceActivate",
+            None,
+            None,
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+            self.on_force_activate_done,
+            None,
+        )
+
+    def on_force_activate_done(self, connection, result, user_data):
+        try:
+            connection.call_finish(result)
+        except GLib.Error:
+            pass
+
+    def do_activate(self):
+        self.ensure_window()
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()[1:]
