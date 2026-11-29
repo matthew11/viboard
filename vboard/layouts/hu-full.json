@@ -4,8 +4,8 @@
   "order": 10,
   "rows": [
     ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace", " ", "Insert", "Home", "PageUp", " ", "NumLock", "/", "*", "-"],
-    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "Enter", " ", "Delete", "End", "PageDown", " ", "7", "8", "9", "+"],
-    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "\\", "Enter2"],
+    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", " ", "Enter", " ", "Delete", "End", "PageDown", " ", "7", "8", "9", "+"],
+    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "\\", " ", " "],
     ["Shift_L", "<", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift_R", " ", " ", " ", "↑"],
     ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", " ", "←", "↓", "→"]
   ],
@@ -17,7 +17,6 @@
     ";": "é", "'": "á",
     "Z": "Y",
     ",": ",", ".": ".", "/": "-",
-    "Enter2": "⏎",
     "CapsLock": "Caps\nLock",
     "Alt_R": "AltGr"
   },
@@ -33,7 +32,6 @@
   "key_widths": {
     "Space": 12,
     " ": 1,
-    "CapsLock": 3,
     "Shift_R": 3,
     "Shift_L": 3,
     "Ctrl_L": 3,
@@ -46,9 +44,15 @@
     "Backspace": 6,
     "`": 2,
     "\\": 2,
-    "Enter": 5,
-    "Enter2": 4,
+    "Enter": 4,
     "<": 2
-}
+  },
+  "key_shapes": {
+    "Enter": [
+      {"dx": 0, "dy": 0, "width": 2, "height": 1},
+      {"dx": 2, "dy": 0, "width": 2, "height": 1},
+      {"dx": 2, "dy": 1, "width": 2, "height": 1}
+    ]
+  }
 
 }

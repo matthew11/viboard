@@ -84,5 +84,5 @@ KEY_WIDTHS = {
     "<": 2,
 }
 
-SUPPORTED_WORD_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'-")
+SUPPORTED_WORD_CHARS = set("'-")
 SUGGESTION_LIMIT = 5

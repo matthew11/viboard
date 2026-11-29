@@ -51,7 +51,9 @@ def load_keyboard_layout(path):
         "rows": layout["rows"],
         "labels": layout.get("labels", {}),
         "shifted": layout.get("shifted", {}),
-        "key_widths": layout.get("key_widths", {})
+        "key_widths": layout.get("key_widths", {}),
+        "key_heights": layout.get("key_heights", {}),
+        "key_shapes": layout.get("key_shapes", {})
     }
 
 
@@ -79,7 +81,7 @@ def validate_keyboard_layout(layout, path):
             if not isinstance(key, str) or not key:
                 raise ValueError("each key must be a non-empty string")
 
-    for field in (b"shifted"):
+    for field in ("labels", "shifted"):
         if field not in layout:
             continue
         if not isinstance(layout[field], dict):
@@ -87,6 +89,67 @@ def validate_keyboard_layout(layout, path):
         for key, value in layout[field].items():
             if not isinstance(key, str) or not isinstance(value, str):
                 raise ValueError(f"{field} keys and values must be strings")
+
+    if "key_widths" in layout:
+        widths = layout["key_widths"]
+        if not isinstance(widths, dict):
+            raise ValueError("key_widths must be an object")
+        for key, value in widths.items():
+            if (
+                not isinstance(key, str)
+                or not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 1
+            ):
+                raise ValueError(
+                    "key_widths keys must be strings and values must be positive integers"
+                )
+
+    if "key_heights" in layout:
+        heights = layout["key_heights"]
+        if not isinstance(heights, dict):
+            raise ValueError("key_heights must be an object")
+        for key, value in heights.items():
+            if (
+                not isinstance(key, str)
+                or not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 1
+            ):
+                raise ValueError(
+                    "key_heights keys must be strings and values must be positive integers"
+                )
+
+    if "key_shapes" in layout:
+        shapes = layout["key_shapes"]
+        if not isinstance(shapes, dict):
+            raise ValueError("key_shapes must be an object")
+        for key, parts in shapes.items():
+            if not isinstance(key, str) or not isinstance(parts, list) or not parts:
+                raise ValueError("key_shapes values must be non-empty lists")
+            covered = set()
+            for part in parts:
+                if not isinstance(part, dict):
+                    raise ValueError("key_shapes parts must be objects")
+                values = []
+                for field in ("dx", "dy", "width", "height"):
+                    value = part.get(field)
+                    minimum = 0 if field in ("dx", "dy") else 1
+                    if (
+                        not isinstance(value, int)
+                        or isinstance(value, bool)
+                        or value < minimum
+                    ):
+                        raise ValueError(
+                            "key_shapes part fields must be integer coordinates and positive sizes"
+                        )
+                    values.append(value)
+                dx, dy, part_width, part_height = values
+                for row in range(dy, dy + part_height):
+                    for col in range(dx, dx + part_width):
+                        if (row, col) in covered:
+                            raise ValueError("key_shapes parts must not overlap")
+                        covered.add((row, col))
 
 
 def get_layout_choices(layouts):

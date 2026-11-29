@@ -3,11 +3,11 @@
   "label": "Hungarian",
   "order": 10,
   "rows": [
-    ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace", "Del"],
-    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "Enter", "Home"],
-    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "\\", "Enter2", "End"],
-    ["Shift_L", "<", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift_R", " ", "↑", " ", " ", "Pageup"],
-    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", "←", "↓", "→", "Pagedown"]
+    ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace", "Del", "Home"],
+    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "Enter", "End"],
+    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "\\", "Pageup"],
+    ["Shift_L", "<", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift_R", "↑", "Pagedown"],
+    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", "←", "↓", "→"]
   ],
   "labels": {
     "`": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9", "0": "ö", "-": "ü", "=": "ó",
@@ -16,10 +16,9 @@
     "[": "ő", "]": "ú", "Backslash": "ű",
     ";": "é", "'": "á",
     "Z": "Y",
-    "B": {"<": "B", ">": "<small>{</small>"},
     ",": ",", ".": ".", "/": "-",
-    "Enter2": "⏎",
     "Tab": "⇤\n⇥",
+    "Backspace": "⭠",
     "CapsLock": "Caps\nLock",
     "Super_L": "⊞", "Super_R": "⊞",
     "Shift_L": "⇧", "Shift_R": "⇧",
@@ -40,8 +39,7 @@
   "key_widths": {
     "Space": 12,
     " ": 1,
-    "CapsLock": 3,
-    "Shift_R": 2,
+    "Shift_R": 3,
     "Shift_L": 3,
     "Ctrl_L": 3,
     "Ctrl_R": 3,
@@ -50,12 +48,18 @@
     "Alt_R": 2,
     "Tab": 3,
     "CapsLock": 4,
-    "Backspace": 6,
+    "Backspace": 2,
     "`": 2,
     "\\": 2,
-    "Enter": 5,
-    "Enter2": 4,
+    "Enter": 4,
     "<": 2
-}
+  },
+  "key_shapes": {
+    "Enter": [
+      {"dx": 0, "dy": 0, "width": 1, "height": 1},
+      {"dx": 1, "dy": 0, "width": 2, "height": 1},
+      {"dx": 1, "dy": 1, "width": 2, "height": 1}
+    ]
+  }
 
 }

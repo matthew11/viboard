@@ -33,8 +33,7 @@ class UInputBackend(InputBackend):
             raise RuntimeError("python-uinput is not installed")
 
         less_key = self._uinput_key("KEY_LESS", "KEY_102ND", required=False)
-        self.key_map = {k[4:].capitalize(): v for k, v in sorted(uinput.__dict__.items()) if k.startswith("KEY_")}
-        self.key_map.update({
+        self.key_map = {
             "Esc": uinput.KEY_ESC,
             "1": uinput.KEY_1,
             "2": uinput.KEY_2,
@@ -63,7 +62,6 @@ class UInputBackend(InputBackend):
             "[": uinput.KEY_LEFTBRACE,
             "]": uinput.KEY_RIGHTBRACE,
             "Enter": uinput.KEY_ENTER,
-            "Enter2": uinput.KEY_ENTER,
             "Ctrl_L": uinput.KEY_LEFTCTRL,
             "Ctrl_R": uinput.KEY_RIGHTCTRL,
             "A": uinput.KEY_A,
@@ -101,7 +99,19 @@ class UInputBackend(InputBackend):
             "↑": uinput.KEY_UP,
             "Super_L": uinput.KEY_LEFTMETA,
             "Super_R": uinput.KEY_RIGHTMETA,
-        })
+            "Del": uinput.KEY_DELETE,
+            "Home": uinput.KEY_HOME,
+            "End": uinput.KEY_END,
+            "Insert": uinput.KEY_INSERT,
+            "Delete": uinput.KEY_DELETE,
+            "NumLock": uinput.KEY_NUMLOCK,
+            "PageUp": uinput.KEY_PAGEUP,
+            "PageDown": uinput.KEY_PAGEDOWN,
+            "Pageup": uinput.KEY_PAGEUP,
+            "Pagedown": uinput.KEY_PAGEDOWN,
+            "*": uinput.KEY_KPASTERISK,
+            "+": uinput.KEY_KPPLUS,
+        }
         if less_key is not None:
             self.key_map["<"] = less_key
         self.modifier_order = list(MODIFIER_KEYS)

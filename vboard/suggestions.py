@@ -1,5 +1,6 @@
 import bisect
 import os
+import unicodedata
 
 from .constants import SUGGESTION_LIMIT, SUPPORTED_WORD_CHARS
 
@@ -147,13 +148,16 @@ class HunspellSuggestionEngine:
         return self.normalize_word("".join(word_chars))
 
     def normalize_word(self, word):
-        if not word or not word.isascii():
+        if not word:
             return None
 
-        normalized = word.strip().lower()
+        normalized = unicodedata.normalize("NFC", word).strip().lower()
         if len(normalized) < 2:
             return None
-        if any(char not in SUPPORTED_WORD_CHARS for char in normalized):
+        if any(
+            not (char.isalpha() or char in SUPPORTED_WORD_CHARS)
+            for char in normalized
+        ):
             return None
         if not any(char.isalpha() for char in normalized):
             return None

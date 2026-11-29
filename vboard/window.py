@@ -749,14 +749,15 @@ class VirtualKeyboard(Gtk.Window):
             self.header = Gtk.HeaderBar()
             self.header.set_title(APP_DISPLAY_NAME)
             self.header.set_show_close_button(True)
-        self.buttons = []
         self.key_buttons = {}
+        self.key_parts = {}
+        self.key_label_cache = {}
         self.modifier_buttons = {}
         self.current_word = ""
         self.suggestion_engine = HunspellSuggestionEngine()
         self.suggestion_buttons = []
         self.suggestion_override = None
-        self.color_combobox = None if self.lockscreen_mode else Gtk.ComboBoxText()
+        self.color_combobox = None
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
@@ -859,8 +860,7 @@ class VirtualKeyboard(Gtk.Window):
         self.keyboard_layout = self.normalize_keyboard_layout(self.keyboard_layout)
         self.refresh_layout_character_lookup()
 
-        for row_index, keys in enumerate(self.get_active_key_rows()):
-            self.create_row(grid, row_index, keys)
+        self.create_keys(grid)
 
         if self.gesture_enabled:
             self.enable_gesture_typing(sync_controls=False, save=False)
@@ -1192,9 +1192,10 @@ class VirtualKeyboard(Gtk.Window):
             self.grid.remove(child)
 
         self.key_buttons = {}
+        self.key_parts = {}
+        self.key_label_cache = {}
         self.modifier_buttons = {}
-        for row_index, keys in enumerate(self.get_active_key_rows()):
-            self.create_row(self.grid, row_index, keys)
+        self.create_keys(self.grid)
 
         self.grid.show_all()
         self.update_suggestion_bar_scale()
@@ -1369,20 +1370,6 @@ class VirtualKeyboard(Gtk.Window):
         self.title_label = self.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
         self.header.set_custom_title(self.title_label)
 
-        self.esc_button = Gtk.Button(label="ESC")
-        self.esc_button.connect("clicked", lambda widget: self.emit_key("Esc"))
-        self.esc_button.set_name("esc-button")
-        self.header.pack_start(self.esc_button)
-
-        self.menu_button = self.create_button(
-            "☰", self.change_visibility, callbacks=1
-        )
-        self.create_button(
-            "Options",
-            self.open_settings_dialog,
-            callbacks=1,
-            hide_with_menu=False,
-        )
         self.opacity_scale = Gtk.Scale(
             orientation=Gtk.Orientation.HORIZONTAL,
             adjustment=Gtk.Adjustment.new(
@@ -1394,7 +1381,7 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity_scale.set_draw_value(True)
         self.opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.opacity_scale.set_tooltip_text("opacity")
-        self.opacity_scale.set_size_request(110, 36)
+        self.opacity_scale.set_size_request(70, 18)
         self.opacity_scale.connect("value-changed", self.on_opacity_changed)
 
         self.opacity_icon = Gtk.Label(label="◐")
@@ -1407,49 +1394,10 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity_control.set_tooltip_text("opacity")
         self.opacity_control.pack_start(self.opacity_icon, False, False, 0)
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
+
+        self.menu_button = self.create_hamburger_menu()
+        self.header.pack_end(self.menu_button)
         self.header.pack_end(self.opacity_control)
-        self.buttons.append(self.opacity_control)
-        self.color_combobox.append_text("Change Background")
-        self.color_combobox.connect("changed", self.change_color)
-        self.color_combobox.set_name("combobox")
-        self.header.pack_end(self.color_combobox)
-
-        for label, _color in COLOR_CHOICES:
-            self.color_combobox.append_text(label)
-
-        if self.style_variant == "onboard":
-            active_label = "Onboard Droid Theme"
-        else:
-            active_label = None
-
-        if self.style_variant == "enhanced":
-            for label, color in COLOR_CHOICES:
-                if (
-                    isinstance(color, tuple)
-                    and len(color) == 2
-                    and color[0] == ENHANCED_BACKGROUND_PRESET
-                    and color[1] == self.bg_color
-                ):
-                    active_label = label
-                    break
-        elif active_label is None:
-            for label, color in COLOR_CHOICES:
-                if color == self.bg_color:
-                    active_label = label
-                    break
-
-        active_index = 0
-        if active_label is not None:
-            for index, (label, _color) in enumerate(COLOR_CHOICES, start=1):
-                if label == active_label:
-                    active_index = index
-                    break
-
-        self.color_combobox.set_active(active_index)
-
-        for cell in self.color_combobox.get_cells():
-            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
-            cell.set_property("width_chars", 3)
 
         for child in self.header.get_children():
             self.make_shrinkable(child)
@@ -1511,15 +1459,20 @@ class VirtualKeyboard(Gtk.Window):
         grid.attach(layout_label, 0, 4, 1, 1)
         grid.attach(layout_combo, 1, 4, 1, 1)
 
-        about_button = Gtk.Button(label="About")
-        about_button.connect("clicked", self.on_settings_about_clicked)
-        report_bugs_button = Gtk.Button(label="Report bugs")
-        report_bugs_button.connect("clicked", self.on_settings_report_bugs_clicked)
-        quit_button = Gtk.Button(label="Quit")
-        quit_button.connect("clicked", self.on_settings_quit_clicked)
-        grid.attach(about_button, 0, 5, 1, 1)
-        grid.attach(report_bugs_button, 1, 5, 1, 1)
-        grid.attach(quit_button, 2, 5, 1, 1)
+        theme_label = Gtk.Label(label="Theme", xalign=0)
+        color_combo = Gtk.ComboBoxText()
+        color_combo.append_text("Change Background")
+        for label, _color in COLOR_CHOICES:
+            color_combo.append_text(label)
+        self.color_combobox = color_combo
+        color_combo.set_active(self.get_color_active_index())
+        color_combo.connect("changed", self.change_color)
+        color_combo.set_name("combobox")
+        for cell in color_combo.get_cells():
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+            cell.set_property("width_chars", 3)
+        grid.attach(theme_label, 0, 5, 1, 1)
+        grid.attach(color_combo, 1, 5, 1, 1)
 
         self.settings_dialog = dialog
         dialog.show_all()
@@ -1531,6 +1484,7 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.color_combobox = None
 
     def on_settings_prediction_toggled(self, widget):
         self.set_text_prediction_enabled(widget.get_active())
@@ -1686,7 +1640,6 @@ class VirtualKeyboard(Gtk.Window):
 
     def apply_key_font(self):
         self._key_font_update_pending = False
-        self.apply_css()
         self.schedule_fit_labels()
         return False
 
@@ -1791,36 +1744,66 @@ class VirtualKeyboard(Gtk.Window):
         self.request_keep_above()
         return False
 
-    def create_button(
-        self,
-        label_="",
-        callback=None,
-        callback2=None,
-        callbacks=0,
-        hide_with_menu=True,
-    ):
-        button = Gtk.Button(label=label_)
-        button.set_name("headbar-button")
-        if callbacks == 1:
-            button.connect("clicked", callback)
-        elif callbacks == 2:
-            button.connect("clicked", callback, callback2)
+    def create_hamburger_menu(self):
+        menu = Gtk.Menu()
 
-        button.get_style_context().add_class("header-button")
-        if self.header is None:
-            return button
-        self.header.pack_end(button)
-        if hide_with_menu:
-            self.buttons.append(button)
-        return button
+        settings_item = Gtk.MenuItem(label="Settings")
+        settings_item.connect("activate", self.open_settings_dialog)
+        menu.append(settings_item)
 
-    def change_visibility(self, widget=None):
-        if self.header is None:
-            return
-        for button in self.buttons:
-            if button is not self.menu_button:
-                button.set_visible(not button.get_visible())
-        self.color_combobox.set_visible(not self.color_combobox.get_visible())
+        about_item = Gtk.MenuItem(label="About")
+        about_item.connect("activate", self.on_tray_about)
+        menu.append(about_item)
+
+        report_bugs_item = Gtk.MenuItem(label="Report bugs")
+        report_bugs_item.connect("activate", self.on_report_bugs)
+        menu.append(report_bugs_item)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
+        quit_item = Gtk.MenuItem(label="Quit")
+        quit_item.connect("activate", self.on_tray_quit)
+        menu.append(quit_item)
+
+        menu.show_all()
+
+        menu_button = Gtk.MenuButton()
+        menu_button.set_popup(menu)
+        menu_button.set_label("☰")
+        menu_button.set_name("headbar-button")
+        menu_button.set_tooltip_text("Menu")
+        menu_button.set_can_focus(False)
+        menu_button.get_style_context().add_class("header-button")
+        menu_button.get_style_context().add_class("titlebutton")
+        return menu_button
+
+    def get_color_active_index(self):
+        active_label = None
+        if self.style_variant == "onboard":
+            active_label = "Onboard Droid Theme"
+        elif self.style_variant == "enhanced":
+            for label, color in COLOR_CHOICES:
+                if (
+                    isinstance(color, tuple)
+                    and len(color) == 2
+                    and color[0] == ENHANCED_BACKGROUND_PRESET
+                    and color[1] == self.bg_color
+                ):
+                    active_label = label
+                    break
+        else:
+            for label, color in COLOR_CHOICES:
+                if color == self.bg_color:
+                    active_label = label
+                    break
+
+        active_index = 0
+        if active_label is not None:
+            for index, (label, _color) in enumerate(COLOR_CHOICES, start=1):
+                if label == active_label:
+                    active_index = index
+                    break
+        return active_index
 
     def change_color(self, widget):
         selected_label = self.color_combobox.get_active_text()
@@ -1952,7 +1935,8 @@ class VirtualKeyboard(Gtk.Window):
                 border: 0px;
                 border-bottom: 1px solid {rgba((8, 12, 19), 0.9)};
                 box-shadow: none;
-                padding: 4px 6px;
+                padding: 0px 2px;
+                min-height: 18px;
             }}
 
             #vboard-main headerbar button {{
@@ -1974,8 +1958,8 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar .titlebutton {{
-                min-width: 1px;
-                min-height: 1px;
+                min-width: 16px;
+                min-height: 16px;
             }}
 
             #vboard-main headerbar button:hover,
@@ -2006,16 +1990,16 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main #opacity-scale {{
-                min-width: 110px;
-                min-height: 36px;
+                min-width: 70px;
+                min-height: 18px;
                 color: {rgba((239, 243, 250), 1.0)};
                 margin: 0px 2px;
             }}
 
             #vboard-main #opacity-icon {{
                 color: {rgba((239, 243, 250), 1.0)};
-                font-size: 18px;
-                min-width: 18px;
+                font-size: 10px;
+                min-width: 12px;
             }}
 
             #vboard-main #opacity-scale trough {{
@@ -2025,8 +2009,8 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main #opacity-scale slider {{
-                min-width: 24px;
-                min-height: 24px;
+                min-width: 16px;
+                min-height: 16px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
                 border-radius: 12px;
                 background-color: {rgba((239, 243, 250), 1.0)};
@@ -2110,30 +2094,6 @@ class VirtualKeyboard(Gtk.Window):
                 color: {rgba((247, 248, 251), 1.0)};
             }}
 
-            #vboard-main #esc-button {{
-                min-width: 1px;
-                min-height: 1px;
-                border: 1px solid {rgba((17, 24, 36), 1.0)};
-                border-radius: 8px;
-                color: {rgba((247, 248, 251), 1.0)};
-                background-color: {rgba((51, 64, 89), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((86, 98, 123), 1.0)},
-                    {rgba((48, 58, 78), 1.0)}
-                );
-                box-shadow: inset 0 1px {rgba((255, 255, 255), 0.1)};
-            }}
-
-            #vboard-main #esc-button:hover {{
-                border: 1px solid {rgba((142, 166, 199), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((97, 112, 139), 1.0)},
-                    {rgba((54, 65, 86), 1.0)}
-                );
-            }}
-
             #vboard-main tooltip {{
                 color: white;
                 padding: 5px;
@@ -2208,7 +2168,8 @@ class VirtualKeyboard(Gtk.Window):
                 background-color: {rgba(header_rgb, 1.0)};
                 border: 0px;
                 box-shadow: none;
-                padding: 4px 6px;
+                padding: 0px 2px;
+                min-height: 18px;
             }}
 
             #vboard-main headerbar button {{
@@ -2225,8 +2186,8 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar .titlebutton {{
-                min-width: 1px;
-                min-height: 1px;
+                min-width: 16px;
+                min-height: 16px;
             }}
 
             #vboard-main headerbar button:hover,
@@ -2249,16 +2210,16 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main #opacity-scale {{
-                min-width: 110px;
-                min-height: 36px;
+                min-width: 70px;
+                min-height: 18px;
                 color: rgb({rgb_css(text_rgb)});
                 margin: 0px 2px;
             }}
 
             #vboard-main #opacity-icon {{
                 color: rgb({rgb_css(text_rgb)});
-                font-size: 18px;
-                min-width: 18px;
+                font-size: 10px;
+                min-width: 12px;
             }}
 
             #vboard-main #opacity-scale trough {{
@@ -2269,8 +2230,8 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main #opacity-scale slider {{
-                min-width: 24px;
-                min-height: 24px;
+                min-width: 16px;
+                min-height: 16px;
                 border: 1px solid {accent};
                 border-radius: 12px;
                 background-color: rgb({rgb_css(text_rgb)});
@@ -2332,21 +2293,6 @@ class VirtualKeyboard(Gtk.Window):
                 color: white;
             }}
 
-            #vboard-main #esc-button {{
-                min-width: 1px;
-                min-height: 1px;
-                border: 1px solid transparent;
-                border-radius: 6px;
-                color: rgb({rgb_css(text_rgb)});
-                background-color: {rgba(key_rgb, 1.0)};
-                background-image: none;
-            }}
-
-            #vboard-main #esc-button:hover {{
-                border: 1px solid {accent};
-                background-color: {rgba(hover_rgb, 1.0)};
-            }}
-
             #vboard-main tooltip {{
                 color: white;
                 padding: 5px;
@@ -2399,6 +2345,8 @@ class VirtualKeyboard(Gtk.Window):
                 background-color: rgba({self.bg_color}, {self.opacity});
                 border: 0px;
                 box-shadow: none;
+                padding: 0px 2px;
+                min-height: 18px;
             }}
 
             #vboard-main headerbar button {{
@@ -2410,8 +2358,8 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main headerbar .titlebutton {{
-                min-width: 1px;
-                min-height: 1px;
+                min-width: 16px;
+                min-height: 16px;
             }}
 
             #vboard-main headerbar button label {{
@@ -2419,16 +2367,16 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main #opacity-scale {{
-                min-width: 110px;
-                min-height: 36px;
+                min-width: 70px;
+                min-height: 18px;
                 color: {self.text_color};
                 margin: 0px 2px;
             }}
 
             #vboard-main #opacity-icon {{
                 color: {self.text_color};
-                font-size: 18px;
-                min-width: 18px;
+                font-size: 10px;
+                min-width: 12px;
             }}
 
             #vboard-main #opacity-scale trough {{
@@ -2439,8 +2387,8 @@ class VirtualKeyboard(Gtk.Window):
             }}
 
             #vboard-main #opacity-scale slider {{
-                min-width: 24px;
-                min-height: 24px;
+                min-width: 16px;
+                min-height: 16px;
                 border: 1px solid {self.text_color};
                 border-radius: 12px;
                 background-color: {self.text_color};
@@ -2492,16 +2440,6 @@ class VirtualKeyboard(Gtk.Window):
 
             #vboard-main #grid button.active-command-modifier label {{
                 color: white;
-            }}
-
-            #vboard-main #esc-button {{
-                min-width: 1px;
-                border: 1px solid {self.text_color};
-                background-image: none;
-            }}
-
-            #vboard-main #esc-button:hover {{
-                border: 1px solid #00CACB;
             }}
 
             #vboard-main tooltip {{
@@ -2563,6 +2501,36 @@ class VirtualKeyboard(Gtk.Window):
             }}
         """
 
+        css += """
+            #vboard-main #grid button.join-top {
+                border-top-width: 0px;
+                margin-top: 0px;
+                border-top-left-radius: 0px;
+                border-top-right-radius: 0px;
+            }
+
+            #vboard-main #grid button.join-bottom {
+                border-bottom-width: 0px;
+                margin-bottom: 0px;
+                border-bottom-left-radius: 0px;
+                border-bottom-right-radius: 0px;
+            }
+
+            #vboard-main #grid button.join-left {
+                border-left-width: 0px;
+                margin-left: 0px;
+                border-top-left-radius: 0px;
+                border-bottom-left-radius: 0px;
+            }
+
+            #vboard-main #grid button.join-right {
+                border-right-width: 0px;
+                margin-right: 0px;
+                border-top-right-radius: 0px;
+                border-bottom-right-radius: 0px;
+            }
+        """
+
         try:
             self.css_provider.load_from_data(css.encode("utf-8"))
         except GLib.GError as exc:
@@ -2609,15 +2577,93 @@ class VirtualKeyboard(Gtk.Window):
         box.show_all()
         return box
 
-    def create_row(self, grid, row_index, keys):
-        col = 0
-        widths = self.get_layout_config().get("key_widths") or KEY_WIDTHS
-        for key_event in keys:
-            if key_event == " ":
-                col += widths.get(key_event, 2)
-                continue
+    def get_key_metrics(self, key_event):
+        widths = {**KEY_WIDTHS, **self.get_layout_config().get("key_widths", {})}
+        heights = self.get_layout_config().get("key_heights", {})
+        if key_event.isspace():
+            width = widths.get(key_event, max(2, len(key_event)))
+        else:
+            width = widths.get(key_event, 2)
+        return width, heights.get(key_event, 1)
+
+    def get_key_placements(self):
+        occupied = set()
+        placements = []
+        shapes_config = self.get_layout_config().get("key_shapes") or {}
+        for row_index, keys in enumerate(self.get_active_key_rows()):
+            col = 0
+            for key_event in keys:
+                width, height = self.get_key_metrics(key_event)
+                if key_event.isspace():
+                    col += width
+                    continue
+                shapes = [
+                    (part["dx"], part["dy"], part["width"], part["height"])
+                    for part in shapes_config.get(key_event, [])
+                ] or [(0, 0, width, height)]
+                while True:
+                    rects = [
+                        (row_index + dy, col + dx, part_width, part_height)
+                        for dx, dy, part_width, part_height in shapes
+                    ]
+                    cells = set()
+                    for rect_row, rect_col, rect_width, rect_height in rects:
+                        for row in range(rect_row, rect_row + rect_height):
+                            for column in range(rect_col, rect_col + rect_width):
+                                cells.add((row, column))
+                    if not any(cell in occupied for cell in cells):
+                        break
+                    col += 1
+                occupied.update(cells)
+                primary_part = max(
+                    range(len(rects)),
+                    key=lambda index: (rects[index][2] * rects[index][3], index),
+                )
+                for part_index, (
+                    rect_row,
+                    rect_col,
+                    rect_width,
+                    rect_height,
+                ) in enumerate(rects):
+                    joins = {
+                        "top": any(
+                            (rect_row - 1, column) in cells
+                            for column in range(rect_col, rect_col + rect_width)
+                        ),
+                        "bottom": any(
+                            (rect_row + rect_height, column) in cells
+                            for column in range(rect_col, rect_col + rect_width)
+                        ),
+                        "left": any(
+                            (row, rect_col - 1) in cells
+                            for row in range(rect_row, rect_row + rect_height)
+                        ),
+                        "right": any(
+                            (row, rect_col + rect_width) in cells
+                            for row in range(rect_row, rect_row + rect_height)
+                        ),
+                    }
+                    placements.append(
+                        {
+                            "row": rect_row,
+                            "key": key_event,
+                            "col": rect_col,
+                            "width": rect_width,
+                            "height": rect_height,
+                            "primary": part_index == primary_part,
+                            "joins": joins,
+                        }
+                    )
+                col += max(dx + part_width for dx, _dy, part_width, _height in shapes)
+        return placements
+
+    def create_keys(self, grid):
+        for placement in self.get_key_placements():
+            key_event = placement["key"]
             button = Gtk.Button()
-            button.add(self._create_button_label(self.get_button_label(key_event)))
+            button.set_can_focus(False)
+            label = self.get_button_label(key_event) if placement["primary"] else " "
+            button.add(self._create_button_label(label))
             self.make_shrinkable(button)
             button.add_events(
                 Gdk.EventMask.BUTTON_PRESS_MASK
@@ -2627,14 +2673,23 @@ class VirtualKeyboard(Gtk.Window):
             button.connect("button-press-event", self.on_key_button_press_event, key_event)
             button.connect("motion-notify-event", self.on_key_button_motion_event, key_event)
             button.connect("button-release-event", self.on_key_button_release_event, key_event)
-            self.key_buttons[key_event] = button
-            if key_event in self.modifiers:
+            self.key_parts.setdefault(key_event, []).append(button)
+            if placement["primary"]:
+                self.key_buttons[key_event] = button
+                self.key_label_cache[key_event] = label
+            if key_event in self.modifiers and placement["primary"]:
                 self.modifier_buttons[key_event] = button
-
-            width = widths.get(key_event, 2)
-
-            grid.attach(button, col, row_index, width, 1)
-            col += width
+            style_context = button.get_style_context()
+            for edge, joined in placement["joins"].items():
+                if joined:
+                    style_context.add_class(f"join-{edge}")
+            grid.attach(
+                button,
+                placement["col"],
+                placement["row"],
+                placement["width"],
+                placement["height"],
+            )
 
     def get_button_label(self, key_event):
         key_labels = self.get_active_key_labels()
@@ -2659,13 +2714,20 @@ class VirtualKeyboard(Gtk.Window):
         return key_label
 
     def update_key_labels(self):
+        changed = False
         for key_event, button in self.key_buttons.items():
+            label = self.get_button_label(key_event)
+            if self.key_label_cache.get(key_event) == label:
+                continue
+            self.key_label_cache[key_event] = label
             child = button.get_child()
             if child is not None:
                 button.remove(child)
-            button.add(self._create_button_label(self.get_button_label(key_event)))
+            button.add(self._create_button_label(label))
             button.queue_resize()
-        self.grid.queue_resize()
+            changed = True
+        if changed:
+            self.grid.queue_resize()
 
     def update_modifier(self, key_event, value):
         self.modifiers[key_event] = value
@@ -2753,9 +2815,19 @@ class VirtualKeyboard(Gtk.Window):
             self.gesture_controller.handle_key_motion(widget, event)
         return False
 
+    def clear_button_state(self, widget):
+        widget.set_state_flags(
+            widget.get_state_flags()
+            & ~(Gtk.StateFlags.ACTIVE | Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.FOCUSED),
+            True,
+        )
+        return False
+
     def on_key_button_release_event(self, widget, event, key_event):
         if event.button != 1:
             return False
+
+        GLib.idle_add(self.clear_button_state, widget)
 
         if self.gesture_controller is not None and self.gesture_controller.handle_key_release(
             widget,
@@ -2804,10 +2876,13 @@ class VirtualKeyboard(Gtk.Window):
             self.backend.emit_key(key_event, modifiers)
 
     def reset_modifiers(self):
+        changed = False
         for mod_key, active in self.modifiers.items():
             if active:
                 self.update_modifier(mod_key, False)
-        self.update_key_labels()
+                changed = True
+        if changed:
+            self.update_key_labels()
 
     def clear_suggestion_override(self, update=False):
         has_gesture_commit = (
@@ -2911,8 +2986,14 @@ class VirtualKeyboard(Gtk.Window):
             return suggestion.capitalize()
         return suggestion
 
+    def get_suggestion_text(self, button):
+        child = button.get_child()
+        if isinstance(child, Gtk.Label):
+            return child.get_text().strip()
+        return (button.get_label() or "").strip()
+
     def on_suggestion_clicked(self, widget):
-        suggestion = widget.get_label().strip()
+        suggestion = self.get_suggestion_text(widget)
         if not suggestion:
             return
 
