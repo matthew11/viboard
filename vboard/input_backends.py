@@ -9,6 +9,9 @@ except ImportError:
 class InputBackend:
     name = "unknown"
 
+    def set_key_map(self, key_map):
+        pass
+
     def emit_key(self, key_label, modifiers):
         raise NotImplementedError
 
@@ -32,103 +35,50 @@ class UInputBackend(InputBackend):
         if uinput is None:
             raise RuntimeError("python-uinput is not installed")
 
-        less_key = self._uinput_key("KEY_LESS", "KEY_102ND", required=False)
-        self.key_map = {
-            "Esc": uinput.KEY_ESC,
-            "1": uinput.KEY_1,
-            "2": uinput.KEY_2,
-            "3": uinput.KEY_3,
-            "4": uinput.KEY_4,
-            "5": uinput.KEY_5,
-            "6": uinput.KEY_6,
-            "7": uinput.KEY_7,
-            "8": uinput.KEY_8,
-            "9": uinput.KEY_9,
-            "0": uinput.KEY_0,
-            "-": uinput.KEY_MINUS,
-            "=": uinput.KEY_EQUAL,
-            "Backspace": uinput.KEY_BACKSPACE,
-            "Tab": uinput.KEY_TAB,
-            "Q": uinput.KEY_Q,
-            "W": uinput.KEY_W,
-            "E": uinput.KEY_E,
-            "R": uinput.KEY_R,
-            "T": uinput.KEY_T,
-            "Y": uinput.KEY_Y,
-            "U": uinput.KEY_U,
-            "I": uinput.KEY_I,
-            "O": uinput.KEY_O,
-            "P": uinput.KEY_P,
-            "[": uinput.KEY_LEFTBRACE,
-            "]": uinput.KEY_RIGHTBRACE,
-            "Enter": uinput.KEY_ENTER,
-            "Ctrl_L": uinput.KEY_LEFTCTRL,
-            "Ctrl_R": uinput.KEY_RIGHTCTRL,
-            "A": uinput.KEY_A,
-            "S": uinput.KEY_S,
-            "D": uinput.KEY_D,
-            "F": uinput.KEY_F,
-            "G": uinput.KEY_G,
-            "H": uinput.KEY_H,
-            "J": uinput.KEY_J,
-            "K": uinput.KEY_K,
-            "L": uinput.KEY_L,
-            ";": uinput.KEY_SEMICOLON,
-            "'": uinput.KEY_APOSTROPHE,
-            "`": uinput.KEY_GRAVE,
-            "Shift_L": uinput.KEY_LEFTSHIFT,
-            "Shift_R": uinput.KEY_RIGHTSHIFT,
-            "\\": uinput.KEY_BACKSLASH,
-            "Z": uinput.KEY_Z,
-            "X": uinput.KEY_X,
-            "C": uinput.KEY_C,
-            "V": uinput.KEY_V,
-            "B": uinput.KEY_B,
-            "N": uinput.KEY_N,
-            "M": uinput.KEY_M,
-            ",": uinput.KEY_COMMA,
-            ".": uinput.KEY_DOT,
-            "/": uinput.KEY_SLASH,
-            "Alt_L": uinput.KEY_LEFTALT,
-            "Alt_R": uinput.KEY_RIGHTALT,
-            "Space": uinput.KEY_SPACE,
-            "CapsLock": uinput.KEY_CAPSLOCK,
-            "→": uinput.KEY_RIGHT,
-            "←": uinput.KEY_LEFT,
-            "↓": uinput.KEY_DOWN,
-            "↑": uinput.KEY_UP,
-            "Super_L": uinput.KEY_LEFTMETA,
-            "Super_R": uinput.KEY_RIGHTMETA,
-            "Del": uinput.KEY_DELETE,
-            "Home": uinput.KEY_HOME,
-            "End": uinput.KEY_END,
-            "Insert": uinput.KEY_INSERT,
-            "Delete": uinput.KEY_DELETE,
-            "NumLock": uinput.KEY_NUMLOCK,
-            "PageUp": uinput.KEY_PAGEUP,
-            "PageDown": uinput.KEY_PAGEDOWN,
-            "Pageup": uinput.KEY_PAGEUP,
-            "Pagedown": uinput.KEY_PAGEDOWN,
-            "*": uinput.KEY_KPASTERISK,
-            "+": uinput.KEY_KPPLUS,
-        }
-        if less_key is not None:
-            self.key_map["<"] = less_key
+        self.key_map = {}
+        self._warned_symbols = set()
         self.modifier_order = list(MODIFIER_KEYS)
-        self.device = uinput.Device(list(self.key_map.values()))
+
+        event_type = uinput.KEY_MAX[0]
+        max_code = uinput.KEY_MAX[1]
+        capabilities = [
+            (event_type, code) for code in range(1, max_code + 1)
+        ]
+        self.device = uinput.Device(capabilities)
 
     @staticmethod
-    def _uinput_key(*names, required=True):
-        for name in names:
-            key = getattr(uinput, name, None)
+    def _uinput_key(symbol):
+        key = getattr(uinput, symbol, None)
+        if isinstance(key, tuple) and len(key) == 2 and all(
+            isinstance(item, int) for item in key
+        ):
+            return key
+        return None
+
+    def _resolve_symbol(self, symbol):
+        if isinstance(symbol, (list, tuple)):
+            candidates = symbol
+        else:
+            candidates = (symbol,)
+        for candidate in candidates:
+            if not isinstance(candidate, str):
+                continue
+            key = self._uinput_key(candidate)
             if key is not None:
                 return key
-        if required:
-            raise RuntimeError(
-                "python-uinput is missing required key constant(s): "
-                + ", ".join(names)
-            )
+        label = symbol if isinstance(symbol, str) else repr(symbol)
+        if label not in self._warned_symbols:
+            self._warned_symbols.add(label)
+            print(f"Warning: Unknown input event symbol: {label}")
         return None
+
+    def set_key_map(self, key_map):
+        resolved = {}
+        for key_label, symbol in key_map.items():
+            key_event = self._resolve_symbol(symbol)
+            if key_event is not None:
+                resolved[key_label] = key_event
+        self.key_map = resolved
 
     def emit_key(self, key_label, modifiers):
         key_event = self.key_map.get(key_label)
@@ -137,11 +87,15 @@ class UInputBackend(InputBackend):
 
         for mod_key in self.modifier_order:
             if modifiers.get(mod_key, False):
-                self.device.emit(self.key_map[mod_key], 1)
+                mod_event = self.key_map.get(mod_key)
+                if mod_event is not None:
+                    self.device.emit(mod_event, 1)
 
         self.device.emit(key_event, 1)
         self.device.emit(key_event, 0)
 
         for mod_key in self.modifier_order:
             if modifiers.get(mod_key, False):
-                self.device.emit(self.key_map[mod_key], 0)
+                mod_event = self.key_map.get(mod_key)
+                if mod_event is not None:
+                    self.device.emit(mod_event, 0)

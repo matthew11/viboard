@@ -30,6 +30,7 @@ from .gtk import (
     Pango,
 )
 from .input_backends import NullInputBackend, UInputBackend
+from .keymaps import merge_key_map
 from .layouts import get_default_layout_key, get_layout_choices, load_keyboard_layouts
 from .suggestions import HunspellSuggestionEngine
 
@@ -859,6 +860,7 @@ class VirtualKeyboard(Gtk.Window):
 
         self.keyboard_layout = self.normalize_keyboard_layout(self.keyboard_layout)
         self.refresh_layout_character_lookup()
+        self.apply_backend_key_map()
 
         self.create_keys(grid)
 
@@ -1187,6 +1189,9 @@ class VirtualKeyboard(Gtk.Window):
 
         self.layout_character_lookup = lookup
 
+    def apply_backend_key_map(self):
+        self.backend.set_key_map(merge_key_map(self.get_layout_config()))
+
     def rebuild_keyboard_grid(self):
         for child in self.grid.get_children():
             self.grid.remove(child)
@@ -1207,6 +1212,7 @@ class VirtualKeyboard(Gtk.Window):
 
         self.keyboard_layout = normalized_layout
         self.refresh_layout_character_lookup()
+        self.apply_backend_key_map()
         self.rebuild_keyboard_grid()
         if self.gesture_controller is not None:
             self.gesture_controller.refresh_layout_cache()

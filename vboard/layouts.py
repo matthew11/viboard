@@ -53,7 +53,8 @@ def load_keyboard_layout(path):
         "shifted": layout.get("shifted", {}),
         "key_widths": layout.get("key_widths", {}),
         "key_heights": layout.get("key_heights", {}),
-        "key_shapes": layout.get("key_shapes", {})
+        "key_shapes": layout.get("key_shapes", {}),
+        "key_map": layout.get("key_map", {})
     }
 
 
@@ -89,6 +90,26 @@ def validate_keyboard_layout(layout, path):
         for key, value in layout[field].items():
             if not isinstance(key, str) or not isinstance(value, str):
                 raise ValueError(f"{field} keys and values must be strings")
+
+    if "key_map" in layout:
+        key_map = layout["key_map"]
+        if not isinstance(key_map, dict):
+            raise ValueError("key_map must be an object")
+        for key, value in key_map.items():
+            if not isinstance(key, str) or not key:
+                raise ValueError("key_map keys must be non-empty strings")
+            if isinstance(value, str):
+                if not value:
+                    raise ValueError("key_map values must be non-empty strings")
+                continue
+            if (
+                not isinstance(value, list)
+                or not value
+                or not all(isinstance(item, str) and item for item in value)
+            ):
+                raise ValueError(
+                    "key_map values must be non-empty strings or lists of them"
+                )
 
     if "key_widths" in layout:
         widths = layout["key_widths"]
