@@ -822,6 +822,7 @@ class VirtualKeyboard(Gtk.Window):
         self.landscape_layout_combo = None
         self.detection_label = None
         self.lock_button = None
+        self._lock_press_active = False
         self.layout_selector = None
         self._active_layout_config = None
         self.current_layout_error = None
@@ -2149,16 +2150,29 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity_control.pack_start(self.opacity_icon, False, False, 0)
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
 
-        self.lock_button = Gtk.ToggleButton()
+        self.lock_button = Gtk.Button()
         self.lock_button.set_name("layout-lock-button")
         self.lock_button.set_relief(Gtk.ReliefStyle.NONE)
         self.lock_button.set_valign(Gtk.Align.CENTER)
+        self.lock_button.set_can_focus(False)
         self.lock_button.set_tooltip_text(
             "Lock layout (ignore screen orientation changes)"
         )
         self.lock_button.set_image(self.create_lock_icon())
-        self.lock_button.set_active(self.layout_lock)
-        self.lock_button.connect("toggled", self.on_header_lock_toggled)
+        # Handle raw press/release events instead of relying on the button's
+        # built-in gesture: some touchscreens deliver pointer events without the
+        # enter/leave events that GtkButton needs, so a plain activation would
+        # not toggle on touch. The keyboard keys use the same approach.
+        self.lock_button.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+        )
+        self.lock_button.connect(
+            "button-press-event", self.on_lock_button_press_event
+        )
+        self.lock_button.connect(
+            "button-release-event", self.on_lock_button_release_event
+        )
+        self.update_lock_button_appearance()
         self.header.pack_start(self.lock_button)
 
         self.layout_selector = Gtk.ComboBoxText()
@@ -2502,8 +2516,42 @@ class VirtualKeyboard(Gtk.Window):
         self.sync_tray_items()
         self.save_settings()
 
-    def on_header_lock_toggled(self, widget):
-        self.set_layout_lock(widget.get_active())
+    def on_lock_button_press_event(self, widget, event):
+        if event.button != 1:
+            return False
+        self._lock_press_active = True
+        # Never show the focus ring, even if the theme or the compositor tries
+        # to focus the button.
+        widget.unset_state_flags(Gtk.StateFlags.FOCUSED)
+        return False
+
+    def on_lock_button_release_event(self, widget, event):
+        if event.button != 1:
+            return False
+        if self._lock_press_active:
+            self._lock_press_active = False
+            allocation = widget.get_allocation()
+            inside = allocation.width <= 1 or (
+                0 <= event.x <= allocation.width
+                and 0 <= event.y <= allocation.height
+            )
+            if inside:
+                self.set_layout_lock(not self.layout_lock)
+        return False
+
+    def update_lock_button_appearance(self):
+        if self.lock_button is None:
+            return
+        style = self.lock_button.get_style_context()
+        if self.layout_lock:
+            style.add_class("checked")
+        else:
+            style.remove_class("checked")
+        # While the pointer hovers the button GTK keeps the prelight style
+        # cached, so a class change is not repainted until the pointer leaves.
+        # Force the style to be re-resolved and the button redrawn right away.
+        self.lock_button.reset_style()
+        self.lock_button.queue_draw()
 
     def set_layout_lock(self, enabled, sync_controls=True):
         enabled = bool(enabled)
@@ -2519,11 +2567,7 @@ class VirtualKeyboard(Gtk.Window):
         self.save_settings()
 
     def sync_layout_lock_controls(self):
-        if (
-            self.lock_button is not None
-            and self.lock_button.get_active() != self.layout_lock
-        ):
-            self.lock_button.set_active(self.layout_lock)
+        self.update_lock_button_appearance()
         self.sync_tray_items()
 
     def preload_suggestions(self):
@@ -2885,6 +2929,11 @@ class VirtualKeyboard(Gtk.Window):
         lock_key_background = "transparent"
         lock_key_image = "none"
         lock_key_color = self.text_color
+        # Resting (unlocked) look. Pinning it here keeps the button's hover and
+        # press states from borrowing the theme's header-button highlight, which
+        # in some themes looks just like the checked (key-coloured) state.
+        lock_base_background = "transparent"
+        lock_base_border = "1px solid transparent"
 
         if self.style_variant == "onboard":
             lock_key_border = f"1px solid {rgba((12, 20, 32), 1.0)}"
@@ -2894,6 +2943,8 @@ class VirtualKeyboard(Gtk.Window):
                 f"{rgba((75, 86, 109), 1.0)}, {rgba((42, 51, 69), 1.0)})"
             )
             lock_key_color = rgba((244, 247, 251), 1.0)
+            lock_base_background = rgba((38, 49, 66), 1.0)
+            lock_base_border = f"1px solid {rgba((13, 21, 33), 1.0)}"
             css = f"""
             #viboard-main {{
                 background-color: {rgba((18, 24, 33), 1.0)};
@@ -3497,11 +3548,14 @@ class VirtualKeyboard(Gtk.Window):
                 min-height: 20px;
                 padding: 3px;
                 border-radius: 6px;
+                border: {lock_base_border};
+                background-color: {lock_base_background};
                 background-image: none;
                 box-shadow: none;
+                outline: none;
             }}
 
-            #viboard-main #layout-lock-button:checked {{
+            #viboard-main #layout-lock-button.checked {{
                 border: {lock_key_border};
                 background-color: {lock_key_background};
                 background-image: {lock_key_image};

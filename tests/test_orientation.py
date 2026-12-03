@@ -1,6 +1,13 @@
 """Tests for orientation-driven layout selection and the layout lock."""
 
 
+class FakeEvent:
+    def __init__(self, button=1, x=5, y=5):
+        self.button = button
+        self.x = x
+        self.y = y
+
+
 def test_resolve_detected_language(keyboard):
     assert keyboard.resolve_detected_language("hu_HU.UTF-8") == "hu"
     assert keyboard.resolve_detected_language("de_DE") == "de"
@@ -91,3 +98,68 @@ def test_apply_language_resolves_layout_for_current_orientation(keyboard):
 
     assert keyboard.language == "hu"
     assert keyboard.keyboard_layout == "hu-full"
+
+
+def test_lock_button_toggles_exactly_once_per_press(keyboard):
+    assert keyboard.layout_lock is False
+
+    keyboard.on_lock_button_press_event(keyboard.lock_button, FakeEvent())
+    keyboard.on_lock_button_release_event(keyboard.lock_button, FakeEvent())
+    assert keyboard.layout_lock is True
+
+    # A release without a preceding press must not toggle again.
+    keyboard.on_lock_button_release_event(keyboard.lock_button, FakeEvent())
+    assert keyboard.layout_lock is True
+
+    keyboard.on_lock_button_press_event(keyboard.lock_button, FakeEvent())
+    keyboard.on_lock_button_release_event(keyboard.lock_button, FakeEvent())
+    assert keyboard.layout_lock is False
+
+
+def test_lock_button_ignores_non_primary_button(keyboard):
+    keyboard.on_lock_button_press_event(
+        keyboard.lock_button, FakeEvent(button=3)
+    )
+    keyboard.on_lock_button_release_event(
+        keyboard.lock_button, FakeEvent(button=3)
+    )
+    assert keyboard.layout_lock is False
+
+
+def test_lock_button_checked_class_follows_state(keyboard):
+    style = keyboard.lock_button.get_style_context()
+    assert not style.has_class("checked")
+
+    keyboard.set_layout_lock(True)
+    assert style.has_class("checked")
+
+    keyboard.set_layout_lock(False)
+    assert not style.has_class("checked")
+
+
+def test_lock_button_cannot_take_focus(keyboard):
+    assert keyboard.lock_button.get_can_focus() is False
+
+
+def test_lock_button_hover_matches_resting_style(make_keyboard):
+    from viboard.gtk import Gtk
+
+    config = (
+        "[DEFAULT]\n"
+        "bg_color = 0,0,0\n"
+        "opacity = 0.9\n"
+        "text_color = white\n"
+        "style_variant = enhanced\n"
+        "gesture_enabled = False\n"
+        "text_prediction_enabled = False\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    keyboard = make_keyboard(config)
+    style = keyboard.lock_button.get_style_context()
+    for prop in ("background-color", "border-top-color"):
+        normal = style.get_property(prop, Gtk.StateFlags.NORMAL)
+        hover = style.get_property(prop, Gtk.StateFlags.PRELIGHT)
+        assert normal.to_string() == hover.to_string(), (prop, normal, hover)
+
+
