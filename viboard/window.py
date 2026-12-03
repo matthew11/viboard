@@ -396,23 +396,13 @@ class StatusNotifierTrayIcon:
                     "toggle-state": int(self.window.text_prediction_enabled),
                 },
             ),
+            (13, {"label": "Settings"}),
             (
-                3,
+                12,
                 {
-                    "label": "Touch Typing (requires app restart)",
+                    "label": "Lock Layout",
                     "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.gesture_enabled),
-                },
-            ),
-            (
-                4,
-                {
-                    "label": "Visual Feedback",
-                    "enabled": self.window.gesture_enabled,
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(
-                        self.window.gesture_visual_feedback_enabled
-                    ),
+                    "toggle-state": int(self.window.layout_lock),
                 },
             ),
             (
@@ -516,14 +506,14 @@ class StatusNotifierTrayIcon:
             2: lambda: self.window.set_text_prediction_enabled(
                 not self.window.text_prediction_enabled
             ),
-            3: self.toggle_gesture_typing,
-            4: lambda: self.window.set_gesture_visual_feedback_enabled(
-                not self.window.gesture_visual_feedback_enabled
-            ),
             8: lambda: self.window.on_tray_about(None),
             9: lambda: self.window.on_tray_quit(None),
             10: lambda: self.window.on_report_bugs(None),
             11: lambda: self.window.on_tray_homepage(None),
+            12: lambda: self.window.set_layout_lock(
+                not self.window.layout_lock
+            ),
+            13: lambda: self.window.open_settings_dialog(None),
         }
         if item_id in actions:
             GLib.idle_add(actions[item_id])
@@ -534,12 +524,6 @@ class StatusNotifierTrayIcon:
         if 0 <= layout_index < len(layout_choices):
             layout_key = layout_choices[layout_index][0]
             GLib.idle_add(self.window.set_keyboard_layout, layout_key)
-
-    def toggle_gesture_typing(self):
-        if self.window.gesture_enabled:
-            self.window.disable_gesture_typing()
-        else:
-            self.window.enable_gesture_typing()
 
     def emit_menu_updated(self):
         if self.menu_registration_id is None:
@@ -801,6 +785,7 @@ class VirtualKeyboard(Gtk.Window):
         self.gesture_enabled = True
         self.gesture_visual_feedback_enabled = True
         self.start_minimized = False
+        self.layout_lock = False
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
         self.language = "en"
         self.layout_variant = "default"
@@ -812,6 +797,7 @@ class VirtualKeyboard(Gtk.Window):
         self.portrait_layout_combo = None
         self.landscape_layout_combo = None
         self.detection_label = None
+        self.lock_button = None
         self.layout_selector = None
         self._active_layout_config = None
         self.current_layout_error = None
@@ -853,9 +839,8 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_menu = None
         self.tray_toggle_item = None
         self.tray_prediction_item = None
-        self.tray_gesture_item = None
-        self.tray_visual_feedback_item = None
         self.tray_start_minimized_item = None
+        self.tray_lock_item = None
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
@@ -1062,9 +1047,8 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_menu = None
         self.tray_toggle_item = None
         self.tray_prediction_item = None
-        self.tray_gesture_item = None
-        self.tray_visual_feedback_item = None
         self.tray_start_minimized_item = None
+        self.tray_lock_item = None
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
@@ -1081,23 +1065,19 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_prediction_item.connect("toggled", self.on_tray_prediction_toggled)
         tray_menu.append(self.tray_prediction_item)
 
-        self.tray_gesture_item = Gtk.CheckMenuItem(
-            label="Touch Typing (requires app restart)"
-        )
-        self.tray_gesture_item.connect("toggled", self.on_tray_gesture_toggled)
-        tray_menu.append(self.tray_gesture_item)
-
-        self.tray_visual_feedback_item = Gtk.CheckMenuItem(label="Visual Feedback")
-        self.tray_visual_feedback_item.connect(
-            "toggled", self.on_tray_visual_feedback_toggled
-        )
-        tray_menu.append(self.tray_visual_feedback_item)
+        settings_item = Gtk.MenuItem(label="Settings")
+        settings_item.connect("activate", self.open_settings_dialog)
+        tray_menu.append(settings_item)
 
         self.tray_start_minimized_item = Gtk.CheckMenuItem(label="Start Minimized")
         self.tray_start_minimized_item.connect(
             "toggled", self.on_tray_start_minimized_toggled
         )
         tray_menu.append(self.tray_start_minimized_item)
+
+        self.tray_lock_item = Gtk.CheckMenuItem(label="Lock Layout")
+        self.tray_lock_item.connect("toggled", self.on_tray_lock_toggled)
+        tray_menu.append(self.tray_lock_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
 
@@ -1190,21 +1170,13 @@ class VirtualKeyboard(Gtk.Window):
         if not self._syncing_tray_items:
             self.set_text_prediction_enabled(widget.get_active())
 
-    def on_tray_gesture_toggled(self, widget):
-        if self._syncing_tray_items:
-            return
-        if widget.get_active():
-            self.enable_gesture_typing()
-        else:
-            self.disable_gesture_typing()
-
-    def on_tray_visual_feedback_toggled(self, widget):
-        if not self._syncing_tray_items:
-            self.set_gesture_visual_feedback_enabled(widget.get_active())
-
     def on_tray_start_minimized_toggled(self, widget):
         if not self._syncing_tray_items:
             self.set_start_minimized(widget.get_active())
+
+    def on_tray_lock_toggled(self, widget):
+        if not self._syncing_tray_items:
+            self.set_layout_lock(widget.get_active())
 
     def on_tray_layout_toggled(self, widget, layout_key):
         if not self._syncing_tray_items and widget.get_active():
@@ -1256,15 +1228,10 @@ class VirtualKeyboard(Gtk.Window):
         try:
             if self.tray_prediction_item is not None:
                 self.tray_prediction_item.set_active(self.text_prediction_enabled)
-            if self.tray_gesture_item is not None:
-                self.tray_gesture_item.set_active(self.gesture_enabled)
-            if self.tray_visual_feedback_item is not None:
-                self.tray_visual_feedback_item.set_active(
-                    self.gesture_visual_feedback_enabled
-                )
-                self.tray_visual_feedback_item.set_sensitive(self.gesture_enabled)
             if self.tray_start_minimized_item is not None:
                 self.tray_start_minimized_item.set_active(self.start_minimized)
+            if self.tray_lock_item is not None:
+                self.tray_lock_item.set_active(self.layout_lock)
             for layout_key, item in self.tray_layout_items.items():
                 item.set_active(layout_key == self.keyboard_layout)
         finally:
@@ -1485,6 +1452,8 @@ class VirtualKeyboard(Gtk.Window):
             return False
 
         self.current_orientation = orientation
+        if self.layout_lock:
+            return False
         self.apply_orientation_layout()
         return False
 
@@ -1999,6 +1968,17 @@ class VirtualKeyboard(Gtk.Window):
                 self.make_shrinkable(child)
         return widget
 
+    def create_lock_icon(self):
+        theme = Gtk.IconTheme.get_default()
+        for name in (
+            "view-pin-symbolic",
+            "changes-prevent-symbolic",
+            "emblem-important-symbolic",
+        ):
+            if theme is not None and theme.has_icon(name):
+                return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
+        return Gtk.Label(label="📌")
+
     def create_settings(self):
         if self.header is None:
             return
@@ -2029,6 +2009,18 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity_control.set_tooltip_text("opacity")
         self.opacity_control.pack_start(self.opacity_icon, False, False, 0)
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
+
+        self.lock_button = Gtk.ToggleButton()
+        self.lock_button.set_name("layout-lock-button")
+        self.lock_button.set_relief(Gtk.ReliefStyle.NONE)
+        self.lock_button.set_valign(Gtk.Align.CENTER)
+        self.lock_button.set_tooltip_text(
+            "Lock layout (ignore screen orientation changes)"
+        )
+        self.lock_button.set_image(self.create_lock_icon())
+        self.lock_button.set_active(self.layout_lock)
+        self.lock_button.connect("toggled", self.on_header_lock_toggled)
+        self.header.pack_start(self.lock_button)
 
         self.layout_selector = Gtk.ComboBoxText()
         self.layout_selector.set_tooltip_text("Layout for the current orientation")
@@ -2340,6 +2332,30 @@ class VirtualKeyboard(Gtk.Window):
         self.start_minimized = enabled
         self.sync_tray_items()
         self.save_settings()
+
+    def on_header_lock_toggled(self, widget):
+        self.set_layout_lock(widget.get_active())
+
+    def set_layout_lock(self, enabled, sync_controls=True):
+        enabled = bool(enabled)
+        if enabled == self.layout_lock:
+            return
+
+        self.layout_lock = enabled
+        if sync_controls:
+            self.sync_layout_lock_controls()
+        if not enabled:
+            # Unlocking returns to the layout for the current orientation.
+            self.apply_orientation_layout()
+        self.save_settings()
+
+    def sync_layout_lock_controls(self):
+        if (
+            self.lock_button is not None
+            and self.lock_button.get_active() != self.layout_lock
+        ):
+            self.lock_button.set_active(self.layout_lock)
+        self.sync_tray_items()
 
     def preload_suggestions(self):
         self.suggestion_engine.ensure_loaded()
@@ -2696,7 +2712,19 @@ class VirtualKeyboard(Gtk.Window):
                 int(accent_rgb[2] * 255),
             )
 
+        lock_key_border = "1px solid transparent"
+        lock_key_background = "transparent"
+        lock_key_image = "none"
+        lock_key_color = self.text_color
+
         if self.style_variant == "onboard":
+            lock_key_border = f"1px solid {rgba((12, 20, 32), 1.0)}"
+            lock_key_background = rgba((48, 58, 76), 1.0)
+            lock_key_image = (
+                "linear-gradient(to bottom, "
+                f"{rgba((75, 86, 109), 1.0)}, {rgba((42, 51, 69), 1.0)})"
+            )
+            lock_key_color = rgba((244, 247, 251), 1.0)
             css = f"""
             #viboard-main {{
                 background-color: {rgba((18, 24, 33), 1.0)};
@@ -2943,6 +2971,10 @@ class VirtualKeyboard(Gtk.Window):
             suggestion_rgb = adjust_rgb(base_rgb, 18)
             text_rgb = contrast_text_rgb(key_rgb)
             accent = accent_color(base_rgb)
+            lock_key_border = "1px solid transparent"
+            lock_key_background = rgba(key_rgb, 1.0)
+            lock_key_image = "none"
+            lock_key_color = f"rgb({rgb_css(text_rgb)})"
             css = f"""
             #viboard-main {{
                 background-color: {rgba(window_rgb, 1.0)};
@@ -3121,6 +3153,10 @@ class VirtualKeyboard(Gtk.Window):
             }}
             """
         else:
+            lock_key_border = f"1px solid {self.text_color}"
+            lock_key_background = "transparent"
+            lock_key_image = "none"
+            lock_key_color = self.text_color
             css = f"""
             #viboard-main {{
                 background-color: rgba({self.bg_color}, {self.opacity});
@@ -3283,6 +3319,24 @@ class VirtualKeyboard(Gtk.Window):
             #viboard-main #lockscreen-close-button:hover {{
                 border-color: #00CACB;
                 background-color: rgba(40, 40, 40, 0.85);
+            }}
+        """
+
+        css += f"""
+            #viboard-main #layout-lock-button {{
+                min-width: 20px;
+                min-height: 20px;
+                padding: 3px;
+                border-radius: 6px;
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            #viboard-main #layout-lock-button:checked {{
+                border: {lock_key_border};
+                background-color: {lock_key_background};
+                background-image: {lock_key_image};
+                color: {lock_key_color};
             }}
         """
 
@@ -3860,6 +3914,11 @@ class VirtualKeyboard(Gtk.Window):
                     "start_minimized",
                     fallback=False,
                 )
+                self.layout_lock = self.config.getboolean(
+                    "DEFAULT",
+                    "layout_lock",
+                    fallback=False,
+                )
                 self.language = self.normalize_language(
                     self.config.get("DEFAULT", "language", fallback="en")
                 )
@@ -3910,6 +3969,7 @@ class VirtualKeyboard(Gtk.Window):
             "style_variant": self.style_variant,
             "text_prediction_enabled": str(self.text_prediction_enabled),
             "start_minimized": str(self.start_minimized),
+            "layout_lock": str(self.layout_lock),
             "gesture_enabled": str(self.gesture_enabled),
             "gesture_visual_feedback_enabled": str(
                 self.gesture_visual_feedback_enabled

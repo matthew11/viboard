@@ -247,6 +247,17 @@ layout_portrait = hu
 layout_landscape = hu-full
 ```
 
+### Locking the Layout
+
+The header has a pin button next to the layout selector. When it is enabled the layout is locked and no longer follows screen orientation changes, so rotating the device keeps the current layout. While the lock is active the button is filled with the same colour as the keyboard keys, so it follows the selected theme; clicking it again unlocks the layout and returns to the layout for the current orientation.
+
+The same toggle is available in the tray menu as **Lock Layout**. The state is stored in `~/.config/viboard/settings.conf`:
+
+```ini
+[DEFAULT]
+layout_lock = True
+```
+
 ### Automatic Layout Detection
 viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog (or tray menu). The app will:
 - Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources`) for the active layout.
