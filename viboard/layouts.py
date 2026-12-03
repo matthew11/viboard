@@ -104,6 +104,52 @@ def discover_layouts(user_layout_dir=USER_LAYOUT_DIR):
     return layouts
 
 
+def discover_language_metadata(user_layout_dir=USER_LAYOUT_DIR):
+    """Read per-language metadata from languages/<language>/metadata.json.
+
+    Missing or invalid metadata files are skipped. The returned mapping is keyed
+    by language id and carries the default portrait/landscape variant names,
+    which the window uses to pick an orientation-specific layout.
+    """
+    metadata_by_language = {}
+    for layout_dir in get_layout_directories(user_layout_dir):
+        if not os.path.isdir(layout_dir):
+            continue
+
+        for entry in sorted(os.listdir(layout_dir)):
+            language_dir = os.path.join(layout_dir, entry)
+            metadata_path = os.path.join(language_dir, "metadata.json")
+            if not os.path.isfile(metadata_path):
+                continue
+
+            try:
+                with open(metadata_path, "r", encoding="utf-8") as metadata_file:
+                    metadata = json.load(metadata_file)
+            except (OSError, ValueError) as exc:
+                print(
+                    f"Warning: Could not load language metadata "
+                    f"{metadata_path} ({exc})."
+                )
+                continue
+
+            if not isinstance(metadata, dict):
+                continue
+
+            language = metadata.get("id")
+            if not isinstance(language, str) or not language:
+                language = entry
+
+            metadata_by_language[language] = {
+                "id": language,
+                "label": metadata.get("label", language),
+                "system_codes": metadata.get("system_codes", []),
+                "default_portrait": metadata.get("default_portrait"),
+                "default_landscape": metadata.get("default_landscape"),
+            }
+
+    return metadata_by_language
+
+
 def _flatten_key_attributes(keys):
     labels = {}
     shifted = {}

@@ -2,5 +2,6 @@
   "id": "ru",
   "label": "Russian",
   "system_codes": ["ru", "ru_RU", "Russian"],
-  "default_variant": "default"
+  "default_portrait": "default",
+  "default_landscape": "default"
 }

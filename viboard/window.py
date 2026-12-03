@@ -32,8 +32,18 @@ from .gtk import (
 )
 from .input_backends import NullInputBackend, UInputBackend
 from .keymaps import merge_key_map
-from .layouts import discover_layouts, get_default_layout_key, get_layout_choices, load_keyboard_layout
+from .layouts import (
+    discover_language_metadata,
+    discover_layouts,
+    get_default_layout_key,
+    get_layout_choices,
+    load_keyboard_layout,
+)
 from .suggestions import HunspellSuggestionEngine
+
+
+ORIENTATION_PORTRAIT = "portrait"
+ORIENTATION_LANDSCAPE = "landscape"
 
 
 STATUS_NOTIFIER_ITEM_XML = """
@@ -305,10 +315,12 @@ class StatusNotifierTrayIcon:
         invocation,
     ):
         if method_name == "GetLayout":
+            values = parameters.unpack()
+            parent_id = values[0] if values else 0
             invocation.return_value(
                 GLib.Variant(
                     "(u(ia{sv}av))",
-                    (self.menu_revision, self.get_menu_layout()),
+                    (self.menu_revision, self.get_menu_layout(parent_id)),
                 )
             )
             return
@@ -436,7 +448,7 @@ class StatusNotifierTrayIcon:
                 break
         else:
             for index, (layout_key, layout_label) in enumerate(
-                self.window.keyboard_layout_choices
+                self.window.get_tray_layout_choices()
             ):
                 if self.layout_item_id(index) == item_id:
                     properties.update(
@@ -468,15 +480,26 @@ class StatusNotifierTrayIcon:
             (item_id, self.get_menu_properties(item_id), children or []),
         )
 
-    def get_menu_layout(self):
-        layout_children = [
-            self.menu_layout_item(self.layout_item_id(index))
-            for index, _choice in enumerate(self.window.keyboard_layout_choices)
-        ]
+    def get_menu_layout(self, parent_id=0):
+        if parent_id == self.MENU_LAYOUT_ID:
+            children = [
+                self.menu_layout_item(self.layout_item_id(index))
+                for index, _choice in enumerate(
+                    self.window.get_tray_layout_choices()
+                )
+            ]
+            return (parent_id, self.get_menu_properties(parent_id), children)
+
+        if parent_id != 0:
+            return (parent_id, self.get_menu_properties(parent_id), [])
+
         children = []
         for item_id, _properties in self.menu_rows():
             if item_id == self.MENU_LAYOUT_ID:
-                children.append(self.menu_layout_item(item_id, layout_children))
+                _submenu_id, _submenu_props, submenu_children = self.get_menu_layout(
+                    item_id
+                )
+                children.append(self.menu_layout_item(item_id, submenu_children))
             else:
                 children.append(self.menu_layout_item(item_id))
         return (0, {}, children)
@@ -507,8 +530,9 @@ class StatusNotifierTrayIcon:
             return
 
         layout_index = item_id - self.MENU_LAYOUT_ID_OFFSET
-        if 0 <= layout_index < len(self.window.keyboard_layout_choices):
-            layout_key = self.window.keyboard_layout_choices[layout_index][0]
+        layout_choices = self.window.get_tray_layout_choices()
+        if 0 <= layout_index < len(layout_choices):
+            layout_key = layout_choices[layout_index][0]
             GLib.idle_add(self.window.set_keyboard_layout, layout_key)
 
     def toggle_gesture_typing(self):
@@ -528,6 +552,46 @@ class StatusNotifierTrayIcon:
             "LayoutUpdated",
             GLib.Variant("(ui)", (self.menu_revision, 0)),
         )
+        updates = self.get_toggle_state_updates()
+        if updates:
+            self.connection.emit_signal(
+                None,
+                self.MENU_PATH,
+                self.MENU_INTERFACE_NAME,
+                "ItemsPropertiesUpdated",
+                GLib.Variant("(a(ia{sv})a(ias))", (updates, [])),
+            )
+
+    def get_toggle_state_updates(self):
+        """Collect the current toggle states so clients refresh radio/check marks."""
+        updates = []
+        for item_id, properties in self.menu_rows():
+            if not properties.get("toggle-type"):
+                continue
+            updates.append(
+                (
+                    item_id,
+                    {
+                        "toggle-state": GLib.Variant(
+                            "i", int(properties.get("toggle-state", 0))
+                        )
+                    },
+                )
+            )
+        for index, (layout_key, _label) in enumerate(
+            self.window.get_tray_layout_choices()
+        ):
+            updates.append(
+                (
+                    self.layout_item_id(index),
+                    {
+                        "toggle-state": GLib.Variant(
+                            "i", int(layout_key == self.window.keyboard_layout)
+                        )
+                    },
+                )
+            )
+        return updates
 
     def unregister(self):
         if self.menu_registration_id is not None:
@@ -707,6 +771,7 @@ class VirtualKeyboard(Gtk.Window):
         self.connect("destroy", self.on_destroy)
         self.connect("map-event", self.on_map_keep_above)
         self.connect("window-state-event", self.on_window_state_changed)
+        self.connect("configure-event", self.on_configure_event_orientation)
         self._keep_above_retries = 0
         self._keep_above_timer_id = None
         self.width = 0
@@ -723,6 +788,9 @@ class VirtualKeyboard(Gtk.Window):
         self.keyboard_layouts = discover_layouts(
             os.path.join(self.CONFIG_DIR, "languages")
         )
+        self.language_metadata = discover_language_metadata(
+            os.path.join(self.CONFIG_DIR, "languages")
+        )
         self.keyboard_layout_choices = get_layout_choices(self.keyboard_layouts)
 
         self.bg_color = "0,0,0"
@@ -737,14 +805,24 @@ class VirtualKeyboard(Gtk.Window):
         self.language = "en"
         self.layout_variant = "default"
         self.auto_layout = True
+        self.layout_preferences = {}
+        self.current_orientation = ORIENTATION_PORTRAIT
         self._syncing_layout_items = False
         self.language_combo = None
-        self.layout_combo = None
+        self.portrait_layout_combo = None
+        self.landscape_layout_combo = None
         self.detection_label = None
         self.layout_selector = None
         self._active_layout_config = None
         self.current_layout_error = None
         self.read_settings()
+        self.current_orientation = self.get_screen_orientation()
+        self.keyboard_layout = self.resolve_layout_for_orientation(
+            self.language, self.current_orientation
+        )
+        self.layout_variant = self.keyboard_layouts[self.keyboard_layout].get(
+            "variant", "default"
+        )
         if self.lockscreen_mode:
             self.opacity = "1.00"
             self.text_prediction_enabled = False
@@ -778,6 +856,8 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_gesture_item = None
         self.tray_visual_feedback_item = None
         self.tray_start_minimized_item = None
+        self.tray_layout_item = None
+        self.tray_layout_menu = None
         self.tray_layout_items = {}
         self.settings_dialog = None
         self.settings_gesture_check = None
@@ -881,6 +961,7 @@ class VirtualKeyboard(Gtk.Window):
             self.enable_gesture_typing(sync_controls=False, save=False)
 
         self.sync_caps_lock_from_system(connect=True)
+        self.connect_orientation_monitoring()
 
         if self.auto_layout and not self.lockscreen_mode:
             GLib.idle_add(self._detect_and_apply_language)
@@ -984,6 +1065,8 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_gesture_item = None
         self.tray_visual_feedback_item = None
         self.tray_start_minimized_item = None
+        self.tray_layout_item = None
+        self.tray_layout_menu = None
         self.tray_layout_items = {}
         if warning:
             print(warning)
@@ -1020,21 +1103,10 @@ class VirtualKeyboard(Gtk.Window):
 
         layout_item = Gtk.MenuItem(label="Keyboard Layout")
         layout_menu = Gtk.Menu()
-        self.tray_layout_items = {}
-        first_layout_item = None
-        for layout_key, layout_label in self.keyboard_layout_choices:
-            if first_layout_item is None:
-                item = Gtk.RadioMenuItem.new_with_label(None, layout_label)
-                first_layout_item = item
-            else:
-                item = Gtk.RadioMenuItem.new_with_label_from_widget(
-                    first_layout_item,
-                    layout_label,
-                )
-            item.connect("toggled", self.on_tray_layout_toggled, layout_key)
-            layout_menu.append(item)
-            self.tray_layout_items[layout_key] = item
         layout_item.set_submenu(layout_menu)
+        self.tray_layout_item = layout_item
+        self.tray_layout_menu = layout_menu
+        self.populate_tray_layout_menu()
         tray_menu.append(layout_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
@@ -1138,6 +1210,47 @@ class VirtualKeyboard(Gtk.Window):
         if not self._syncing_tray_items and widget.get_active():
             self.set_keyboard_layout(layout_key)
 
+    def populate_tray_layout_menu(self):
+        menu = getattr(self, "tray_layout_menu", None)
+        if menu is None:
+            return
+        choices = self.get_tray_layout_choices()
+        if [layout_key for layout_key, _label in choices] == list(
+            self.tray_layout_items
+        ):
+            self.sync_tray_layout_active()
+            return
+        self._syncing_tray_items = True
+        try:
+            for child in menu.get_children():
+                menu.remove(child)
+            self.tray_layout_items = {}
+            first_item = None
+            for layout_key, layout_label in choices:
+                if first_item is None:
+                    item = Gtk.RadioMenuItem.new_with_label(None, layout_label)
+                    first_item = item
+                else:
+                    item = Gtk.RadioMenuItem.new_with_label_from_widget(
+                        first_item,
+                        layout_label,
+                    )
+                item.connect("toggled", self.on_tray_layout_toggled, layout_key)
+                menu.append(item)
+                self.tray_layout_items[layout_key] = item
+                item.set_active(layout_key == self.keyboard_layout)
+            menu.show_all()
+        finally:
+            self._syncing_tray_items = False
+
+    def sync_tray_layout_active(self):
+        self._syncing_tray_items = True
+        try:
+            for layout_key, item in self.tray_layout_items.items():
+                item.set_active(layout_key == self.keyboard_layout)
+        finally:
+            self._syncing_tray_items = False
+
     def sync_tray_items(self):
         self._syncing_tray_items = True
         try:
@@ -1163,6 +1276,226 @@ class VirtualKeyboard(Gtk.Window):
         if layout_key in self.keyboard_layouts:
             return layout_key
         return get_default_layout_key(self.keyboard_layouts)
+
+    def get_available_languages(self):
+        languages = set(getattr(self, "language_metadata", {}))
+        for layout_key, metadata in self.keyboard_layouts.items():
+            languages.add(metadata.get("language", layout_key))
+        return sorted(languages)
+
+    def normalize_language(self, language):
+        available = self.get_available_languages()
+        if language in available:
+            return language
+
+        resolved = self.resolve_detected_language(language)
+        if resolved is not None:
+            return resolved
+
+        if "en" in available:
+            return "en"
+        if available:
+            return available[0]
+        return DEFAULT_KEYBOARD_LAYOUT
+
+    def resolve_detected_language(self, detected):
+        if not detected:
+            return None
+
+        candidate = str(detected).lower()
+        available = self.get_available_languages()
+        if candidate in available:
+            return candidate
+
+        for language in available:
+            metadata = getattr(self, "language_metadata", {}).get(language, {})
+            codes = [
+                str(code).lower()
+                for code in metadata.get("system_codes", [])
+                if isinstance(code, str)
+            ]
+            if candidate in codes:
+                return language
+            for code in codes:
+                if candidate.startswith(f"{code}_") or candidate.startswith(
+                    f"{code}-"
+                ):
+                    return language
+        return None
+
+    def get_layouts_for_language(self, language):
+        layouts = [
+            (layout_key, metadata)
+            for layout_key, metadata in self.keyboard_layouts.items()
+            if metadata.get("language", layout_key) == language
+        ]
+
+        def sort_key(item):
+            layout_key, metadata = item
+            order = metadata.get("order")
+            if isinstance(order, int):
+                return (0, order, layout_key)
+            return (1, 0, layout_key)
+
+        return sorted(layouts, key=sort_key)
+
+    def get_layout_choices_for_language(self, language):
+        labels = dict(self.keyboard_layout_choices)
+        return [
+            (
+                layout_key,
+                labels.get(layout_key, metadata.get("label", layout_key)),
+            )
+            for layout_key, metadata in self.get_layouts_for_language(language)
+        ]
+
+    def get_tray_layout_choices(self):
+        """Layout choices shown in the tray, filtered to the active language."""
+        return self.get_layout_choices_for_language(self.language) or list(
+            self.keyboard_layout_choices
+        )
+
+    def get_preferred_layout(self, language, orientation):
+        preference = self.layout_preferences.get(language, {}).get(orientation)
+        if preference in self.keyboard_layouts:
+            metadata = self.keyboard_layouts[preference]
+            if metadata.get("language", preference) == language:
+                return preference
+        return None
+
+    def get_default_variant_layout(self, language, variant):
+        if not isinstance(variant, str) or not variant:
+            return None
+        for layout_key, metadata in self.get_layouts_for_language(language):
+            if metadata.get("variant", "default") == variant:
+                return layout_key
+        return None
+
+    def resolve_layout_for_orientation(self, language, orientation):
+        language = self.normalize_language(language)
+        other_orientation = (
+            ORIENTATION_LANDSCAPE
+            if orientation == ORIENTATION_PORTRAIT
+            else ORIENTATION_PORTRAIT
+        )
+
+        preferred = self.get_preferred_layout(language, orientation)
+        if preferred is not None:
+            return preferred
+
+        defaults = getattr(self, "language_metadata", {}).get(language, {})
+        for key in (
+            f"default_{orientation}",
+            f"default_{other_orientation}",
+        ):
+            layout_key = self.get_default_variant_layout(language, defaults.get(key))
+            if layout_key is not None:
+                return layout_key
+
+        fallback = self.get_preferred_layout(language, other_orientation)
+        if fallback is not None:
+            return fallback
+
+        layouts = self.get_layouts_for_language(language)
+        if layouts:
+            return layouts[0][0]
+
+        return get_default_layout_key(self.keyboard_layouts)
+
+    def apply_language(self, language):
+        language = self.normalize_language(language)
+        self.language = language
+        target = self.resolve_layout_for_orientation(language, self.current_orientation)
+        if target != self.keyboard_layout:
+            self._apply_layout(target)
+        else:
+            self.save_settings()
+        self.refresh_settings_comboboxes()
+        self.refresh_header_layout_selector()
+
+    def get_screen_orientation(self):
+        display = Gdk.Display.get_default()
+        monitor = None
+        if display is not None:
+            window = self.get_window()
+            if window is not None:
+                try:
+                    monitor = display.get_monitor_at_window(window)
+                except Exception:
+                    monitor = None
+            if monitor is None:
+                try:
+                    monitor = display.get_primary_monitor()
+                except Exception:
+                    monitor = None
+            if monitor is None:
+                try:
+                    if display.get_n_monitors() > 0:
+                        monitor = display.get_monitor(0)
+                except Exception:
+                    monitor = None
+
+        if monitor is not None:
+            geometry = monitor.get_geometry()
+            if geometry.width > 0 and geometry.height > 0:
+                return (
+                    ORIENTATION_LANDSCAPE
+                    if geometry.width > geometry.height
+                    else ORIENTATION_PORTRAIT
+                )
+
+        width, height = self.get_size()
+        if width > 1 and height > 1:
+            return (
+                ORIENTATION_LANDSCAPE
+                if width > height
+                else ORIENTATION_PORTRAIT
+            )
+        return ORIENTATION_PORTRAIT
+
+    def connect_orientation_monitoring(self):
+        display = Gdk.Display.get_default()
+        if display is not None:
+            try:
+                display.connect("monitor-changed", self.on_display_monitor_changed)
+            except (TypeError, AttributeError):
+                pass
+
+        try:
+            screen = Gdk.Screen.get_default()
+        except AttributeError:
+            screen = None
+        if screen is not None:
+            try:
+                screen.connect("size-changed", self.on_screen_size_changed)
+            except TypeError:
+                pass
+
+    def on_display_monitor_changed(self, display, monitor=None):
+        GLib.idle_add(self.refresh_orientation)
+        return False
+
+    def on_screen_size_changed(self, screen):
+        GLib.idle_add(self.refresh_orientation)
+        return False
+
+    def refresh_orientation(self):
+        orientation = self.get_screen_orientation()
+        if orientation == self.current_orientation:
+            return False
+
+        self.current_orientation = orientation
+        self.apply_orientation_layout()
+        return False
+
+    def apply_orientation_layout(self):
+        target = self.resolve_layout_for_orientation(
+            self.language, self.current_orientation
+        )
+        if target != self.keyboard_layout:
+            self._apply_layout(target)
+        self.refresh_header_layout_selector()
+        self.refresh_settings_comboboxes()
 
     def get_layout_config(self):
         if getattr(self, "_active_layout_config", None) is None:
@@ -1421,26 +1754,12 @@ class VirtualKeyboard(Gtk.Window):
 
     def _detect_and_apply_language(self):
         detected = self.detect_system_language()
-        target = detected if detected in self.keyboard_layouts else "en"
         self.update_detection_label(detected)
-        # Only apply the detected keyboard layout if it actually changed
-        if self.language != target:
-            self.language = target
-            if self.keyboard_layout != target:
-                self.keyboard_layout = target
-                self._active_layout_config = None
-                self.refresh_layout_character_lookup()
-                self.apply_backend_key_map()
-                self.rebuild_keyboard_grid()
-                if self.gesture_controller is not None:
-                    self.gesture_controller.refresh_layout_cache()
-                    self.gesture_controller.queue_overlay_draw()
-                self.clear_suggestion_override(update=False)
-                self.current_word = ""
-                self.update_suggestions()
-                self.sync_tray_items()
-                self.save_settings()
-                self.refresh_header_layout_selector()
+        target = self.resolve_detected_language(detected)
+        if target is None:
+            target = self.normalize_language(self.language)
+        if target != self.language:
+            self.apply_language(target)
 
     def update_detection_label(self, detected: str | None):
         label = getattr(self, "detection_label", None)
@@ -1455,8 +1774,20 @@ class VirtualKeyboard(Gtk.Window):
             if not self.auto_layout:
                 self.auto_layout = True
                 self._detect_and_apply_language()
+                self.save_settings()
             return
 
+        normalized_layout = self.normalize_keyboard_layout(layout_key)
+        metadata = self.keyboard_layouts[normalized_layout]
+        language = metadata.get("language", normalized_layout)
+        self.language = language
+        self.layout_preferences.setdefault(language, {})[
+            self.current_orientation
+        ] = normalized_layout
+        self._apply_layout(normalized_layout)
+        self.refresh_settings_comboboxes()
+
+    def _apply_layout(self, layout_key):
         normalized_layout = self.normalize_keyboard_layout(layout_key)
         self.keyboard_layout = normalized_layout
         self._active_layout_config = None
@@ -1467,52 +1798,32 @@ class VirtualKeyboard(Gtk.Window):
         self.apply_backend_key_map()
         self.clear_suggestion_override(update=False)
         self.current_word = ""
-        if self.rebuild_keyboard_grid():
+        rebuilt = self.rebuild_keyboard_grid()
+        if rebuilt:
             self.current_layout_error = None
-            self.current_word = ""
-            self.update_suggestions()
-            self.sync_tray_items()
-            self.save_settings()
-            self.refresh_header_layout_selector()
-            if self.gesture_controller is not None:
-                self.gesture_controller.refresh_layout_cache()
-                self.gesture_controller.queue_overlay_draw()
-        else:
-            self.current_word = ""
-            self.update_suggestions()
-            self.sync_tray_items()
-            self.save_settings()
-            self.refresh_header_layout_selector()
+        self.current_word = ""
+        self.update_suggestions()
+        self.sync_tray_items()
+        self.save_settings()
+        self.refresh_header_layout_selector()
+        if rebuilt and self.gesture_controller is not None:
+            self.gesture_controller.refresh_layout_cache()
+            self.gesture_controller.queue_overlay_draw()
 
     def refresh_header_layout_selector(self):
+        self.populate_tray_layout_menu()
         if getattr(self, "layout_selector", None) is None:
             return
         self._syncing_layout_items = True
         try:
-            # Rebuild the model with only current language's layout variants
-            model = self.layout_selector.get_model()
-            if model:
-                # Clear existing items
-                self.layout_selector.remove_all()
-            else:
-                model = Gtk.ListStore(str, str)
-                self.layout_selector.set_model(model)
-
-            # Populate with layout variants of the current language
-            for layout_key, layout_name in self.keyboard_layout_choices:
-                layout_language = self.keyboard_layouts[layout_key].get(
-                    "language", layout_key
-                )
-                if layout_language == self.language:
-                    self.layout_selector.append(layout_key, layout_name)
-
-            if self.layout_selector.get_model() and len(
-                self.layout_selector.get_model()
-            ) == 0:
-                # Fallback: show all layouts if none match current language
-                for layout_key, layout_name in self.keyboard_layout_choices:
-                    self.layout_selector.append(layout_key, layout_name)
-
+            if self.layout_selector.get_model() is None:
+                self.layout_selector.set_model(Gtk.ListStore(str, str))
+            self.layout_selector.remove_all()
+            choices = self.get_layout_choices_for_language(self.language)
+            if not choices:
+                choices = self.keyboard_layout_choices
+            for layout_key, layout_name in choices:
+                self.layout_selector.append(layout_key, layout_name)
             self.layout_selector.set_active_id(self.keyboard_layout)
         finally:
             self._syncing_layout_items = False
@@ -1720,16 +2031,12 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
 
         self.layout_selector = Gtk.ComboBoxText()
-        self.layout_selector.set_tooltip_text("Keyboard layout")
+        self.layout_selector.set_tooltip_text("Layout for the current orientation")
         self.layout_selector.set_name("layout-selector")
-        # Populate only with layout variants of the current language,
-        # mirroring the settings dialog behaviour.
-        for layout_key, layout_name in self.keyboard_layout_choices:
-            layout_language = self.keyboard_layouts[layout_key].get(
-                "language", layout_key
-            )
-            if layout_language == self.language:
-                self.layout_selector.append(layout_key, layout_name)
+        for layout_key, layout_name in self.get_layout_choices_for_language(
+            self.language
+        ):
+            self.layout_selector.append(layout_key, layout_name)
         if not self.layout_selector.get_model() or len(
             self.layout_selector.get_model()
         ) == 0:
@@ -1802,14 +2109,16 @@ class VirtualKeyboard(Gtk.Window):
         language_ids = {}
         for layout_id, layout in self.keyboard_layouts.items():
             language_id = layout.get("language", layout_id)
-            if language_id not in language_ids:
-                language_ids[language_id] = layout.get("label", language_id)
+            language_ids.setdefault(language_id, layout.get("label", language_id))
+        for language_id in self.get_available_languages():
+            metadata = self.language_metadata.get(language_id, {})
+            language_ids.setdefault(language_id, metadata.get("label", language_id))
         for language_id, language_name in sorted(
             language_ids.items(), key=lambda item: item[1].lower()
         ):
             language_combo.append(language_id, language_name)
         language_combo.set_active_id(
-            "auto" if self.auto_layout else (self.language or self.keyboard_layout)
+            "auto" if self.auto_layout else self.language
         )
         language_combo.connect("changed", self.on_settings_language_changed)
         self.language_combo = language_combo
@@ -1822,19 +2131,17 @@ class VirtualKeyboard(Gtk.Window):
         detected = self.detect_system_language()
         self.update_detection_label(detected)
 
-        layout_label = Gtk.Label(label="Keyboard Layout", xalign=0)
-        layout_combo = Gtk.ComboBoxText()
-        for layout_key, layout_name in self.keyboard_layout_choices:
-            layout_language = self.keyboard_layouts[layout_key].get(
-                "language", layout_key
-            )
-            if layout_language == self.language:
-                layout_combo.append(layout_key, layout_name)
-        layout_combo.set_active_id(self.keyboard_layout)
-        layout_combo.connect("changed", self.on_settings_layout_changed)
-        self.layout_combo = layout_combo
-        grid.attach(layout_label, 0, 6, 1, 1)
-        grid.attach(layout_combo, 1, 6, 1, 1)
+        portrait_label = Gtk.Label(label="Portrait Layout", xalign=0)
+        portrait_combo = self.create_orientation_layout_combo(ORIENTATION_PORTRAIT)
+        self.portrait_layout_combo = portrait_combo
+        grid.attach(portrait_label, 0, 6, 1, 1)
+        grid.attach(portrait_combo, 1, 6, 1, 1)
+
+        landscape_label = Gtk.Label(label="Landscape Layout", xalign=0)
+        landscape_combo = self.create_orientation_layout_combo(ORIENTATION_LANDSCAPE)
+        self.landscape_layout_combo = landscape_combo
+        grid.attach(landscape_label, 0, 7, 1, 1)
+        grid.attach(landscape_combo, 1, 7, 1, 1)
 
         theme_label = Gtk.Label(label="Theme", xalign=0)
         color_combo = Gtk.ComboBoxText()
@@ -1848,8 +2155,8 @@ class VirtualKeyboard(Gtk.Window):
         for cell in color_combo.get_cells():
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             cell.set_property("width_chars", 3)
-        grid.attach(theme_label, 0, 7, 1, 1)
-        grid.attach(color_combo, 1, 7, 1, 1)
+        grid.attach(theme_label, 0, 8, 1, 1)
+        grid.attach(color_combo, 1, 8, 1, 1)
 
         self.settings_dialog = dialog
         dialog.show_all()
@@ -1862,7 +2169,8 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
         self.language_combo = None
-        self.layout_combo = None
+        self.portrait_layout_combo = None
+        self.landscape_layout_combo = None
         self.detection_label = None
         self.color_combobox = None
 
@@ -1883,13 +2191,52 @@ class VirtualKeyboard(Gtk.Window):
     def on_settings_start_minimized_toggled(self, widget):
         self.set_start_minimized(widget.get_active())
 
-    def on_settings_layout_changed(self, widget):
+    def create_orientation_layout_combo(self, orientation):
+        combo = Gtk.ComboBoxText()
+        combo.connect(
+            "changed", self.on_settings_orientation_layout_changed, orientation
+        )
+        self.populate_orientation_layout_combo(combo, orientation)
+        return combo
+
+    def populate_orientation_layout_combo(self, combo, orientation):
+        if combo is None:
+            return
+        self._syncing_layout_items = True
+        try:
+            combo.remove_all()
+            choices = self.get_layout_choices_for_language(self.language)
+            if not choices:
+                choices = self.keyboard_layout_choices
+            for layout_key, layout_name in choices:
+                combo.append(layout_key, layout_name)
+
+            target = self.layout_preferences.get(self.language, {}).get(orientation)
+            if target not in self.keyboard_layouts:
+                target = self.resolve_layout_for_orientation(
+                    self.language, orientation
+                )
+            combo.set_active_id(target)
+        finally:
+            self._syncing_layout_items = False
+
+    def on_settings_orientation_layout_changed(self, widget, orientation):
         if self._syncing_layout_items:
             return
         layout_key = widget.get_active_id()
-        if layout_key is not None:
-            self.set_keyboard_layout(layout_key)
-            self.refresh_settings_comboboxes()
+        if layout_key is None:
+            return
+
+        metadata = self.keyboard_layouts[layout_key]
+        language = metadata.get("language", self.language)
+        self.language = language
+        self.layout_preferences.setdefault(language, {})[orientation] = layout_key
+        if orientation == self.current_orientation:
+            self._apply_layout(layout_key)
+        else:
+            self.save_settings()
+        self.refresh_settings_comboboxes()
+        self.refresh_header_layout_selector()
 
     def on_header_layout_changed(self, widget):
         if self._syncing_layout_items:
@@ -1907,49 +2254,28 @@ class VirtualKeyboard(Gtk.Window):
         if lang_id == "auto":
             self.auto_layout = True
             self._detect_and_apply_language()
+            self.save_settings()
         else:
             self.auto_layout = False
-            self.language = lang_id
-            matching_layouts = [
-                layout_key
-                for layout_key, layout in self.keyboard_layouts.items()
-                if layout.get("language", layout_key) == lang_id
-            ]
-            if matching_layouts:
-                matching_layouts.sort(
-                    key=lambda layout_key: (
-                        self.keyboard_layouts[layout_key].get("order", 9999),
-                        layout_key,
-                    )
-                )
-                if self.keyboard_layout not in matching_layouts:
-                    self.set_keyboard_layout(matching_layouts[0])
+            self.apply_language(lang_id)
         self.refresh_settings_comboboxes()
 
     def refresh_settings_comboboxes(self):
-        if self.language_combo is None or self.layout_combo is None:
+        if self.language_combo is None:
             return
         self._syncing_layout_items = True
         try:
             self.language_combo.set_active_id(
-                "auto" if self.auto_layout else (self.language or self.keyboard_layout)
+                "auto" if self.auto_layout else self.language
             )
-            filtered_choices = []
-            for layout_key, layout_name in self.keyboard_layout_choices:
-                layout_language = self.keyboard_layouts[layout_key].get(
-                    "language", layout_key
-                )
-                if layout_language == self.language:
-                    filtered_choices.append((layout_key, layout_name))
-            if not filtered_choices:
-                filtered_choices = list(self.keyboard_layout_choices)
-
-            self.layout_combo.remove_all()
-            for layout_key, layout_name in filtered_choices:
-                self.layout_combo.append(layout_key, layout_name)
-            self.layout_combo.set_active_id(self.keyboard_layout)
         finally:
             self._syncing_layout_items = False
+        self.populate_orientation_layout_combo(
+            self.portrait_layout_combo, ORIENTATION_PORTRAIT
+        )
+        self.populate_orientation_layout_combo(
+            self.landscape_layout_combo, ORIENTATION_LANDSCAPE
+        )
 
     def on_settings_about_clicked(self, widget):
         self.on_tray_about(widget)
@@ -2058,6 +2384,7 @@ class VirtualKeyboard(Gtk.Window):
         self.update_key_font_scale()
         self.update_suggestion_bar_scale()
         self.schedule_fit_labels()
+        self.refresh_orientation()
 
     def get_layout_scale(self):
         if getattr(self, "current_layout_error", None) is not None:
@@ -2192,6 +2519,10 @@ class VirtualKeyboard(Gtk.Window):
 
     def on_window_state_changed(self, widget, event):
         self.request_keep_above()
+        return False
+
+    def on_configure_event_orientation(self, widget, event):
+        self.refresh_orientation()
         return False
 
     def create_hamburger_menu(self):
@@ -3501,8 +3832,12 @@ class VirtualKeyboard(Gtk.Window):
         try:
             if os.path.exists(self.CONFIG_FILE):
                 self.config.read(self.CONFIG_FILE)
-                self.bg_color = self.config.get("DEFAULT", "bg_color").replace(" ", "")
-                self.opacity = self.config.get("DEFAULT", "opacity")
+                self.bg_color = self.config.get(
+                    "DEFAULT", "bg_color", fallback="0,0,0"
+                ).replace(" ", "")
+                self.opacity = self.config.get(
+                    "DEFAULT", "opacity", fallback="0.90"
+                )
                 self.text_color = self.config.get("DEFAULT", "text_color", fallback="white")
                 self.style_variant = self.config.get(
                     "DEFAULT", "style_variant", fallback="classic"
@@ -3525,20 +3860,13 @@ class VirtualKeyboard(Gtk.Window):
                     "start_minimized",
                     fallback=False,
                 )
-                self.keyboard_layout = self.normalize_keyboard_layout(
-                    self.config.get(
-                        "DEFAULT",
-                        "keyboard_layout",
-                        fallback=DEFAULT_KEYBOARD_LAYOUT,
-                    )
-                )
-                self.language = self.config.get("DEFAULT", "language", fallback="en")
-                self.layout_variant = self.config.get(
-                    "DEFAULT", "layout_variant", fallback="default"
+                self.language = self.normalize_language(
+                    self.config.get("DEFAULT", "language", fallback="en")
                 )
                 self.auto_layout = self.config.getboolean(
                     "DEFAULT", "auto_layout", fallback=True
                 )
+                self.layout_preferences = self.read_layout_preferences()
                 self.width = self.config.getint("DEFAULT", "width", fallback=0)
                 self.height = self.config.getint("DEFAULT", "height", fallback=0)
                 pos_x_str = self.config.get("DEFAULT", "pos_x", fallback="0")
@@ -3552,8 +3880,25 @@ class VirtualKeyboard(Gtk.Window):
                     self.pos_x = self.config_pos_x = 0
                     self.pos_y = self.config_pos_y = 0
 
-        except configparser.Error as exc:
+        except (configparser.Error, ValueError) as exc:
             print(f"Warning: Could not read config file ({exc}). Using default values.")
+
+    def read_layout_preferences(self):
+        preferences = {}
+        for section in self.config.sections():
+            entry = {}
+            for orientation in (ORIENTATION_PORTRAIT, ORIENTATION_LANDSCAPE):
+                layout_key = self.config.get(
+                    section, f"layout_{orientation}", fallback=None
+                )
+                if layout_key not in self.keyboard_layouts:
+                    continue
+                metadata = self.keyboard_layouts[layout_key]
+                if metadata.get("language", layout_key) == section:
+                    entry[orientation] = layout_key
+            if entry:
+                preferences[section] = entry
+        return preferences
 
     def save_settings(self):
         if self.lockscreen_mode:
@@ -3569,15 +3914,21 @@ class VirtualKeyboard(Gtk.Window):
             "gesture_visual_feedback_enabled": str(
                 self.gesture_visual_feedback_enabled
             ),
-            "keyboard_layout": self.keyboard_layout,
             "language": self.language,
-            "layout_variant": self.layout_variant,
             "auto_layout": str(self.auto_layout),
             "width": self.width,
             "height": self.height,
             "pos_x": str(self.pos_x),
             "pos_y": str(self.pos_y),
         }
+
+        for language, preferences in self.layout_preferences.items():
+            if not isinstance(language, str) or not language:
+                continue
+            if not self.config.has_section(language):
+                self.config.add_section(language)
+            for orientation, layout_key in preferences.items():
+                self.config.set(language, f"layout_{orientation}", layout_key)
 
         try:
             with open(self.CONFIG_FILE, "w") as configfile:

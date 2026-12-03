@@ -225,6 +225,28 @@ languages/
 
 Each JSON file contains `language` (ISO 639-1 code) and `variant` (e.g. `"default"`) fields in addition to the standard layout fields (`id`, `label`, `rows`, `keys`, `key_map`).
 
+Each language folder also contains a `metadata.json` file that names the default layout variant for portrait and landscape screens:
+
+```json
+{
+  "id": "hu",
+  "label": "Magyar",
+  "system_codes": ["hu", "hu_HU", "Hungarian"],
+  "default_portrait": "default",
+  "default_landscape": "default"
+}
+```
+
+Viboard selects the layout that matches the current screen orientation: portrait screens use `default_portrait`, landscape screens use `default_landscape`. The orientation is read from the active monitor and follows monitor changes event-driven, so rotating the screen switches layouts on Wayland as well as X11.
+
+The language defaults can be overridden per language in **Settings** with the **Portrait Layout** and **Landscape Layout** selectors. Overrides are stored per language in `~/.config/viboard/settings.conf`, for example:
+
+```ini
+[hu]
+layout_portrait = hu
+layout_landscape = hu-full
+```
+
 ### Automatic Layout Detection
 viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog (or tray menu). The app will:
 - Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources`) for the active layout.
