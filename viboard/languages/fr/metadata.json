@@ -1,0 +1,6 @@
+{
+  "id": "fr",
+  "label": "French",
+  "system_codes": ["fr", "fr_FR", "French"],
+  "default_variant": "default"
+}

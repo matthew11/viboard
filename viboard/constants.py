@@ -1,6 +1,13 @@
-APP_DISPLAY_NAME = "Vboard"
-APP_ID = "io.github.archisman-panigrahi.vboard"
-VERSION = "2.7.0"
+import os
+
+
+APP_DISPLAY_NAME = "Viboard"
+BASE_APP_ID = "io.github.matthew11.viboard"
+# Development launchers override this to use a separate Wayland/DBus identity.
+APP_ID = os.environ.get("VIBOARD_APP_ID", BASE_APP_ID)
+APP_ICON_NAME = BASE_APP_ID
+APP_ICON_FILE = f"{BASE_APP_ID}.svg"
+VERSION = "0.1.0"
 
 MODIFIER_KEYS = (
     "Shift_L",

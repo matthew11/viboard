@@ -1,0 +1,6 @@
+{
+  "id": "hu",
+  "label": "Magyar",
+  "system_codes": ["hu", "hu_HU", "Hungarian"],
+  "default_variant": "default"
+}

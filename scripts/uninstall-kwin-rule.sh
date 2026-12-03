@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RULE_NAME="vboard"
-DEFAULT_SCOPE="${VBOARD_INSTALL_SCOPE:-auto}"
+RULE_NAME="${VIBOARD_RULE_NAME:-viboard}"
+DEFAULT_SCOPE="${VIBOARD_INSTALL_SCOPE:-auto}"
 SCOPE="$DEFAULT_SCOPE"
-SYSTEM_PREFIX="${VBOARD_PREFIX:-/usr/local}"
+SYSTEM_PREFIX="${VIBOARD_PREFIX:-/usr/local}"
 SYSTEM_CONFIG_FILE="/etc/xdg/kwinrulesrc"
 USER_CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"
 
@@ -52,7 +52,7 @@ reload_kwin_rules() {
     done
 
     if [[ -z "$dbus_cmd" ]]; then
-        echo "vboard: qdbus not found; KWin will reload rules later"
+        echo "viboard: qdbus not found; KWin will reload rules later"
         return 0
     fi
 

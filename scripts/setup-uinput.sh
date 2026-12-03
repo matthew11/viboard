@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_SCOPE="${VBOARD_INSTALL_SCOPE:-auto}"
+DEFAULT_SCOPE="${VIBOARD_INSTALL_SCOPE:-auto}"
 SCOPE="$DEFAULT_SCOPE"
-SYSTEM_PREFIX="${VBOARD_PREFIX:-/usr/local}"
+SYSTEM_PREFIX="${VIBOARD_PREFIX:-/usr/local}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-UDEV_RULE_SOURCE="$SCRIPT_DIR/../udev/70-vboard-uinput.rules"
-UDEV_RULE_DEST="/etc/udev/rules.d/70-vboard-uinput.rules"
+UDEV_RULE_SOURCE="$SCRIPT_DIR/../udev/70-viboard-uinput.rules"
+UDEV_RULE_DEST="/etc/udev/rules.d/70-viboard-uinput.rules"
 
 for arg in "$@"; do
   case "$arg" in
@@ -23,7 +23,7 @@ done
 
 reload_udev_rules() {
   if ! command -v udevadm >/dev/null 2>&1; then
-    echo "vboard: udevadm not found; reload udev rules manually if permissions do not update"
+    echo "viboard: udevadm not found; reload udev rules manually if permissions do not update"
     return 0
   fi
 
@@ -36,22 +36,22 @@ reload_udev_rules() {
 
 install_udev_rule() {
   if [[ "$SCOPE" != "system" ]]; then
-    echo "vboard: user-scope install detected; skipping system udev rule installation"
+    echo "viboard: user-scope install detected; skipping system udev rule installation"
     return 0
   fi
 
   if [[ ! -f "$UDEV_RULE_SOURCE" ]]; then
-    echo "vboard: missing udev rule source: $UDEV_RULE_SOURCE" >&2
+    echo "viboard: missing udev rule source: $UDEV_RULE_SOURCE" >&2
     exit 1
   fi
 
   install -Dm644 "$UDEV_RULE_SOURCE" "$UDEV_RULE_DEST"
-  echo "vboard: installed udev rule at $UDEV_RULE_DEST"
+  echo "viboard: installed udev rule at $UDEV_RULE_DEST"
   reload_udev_rules
 }
 
 if [[ "$EUID" -ne 0 ]]; then
-  echo "vboard: setup-uinput.sh must be run with sudo/root" >&2
+  echo "viboard: setup-uinput.sh must be run with sudo/root" >&2
   exit 1
 fi
 
@@ -65,20 +65,20 @@ if [[ "$SCOPE" == "auto" ]]; then
   fi
 fi
 
-echo "vboard: checking uinput availability"
+echo "viboard: checking uinput availability"
 
 if ! lsmod | grep -q '^uinput\b'; then
   modprobe uinput
-  echo "vboard: loaded uinput kernel module"
+  echo "viboard: loaded uinput kernel module"
 else
-  echo "vboard: uinput module already loaded"
+  echo "viboard: uinput module already loaded"
 fi
 
 if [[ "$SCOPE" == "system" ]]; then
   modules_file="/etc/modules-load.d/uinput.conf"
   if [[ ! -f "$modules_file" ]] || ! grep -qx 'uinput' "$modules_file"; then
     echo 'uinput' > "$modules_file"
-    echo "vboard: enabled uinput module at boot via $modules_file"
+    echo "viboard: enabled uinput module at boot via $modules_file"
   fi
 fi
 
@@ -86,14 +86,14 @@ install_udev_rule
 
 if [[ -e /dev/uinput ]]; then
   if [[ -r /dev/uinput && -w /dev/uinput ]]; then
-    echo "vboard: /dev/uinput is accessible"
+    echo "viboard: /dev/uinput is accessible"
   else
-    echo "vboard: /dev/uinput exists but is permission-restricted" >&2
+    echo "viboard: /dev/uinput exists but is permission-restricted" >&2
     exit 1
   fi
 else
-  echo "vboard: /dev/uinput not found; ensure kernel supports uinput and module is available" >&2
+  echo "viboard: /dev/uinput not found; ensure kernel supports uinput and module is available" >&2
   exit 1
 fi
 
-echo "vboard: if uinput permissions are not effective yet, log out/log in or restart your computer."
+echo "viboard: if uinput permissions are not effective yet, log out/log in or restart your computer."

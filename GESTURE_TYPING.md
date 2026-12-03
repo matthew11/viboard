@@ -1,12 +1,12 @@
-# Gesture Typing In Vboard
+# Gesture Typing In Viboard
 
-This document explains how gesture typing currently works in vboard, why it is structured this way, and what its practical limitations are.
+This document explains how gesture typing currently works in viboard, why it is structured this way, and what its practical limitations are.
 
 The implementation lives mainly in:
 
-- [vboard/window.py](./vboard/window.py)
-- [vboard/suggestions.py](./vboard/suggestions.py)
-- [vboard/constants.py](./vboard/constants.py)
+- [viboard/window.py](./viboard/window.py)
+- [viboard/suggestions.py](./viboard/suggestions.py)
+- [viboard/constants.py](./viboard/constants.py)
 
 ## High-Level Idea
 
@@ -16,7 +16,7 @@ The keyboard then tries to infer the intended word by answering this question:
 
 > Which dictionary word produces a path across the keyboard that most closely matches the path the user just traced?
 
-That is the core idea behind most shape-writing systems. In vboard, we implement a lightweight version of that idea using the existing Hunspell dictionary that already powers word suggestions.
+That is the core idea behind most shape-writing systems. In viboard, we implement a lightweight version of that idea using the existing Hunspell dictionary that already powers word suggestions.
 
 In short, the algorithm does this:
 
@@ -28,7 +28,7 @@ In short, the algorithm does this:
 6. Score how closely each candidate path matches the user path.
 7. Commit the best-scoring word and show the next-best matches in the suggestion bar.
 
-## Why Vboard Uses A Dictionary-Matching Approach
+## Why Viboard Uses A Dictionary-Matching Approach
 
 The current implementation is intentionally simple and local:
 
@@ -45,7 +45,7 @@ The tradeoff is that this decoder is less sophisticated than mature mobile keybo
 
 Not every key is gesture-enabled.
 
-The helper `key_event_to_gesture_char()` in [vboard/window.py](./vboard/window.py) currently allows:
+The helper `key_event_to_gesture_char()` in [viboard/window.py](./viboard/window.py) currently allows:
 
 - alphabetic keys `a-z`
 - apostrophe `'`
@@ -57,7 +57,7 @@ This matters because gesture decoding only works for words that can be represent
 
 ## Step 2: Capturing The Swipe
 
-Gesture capture begins in [vboard/window.py](./vboard/window.py) when a left-button press happens on a gesture-capable key:
+Gesture capture begins in [viboard/window.py](./viboard/window.py) when a left-button press happens on a gesture-capable key:
 
 - `on_key_button_press_event()`
 - `begin_gesture()`
@@ -65,7 +65,7 @@ Gesture capture begins in [vboard/window.py](./vboard/window.py) when a left-but
 - `on_key_button_motion_event()`
 - `on_key_button_release_event()`
 
-Instead of emitting the pressed letter immediately, vboard starts collecting gesture state:
+Instead of emitting the pressed letter immediately, viboard starts collecting gesture state:
 
 - `points`: the geometric pointer path
 - `key_path`: the sequence of keys crossed
@@ -80,9 +80,9 @@ This allows a normal tap and a swipe to share the same entry point:
 
 To compare a swipe against words, the decoder needs a geometric model of the keyboard.
 
-That is done in `refresh_gesture_layout_cache()` in [vboard/window.py](./vboard/window.py).
+That is done in `refresh_gesture_layout_cache()` in [viboard/window.py](./viboard/window.py).
 
-For each gesture-enabled key, vboard stores:
+For each gesture-enabled key, viboard stores:
 
 - the center point of the key
 - the rectangular bounds of the key
@@ -90,13 +90,13 @@ For each gesture-enabled key, vboard stores:
 
 `gesture_key_pitch` is the average key size and acts as a normalization factor. It is used to make distance thresholds and scores scale with the current keyboard size.
 
-This is important because vboard is resizable. A fixed threshold in pixels would behave badly if the keyboard becomes much larger or smaller.
+This is important because viboard is resizable. A fixed threshold in pixels would behave badly if the keyboard becomes much larger or smaller.
 
 ## Step 4: Sampling The User Path
 
 Raw pointer motion is noisy. The user may produce many very tiny movements, and GTK may emit many motion events. The algorithm therefore compresses and normalizes the path before scoring.
 
-This happens in [vboard/suggestions.py](./vboard/suggestions.py), mainly through:
+This happens in [viboard/suggestions.py](./viboard/suggestions.py), mainly through:
 
 - `normalize_path_points()`
 - `resample_path()`
@@ -124,12 +124,12 @@ Without this step, shape comparisons would be unstable and depend too heavily on
 
 ## Step 5: Converting The Swipe Into An Observed Key Route
 
-In addition to geometric points, vboard also records which keys the pointer appears to cross.
+In addition to geometric points, viboard also records which keys the pointer appears to cross.
 
 There are two related representations:
 
-- `key_path` collected during motion in [vboard/window.py](./vboard/window.py)
-- `observed_route` used by the decoder in [vboard/suggestions.py](./vboard/suggestions.py)
+- `key_path` collected during motion in [viboard/window.py](./viboard/window.py)
+- `observed_route` used by the decoder in [viboard/suggestions.py](./viboard/suggestions.py)
 
 The path is converted into a route using nearby key centers, and repeated consecutive keys are collapsed. For example:
 
@@ -144,7 +144,7 @@ Repeated letters are hard to observe geometrically because the finger usually do
 
 The dictionary may contain many thousands of words, so scoring every word for every gesture would be wasteful.
 
-Vboard narrows candidates using the likely start and end keys of the swipe:
+Viboard narrows candidates using the likely start and end keys of the swipe:
 
 - `get_nearest_keys()`
 - `collect_gesture_candidates()`
@@ -162,7 +162,7 @@ Then it prefers words whose:
 
 This is a very useful filter because the first and last letters of a swipe are often among the strongest signals.
 
-If that strict filter yields nothing, vboard relaxes it by allowing candidates that match only the start or only the end.
+If that strict filter yields nothing, viboard relaxes it by allowing candidates that match only the start or only the end.
 
 If that still yields nothing, it falls back to the whole dictionary.
 
@@ -189,7 +189,7 @@ Example:
 
 ## Step 8: Scoring A Candidate Word
 
-The main scoring logic is in `get_gesture_suggestions()` in [vboard/suggestions.py](./vboard/suggestions.py).
+The main scoring logic is in `get_gesture_suggestions()` in [viboard/suggestions.py](./viboard/suggestions.py).
 
 Each candidate is assigned a score built from several parts.
 
@@ -251,20 +251,20 @@ The current implementation uses hand-tuned weights. They are intended to be prac
 
 Not every drag should become a word. Users also tap keys normally.
 
-Vboard uses `should_commit_gesture_from_state()` in [vboard/window.py](./vboard/window.py) to decide whether the collected movement is gesture-like enough.
+Viboard uses `should_commit_gesture_from_state()` in [viboard/window.py](./viboard/window.py) to decide whether the collected movement is gesture-like enough.
 
 The gesture must satisfy both of these conditions:
 
 - it crosses at least `GESTURE_MIN_PATH_KEYS` distinct keys
 - it travels at least `GESTURE_MIN_PATH_DISTANCE_FACTOR * gesture_key_pitch`
 
-If the movement is too short or only stays on one or two keys, vboard falls back to the normal tap behavior and emits the original key instead.
+If the movement is too short or only stays on one or two keys, viboard falls back to the normal tap behavior and emits the original key instead.
 
 This is what allows taps and swipes to coexist.
 
 ## Step 10: Committing The Word
 
-If decoding succeeds, `finish_gesture()` in [vboard/window.py](./vboard/window.py):
+If decoding succeeds, `finish_gesture()` in [viboard/window.py](./viboard/window.py):
 
 1. takes the best-ranked candidate
 2. emits the full word character by character through the existing input backend
@@ -318,7 +318,7 @@ Instead, the geometric path is closer to:
 
 with the double `t` implied by the language model and candidate vocabulary.
 
-That is why vboard collapses consecutive repeated letters when constructing gesture routes. This matches how swipe typing is generally modeled in practice.
+That is why viboard collapses consecutive repeated letters when constructing gesture routes. This matches how swipe typing is generally modeled in practice.
 
 ## Current Limitations
 
@@ -352,7 +352,7 @@ Only alphabetic keys plus apostrophe and hyphen are gesture-enabled right now.
 
 Some commercial keyboards let the user keep swiping through the space bar to enter multiple words in one continuous stroke.
 
-Vboard does not do that yet. Each gesture corresponds to one word.
+Viboard does not do that yet. Each gesture corresponds to one word.
 
 ### Geometry Is Center-Based
 
@@ -366,7 +366,7 @@ The template path for a word is just the polyline through key centers. More adva
 
 ## Tuning Knobs
 
-The main constants live in [vboard/constants.py](./vboard/constants.py):
+The main constants live in [viboard/constants.py](./viboard/constants.py):
 
 - `GESTURE_NEAREST_KEY_COUNT`
 - `GESTURE_SAMPLE_POINTS`
@@ -412,7 +412,7 @@ Some natural next steps would be:
 
 ## Summary
 
-Vboard’s gesture typing algorithm is a shape-matching decoder:
+Viboard’s gesture typing algorithm is a shape-matching decoder:
 
 1. capture a swipe
 2. normalize the path

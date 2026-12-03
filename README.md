@@ -1,7 +1,9 @@
-# <img src="io.github.archisman-panigrahi.vboard.svg" align="left" width="100" height="100">  <br> vboard
-*A virtual keyboard for GNU/Linux with Wayland support on KDE Plasma, plus GNOME support via Xwayland, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
+# <img src="io.github.matthew11.viboard.svg" align="left" width="100" height="100">  <br> viboard
+*A vibe-coded fork of vboard: a virtual keyboard for GNU/Linux with Wayland support on KDE Plasma, plus GNOME support via Xwayland, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
 
 *Wayland-compatible on KDE Plasma; also works on GNOME via Xwayland*.
+
+Viboard keeps the spirit of the original vboard project while following its own design decisions. It is an independent project and is not affiliated with or maintained by the original vboard maintainers.
 
 It supports many themes, as you can see below:
 
@@ -12,7 +14,7 @@ It supports many themes, as you can see below:
 <img src="screenshots/stitched.gif" width="600">
 
 ## Overview
-vboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. It runs as a Wayland-compatible on-screen keyboard on KDE Plasma, and also works on GNOME by falling back to Xwayland. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
+Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. It runs as a Wayland-compatible on-screen keyboard on KDE Plasma, and also works on GNOME by falling back to Xwayland. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
 
 - Touchscreen devices without physical keyboards
 - Systems with malfunctioning physical keyboards
@@ -27,58 +29,26 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Desktop compatibility**: Native Wayland-friendly behavior on KDE Plasma, with GNOME support via Xwayland fallback
 - **Hold for repetitive clicks**: Keep holding the mouse button to trigger repeated clicks
-- **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with vboard
-- **Gesture typing**: Swipe across letter keys and vboard will decode the path into a word
+- **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
+- **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
 - **Compact interface**: Headerbar with minimal controls to save screen space
-- **Tray icon support**: Keeps vboard running in the background and you can quickly reopen it when needed
+- **Tray icon support**: Keeps viboard running in the background and you can quickly reopen it when needed
 - **uinput input backend**: Injects keys through Linux `uinput`
-- **KDE Plasma lock-screen support**: On Plasma Wayland, vboard can appear above the lock screen (active session only, not SDDM)
+- **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM)
 
 Implementation notes for gesture typing are documented in [GESTURE_TYPING.md](./GESTURE_TYPING.md).
 
+## Project status
+
+Viboard is an early independent fork. It does not have a public repository, homepage, release downloads, or an issue tracker yet. The **Homepage** and **Report bugs** menu items currently show a TODO dialog instead of sending users to the original vboard project. These links will be added once the Viboard repository is published.
+
+The project uses its own `0.x` semantic versioning scheme, starting at `0.1.0`.
+
 ## Installation
 
-### Ubuntu/Debian: `.deb` package
+### From source (current method)
 
-Download the latest `.deb` from the [GitHub Releases](https://github.com/archisman-panigrahi/vboard/releases) page for a lightweight on-screen keyboard with modifier keys such as Ctrl, Alt, Shift, and Super, then install it with:
-
-```bash
-sudo apt install ./vboard_*.deb
-```
-**DO NOT** use `dpkg`. Please use `apt`. Otherwise, it will not work.
-
-The package post-install step sets up `uinput` and installs the `udev` rule needed for desktop-session access to `/dev/uinput`.
-
-**Log out and back in, or reboot, after installation.**
-
-### PPA for Ubuntu
-
-You can also use the following [PPA](https://code.launchpad.net/~apandada1/+archive/ubuntu/vboard) in Ubuntu.
-Run the following commands one by one:
-
-```bash
-sudo add-apt-repository ppa:apandada1/vboard
-sudo apt update
-sudo apt install vboard
-```
-
-**Restart for changes to take effect**.
-
-### Ubuntu/Debian: install from source
-
-For the latest unreleased changes on Ubuntu and Debian-based systems, use the automated setup script:
-
-```bash
-git clone https://github.com/archisman-panigrahi/vboard.git
-cd vboard
-sudo bash setup-ubuntu-debian.sh
-```
-
-This script will handle all setup steps including dependency installation, uinput configuration, and system-wide installation. **A system restart is recommended after installation**.
-
-### Manual installation on other distros
-
-For Debian/Ubuntu, Fedora, Arch, and other distributions, install the dependencies manually and then build with Meson.
+Binary packages and distribution repositories are not published yet. Build Viboard from a local checkout.
 
 ### 1. Install dependencies
 
@@ -114,14 +84,7 @@ Optional for word suggestions:
 sudo pacman -S hunspell-en_us
 ```
 
-### 2. Clone the repository
-
-```bash
-git clone https://github.com/archisman-panigrahi/vboard.git
-cd vboard
-```
-
-### 3. Prepare uinput (required)
+### 2. Prepare uinput (required)
 
 Run once with sudo before Meson install:
 
@@ -131,7 +94,7 @@ sudo bash scripts/setup-uinput.sh
 
 For system installs, this also installs a `udev` rule so your logged-in desktop user can access `/dev/uinput`. If permissions still do not apply, log out/log in or restart your computer.
 
-### 4. Build and install with Meson
+### 3. Build and install with Meson
 
 **Global install:**
 
@@ -150,9 +113,9 @@ meson install -C builddir-user
 ```
 
 **Restart for changes to take effect.**
-On KDE/Plasma, install hooks automatically create the appropriate KWin window rule for vboard using its Wayland application ID instead of the window title.
+On KDE/Plasma, install hooks automatically create the appropriate KWin window rule for viboard using its Wayland application ID instead of the window title.
 
-### 5. Uninstall
+### 4. Uninstall
 
 ```bash
 meson compile -C builddir uninstall-local
@@ -163,39 +126,52 @@ For system installs:
 sudo meson compile -C builddir uninstall-local
 ```
 
-### KDE Plasma: enable vboard as the default on-screen keyboard
+### KDE Plasma: enable viboard as the default on-screen keyboard
 
-After installation, open **System Settings**, search for **Virtual Keyboard**, and select **Vboard**.
+After installation, open **System Settings**, search for **Virtual Keyboard**, and select **Viboard**.
 
-The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets vboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes vboard completely so KWin can launch it again from the lock screen.
- Closing it also clears KWin's OSK active state and destroys both vboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked.
+The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets viboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes viboard completely so KWin can launch it again from the lock screen.
+ Closing it also clears KWin's OSK active state and destroys both viboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked.
  Log out and back in after installing/updating the desktop entry. This does not apply to the SDDM login screen.
 
-On Plasma 6.6, vboard also asks KWin to activate the virtual keyboard when the screen locks. If the mouse-driven lock screen keyboard button still does not show the keyboard, set `KWIN_IM_SHOW_ALWAYS=1` in the KWin session environment and restart Plasma. Restart any already running vboard instance after updating, so the lock screen monitor is active.
+On Plasma 6.6, viboard also asks KWin to activate the virtual keyboard when the screen locks. If the mouse-driven lock screen keyboard button still does not show the keyboard, set `KWIN_IM_SHOW_ALWAYS=1` in the KWin session environment and restart Plasma. Restart any already running viboard instance after updating, so the lock screen monitor is active.
 
-For a development-only setup, remove the distro package with `sudo apt purge vboard` so `/usr/bin/vboard` and the system desktop entry cannot take over. Then run `bash scripts/install-dev-desktop.sh`: it compiles a small launcher that ignores KWin's restricted `WAYLAND_SOCKET` and reconnects to the normal display, installs a user-level desktop entry and icon pointing at the source tree, and sets that entry as the Plasma Wayland input method.
- Use `--no-set-default` to install the entry without changing the input method.
+### Development desktop entry
+
+To register the source tree as a development build, run:
+
+```bash
+bash scripts/install-dev-desktop.sh
+```
+
+This compiles a small launcher that ignores KWin's restricted `WAYLAND_SOCKET`, reconnects to the normal display, and runs `viboard.py` directly from the checkout. It installs a separate **Viboard (Development)** desktop entry and a matching `viboard-dev` KWin rule, then optionally selects that entry as the Plasma Wayland input method.
+
+The development entry has its own desktop ID and Wayland application ID, so it can coexist with a normal installation and is not overwritten by `meson install`. Select either **Viboard** or **Viboard (Development)** in **System Settings → Virtual Keyboard**.
+
+Use `--no-set-default` to install the entry without changing the input method, or `--uninstall` to remove the development entry, launcher, icon, and KWin rule.
+
+Requires a C compiler and the Python development headers (`python3-dev` on Debian/Ubuntu). Re-run the script after moving the checkout or upgrading Python. Set `VIBOARD_DEV_CC` or `VIBOARD_DEV_PYTHON_CONFIG` to override the compiler or the `python3-config` executable.
 
 ## Usage
-When launched, vboard presents a compact keyboard with a minimal interface. The keyboard includes:
+When launched, viboard presents a compact keyboard with a minimal interface. The keyboard includes:
 - Standard QWERTY layout keys
 - Arrow keys
 - Modifier keys (Shift, Ctrl, Alt, Super)
-- Header-bar suggestions that appear while typing words through vboard when a system Hunspell dictionary is available
+- Header-bar suggestions that appear while typing words through viboard when a system Hunspell dictionary is available
 - Experimental swipe typing on alphabetic keys: drag across the intended letters and release to insert the best matching dictionary word
 
 ### Interface Controls
 - ☰ (menu) - Toggle visibility of other interface controls
-- **Options** - Open in-app options for typing, startup, layout, about, bug reports, and quit actions
+- **Options** - Open in-app options for typing, startup, layout, about, homepage and bug reports
 - `+ -` Increase opacity
 - `- -` Decrease opacity
 - **Background dropdown** - Change the keyboard background color or pick an enhanced color theme
 - **Right-click a key** - Send Shift + that key once
-- **Tray icon click** - Hide or show vboard
+- **Tray icon click** - Hide or show viboard
 - **Tray icon right-click** - Open tray controls when the tray backend supports a separate context menu
 
 ## Configuration
-vboard saves its settings to `~/.config/vboard/settings.conf`. This configuration file stores:
+viboard saves its settings to `~/.config/viboard/settings.conf`. This configuration file stores:
 - Background color
 - Theme style
 - Text prediction enabled/disabled state
@@ -205,30 +181,67 @@ vboard saves its settings to `~/.config/vboard/settings.conf`. This configuratio
 - Opacity level
 - Text color
 
-You can manually edit this file or use the built-in interface controls to customize vboard.
+You can manually edit this file or use the built-in interface controls to customize viboard.
+
+### Migrating from vboard
+
+Viboard uses a separate configuration directory, so it starts with default settings. To reuse your vboard settings, copy them manually:
+
+```bash
+mkdir -p ~/.config/viboard
+cp -a ~/.config/vboard/. ~/.config/viboard/
+```
 
 ## Customizing Keyboard Layout
 Keyboard layouts are JSON files. Packaged layouts are installed to:
 
 ```bash
-/usr/share/vboard/vboard/layouts/
+/usr/share/viboard/viboard/languages/
 ```
 
 User layouts can be added or overridden in:
 
 ```bash
-~/.config/vboard/layouts/
+~/.config/viboard/languages/
 ```
 
-Each layout file defines an `id`, display `label`, `rows`, optional key `labels`, and optional `shifted` output. To customize a packaged layout, copy its JSON file into `~/.config/vboard/layouts/`, edit it, and restart vboard.
+Each layout file defines an `id`, display `label`, `rows`, and optionally a `keys` map. A `keys` entry is a per-key object with attributes: `label`, `shifted`, `width`, `height`, `shape`. Optional top-level `key_map` maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic evdev event names (`KEY_F13`, `BTN_SOUTH`); the backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
 
-Every layout can also declare a `key_map` that maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic event names (`KEY_F13`, `BTN_SOUTH`). The backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
+The old separate `labels`, `shifted`, `key_widths`, `key_heights`, `key_shapes` tables have been replaced by flattening them into the `keys` entries. **No legacy support remains**: every packaged layout has been migrated to this schema, and `hu-full.json` has been removed.
+
+## Language Packages & Auto Detection
+Layouts are now organized into **language packages** under a `languages/` directory (system-wide: `/usr/share/viboard/viboard/languages/`, user: `~/.config/viboard/languages/`). Each language has its own folder containing a `layouts/` subdirectory with one or more layout variants:
+
+```
+languages/
+  hu/
+    layouts/
+      default.json
+      compact.json
+  en/
+    layouts/
+      us.json
+```
+
+Each JSON file contains `language` (ISO 639-1 code) and `variant` (e.g. `"default"`) fields in addition to the standard layout fields (`id`, `label`, `rows`, `keys`, `key_map`).
+
+### Automatic Layout Detection
+viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog (or tray menu). The app will:
+- Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources`) for the active layout.
+- Match it to the corresponding language package.
+- Switch the on-screen layout accordingly.
+- If the detected language is not available, fall back to **English** (a future fallback variant will make this visually explicit).
+
+To add a new language without modifying source code:
+1. Create `~/.config/viboard/languages/<lang>/layouts/default.json`.
+2. Include the required fields (`id`, `label`, `rows`, etc.) plus `language` and `variant`.
+3. Restart viboard or reload layouts.
 
 ## Troubleshooting
 
 ### Input does not work
 
-If vboard opens but pressing keys does not type anything, the `uinput` backend usually could not open `/dev/uinput`.
+If viboard opens but pressing keys does not type anything, the `uinput` backend usually could not open `/dev/uinput`.
 
 1. Check whether `uinput` exists and inspect its permissions:
 
@@ -257,7 +270,7 @@ sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
 sudo usermod -a -G input $USER
 ```
 
-You can also start vboard from a terminal and look for errors such as `Could not initialize uinput backend ([Errno 13])`.
+You can also start viboard from a terminal and look for errors such as `Could not initialize uinput backend ([Errno 13])`.
 
 ### Error: no such device
 Make sure `uinput` module is loaded:
@@ -276,7 +289,7 @@ Run uinput setup script:
 sudo bash scripts/setup-uinput.sh
 ```
 
-This installs the packaged `udev` rule at `/etc/udev/rules.d/70-vboard-uinput.rules` for system installs. If needed, reload `udev`, then log out/log in or reboot:
+This installs the packaged `udev` rule at `/etc/udev/rules.d/70-viboard-uinput.rules` for system installs. If needed, reload `udev`, then log out/log in or reboot:
 
 ```bash
 sudo udevadm control --reload-rules
@@ -284,12 +297,15 @@ sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
 ```
 
 ## Contributing
-Contributions are welcome.
+Contributions are welcome once the Viboard repository is published.
 
 ## Credits
-Originally created by mdev588. The original project was archived, and it is now maintained by Archisman Panigrahi.
 
-Original project: https://github.com/mdev588/vboard
+Viboard is an independent fork of vboard. It keeps the original project's history and credits visible, but it follows its own design decisions and is not affiliated with or maintained by the original vboard maintainers.
+
+vboard was originally created by mdev588. The original project was archived, and it was later maintained by Archisman Panigrahi.
+
+Original vboard project: https://github.com/mdev588/vboard
 
 Special thanks to honjow for the icon and patches.
 
@@ -302,7 +318,7 @@ Thanks to the Hunspell project for the suggestion engine.
 This project is licensed under GPLv3.
 
 ## License
-vboard is licensed under the GNU General Public License v3. See `LICENSE` for details.
+Viboard is licensed under the GNU General Public License v3. See `LICENSE` for details.
 
 ## Note
-Currently only the QWERTY US layout is supported.
+All packaged layouts (de, en, fr, hu, ru, sv) are now available.

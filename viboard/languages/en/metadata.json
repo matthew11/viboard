@@ -1,0 +1,6 @@
+{
+  "id": "en",
+  "label": "English",
+  "system_codes": ["en", "en_US", "English (US)"],
+  "default_variant": "default"
+}

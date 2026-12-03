@@ -3,17 +3,22 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-#ifndef VBOARD_SOURCE
-#define VBOARD_SOURCE "vboard.py"
+#ifndef VIBOARD_SOURCE
+#define VIBOARD_SOURCE "viboard.py"
+#endif
+
+#ifndef VIBOARD_DEV_APP_ID
+#define VIBOARD_DEV_APP_ID "io.github.matthew11.viboard.dev"
 #endif
 
 int main(int argc, char **argv)
 {
     unsetenv("WAYLAND_SOCKET");
+    setenv("VIBOARD_APP_ID", VIBOARD_DEV_APP_ID, 1);
 
-    const char *source = getenv("VBOARD_DEV_SOURCE");
+    const char *source = getenv("VIBOARD_DEV_SOURCE");
     if (source == NULL) {
-        source = VBOARD_SOURCE;
+        source = VIBOARD_SOURCE;
     }
 
     int py_argc = argc + 1;

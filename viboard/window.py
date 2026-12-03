@@ -2,10 +2,11 @@ import configparser
 import importlib
 import os
 import sys
-from typing import Dict
 
 from .constants import (
     APP_DISPLAY_NAME,
+    APP_ICON_FILE,
+    APP_ICON_NAME,
     COMMAND_MODIFIER_KEYS,
     COLOR_CHOICES,
     DEFAULT_KEYBOARD_LAYOUT,
@@ -31,11 +32,9 @@ from .gtk import (
 )
 from .input_backends import NullInputBackend, UInputBackend
 from .keymaps import merge_key_map
-from .layouts import get_default_layout_key, get_layout_choices, load_keyboard_layouts
+from .layouts import discover_layouts, get_default_layout_key, get_layout_choices, load_keyboard_layout
 from .suggestions import HunspellSuggestionEngine
 
-
-BUG_REPORT_URL = "https://github.com/archisman-panigrahi/vboard/issues/"
 
 STATUS_NOTIFIER_ITEM_XML = """
 <node>
@@ -274,7 +273,7 @@ class StatusNotifierTrayIcon:
         icon_pixmap = self.get_icon_pixmap()
         property_values = {
             "Category": GLib.Variant("s", "ApplicationStatus"),
-            "Id": GLib.Variant("s", "vboard"),
+            "Id": GLib.Variant("s", "viboard"),
             "Title": GLib.Variant("s", APP_DISPLAY_NAME),
             "Status": GLib.Variant("s", "Active"),
             "WindowId": GLib.Variant("i", 0),
@@ -420,6 +419,7 @@ class StatusNotifierTrayIcon:
                 {"type": "separator", "enabled": False},
             ),
             (8, {"label": "About"}),
+            (11, {"label": "Homepage"}),
             (10, {"label": "Report bugs"}),
             (9, {"label": "Quit"}),
         ]
@@ -499,7 +499,8 @@ class StatusNotifierTrayIcon:
             ),
             8: lambda: self.window.on_tray_about(None),
             9: lambda: self.window.on_tray_quit(None),
-            10: lambda: self.window.open_bug_report_url(),
+            10: lambda: self.window.on_report_bugs(None),
+            11: lambda: self.window.on_tray_homepage(None),
         }
         if item_id in actions:
             GLib.idle_add(actions[item_id])
@@ -665,6 +666,7 @@ class VirtualKeyboard(Gtk.Window):
     BASE_SUGGESTION_SPACING = 4
     BASE_SUGGESTION_MARGIN = 3
     BASE_SUGGESTION_MARGIN_BOTTOM = 1
+    MAX_LAYOUT_SCALE = 2.0
 
     def __init__(
         self,
@@ -715,11 +717,11 @@ class VirtualKeyboard(Gtk.Window):
         self.config_pos_y = 0
         self.set_position(Gtk.WindowPosition.NONE)
 
-        self.CONFIG_DIR = os.path.expanduser("~/.config/vboard")
+        self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
         self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.conf")
         self.config = configparser.ConfigParser()
-        self.keyboard_layouts = load_keyboard_layouts(
-            os.path.join(self.CONFIG_DIR, "layouts")
+        self.keyboard_layouts = discover_layouts(
+            os.path.join(self.CONFIG_DIR, "languages")
         )
         self.keyboard_layout_choices = get_layout_choices(self.keyboard_layouts)
 
@@ -732,6 +734,16 @@ class VirtualKeyboard(Gtk.Window):
         self.gesture_visual_feedback_enabled = True
         self.start_minimized = False
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
+        self.language = "en"
+        self.layout_variant = "default"
+        self.auto_layout = True
+        self._syncing_layout_items = False
+        self.language_combo = None
+        self.layout_combo = None
+        self.detection_label = None
+        self.layout_selector = None
+        self._active_layout_config = None
+        self.current_layout_error = None
         self.read_settings()
         if self.lockscreen_mode:
             self.opacity = "1.00"
@@ -777,6 +789,7 @@ class VirtualKeyboard(Gtk.Window):
         self.caps_lock_active = False
         self._syncing_tray_items = False
         self.layout_character_lookup = {}
+        self.altgr_map = {}
         self.key_font_size = self.BASE_KEY_FONT_SIZE
         self._key_font_update_pending = False
         self._opacity_css_pending = False
@@ -786,7 +799,7 @@ class VirtualKeyboard(Gtk.Window):
         self.gesture_controller = None
         if self.header is not None:
             self.set_titlebar(self.header)
-        self.set_name("vboard-main")
+        self.set_name("viboard-main")
         self.set_default_icon_name(self.get_app_icon_name())
 
         if not self.lockscreen_mode:
@@ -862,16 +875,19 @@ class VirtualKeyboard(Gtk.Window):
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
 
-        self.create_keys(grid)
+        self.rebuild_keyboard_grid()
 
         if self.gesture_enabled:
             self.enable_gesture_typing(sync_controls=False, save=False)
 
         self.sync_caps_lock_from_system(connect=True)
 
+        if self.auto_layout and not self.lockscreen_mode:
+            GLib.idle_add(self._detect_and_apply_language)
+
     def get_app_icon_name(self):
         icon_theme = Gtk.IconTheme.get_default()
-        preferred_icon = "io.github.archisman-panigrahi.vboard"
+        preferred_icon = APP_ICON_NAME
         fallback_icon = "preferences-desktop-keyboard"
         if icon_theme and icon_theme.has_icon(preferred_icon):
             return preferred_icon
@@ -888,7 +904,10 @@ class VirtualKeyboard(Gtk.Window):
             except Exception:
                 pass
 
-        local_icon = os.path.join(os.path.dirname(os.path.dirname(__file__)), "io.github.archisman-panigrahi.vboard.svg")
+        local_icon = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            APP_ICON_FILE,
+        )
         try:
             return GdkPixbuf.Pixbuf.new_from_file_at_scale(local_icon, size, size, True)
         except Exception:
@@ -909,7 +928,7 @@ class VirtualKeyboard(Gtk.Window):
                 )
 
             self.tray_icon = AppIndicator3.Indicator.new(
-                "vboard",
+                APP_ID,
                 icon_name,
                 AppIndicator3.IndicatorCategory.APPLICATION_STATUS,
             )
@@ -931,6 +950,7 @@ class VirtualKeyboard(Gtk.Window):
             self.tray_menu = self.build_tray_menu()
             print("Using native StatusNotifierItem for system tray.")
             return True
+
         except Exception as exc:
             self.clear_tray_icon(
                 f"Warning: Could not create native StatusNotifierItem tray icon ({exc})."
@@ -941,12 +961,13 @@ class VirtualKeyboard(Gtk.Window):
         try:
             self.tray_icon = Gtk.StatusIcon()
             self.tray_icon.set_from_icon_name(icon_name)
-            self.tray_icon.set_tooltip_text("Vboard - Virtual Keyboard")
+            self.tray_icon.set_tooltip_text(f"{APP_DISPLAY_NAME} - Virtual Keyboard")
             self.tray_icon.connect("activate", self.on_statusicon_activate)
             self.tray_icon.connect("popup-menu", self.on_statusicon_popup_menu)
             self.tray_menu = self.build_tray_menu()
             print("Using Gtk.StatusIcon for system tray.")
             return True
+
         except Exception as exc:
             self.clear_tray_icon(
                 f"Warning: Could not create Gtk.StatusIcon tray icon ({exc})."
@@ -1021,6 +1042,10 @@ class VirtualKeyboard(Gtk.Window):
         about_item = Gtk.MenuItem(label="About")
         about_item.connect("activate", self.on_tray_about)
         tray_menu.append(about_item)
+
+        homepage_item = Gtk.MenuItem(label="Homepage")
+        homepage_item.connect("activate", self.on_tray_homepage)
+        tray_menu.append(homepage_item)
 
         report_bugs_item = Gtk.MenuItem(label="Report bugs")
         report_bugs_item.connect("activate", self.on_report_bugs)
@@ -1140,16 +1165,30 @@ class VirtualKeyboard(Gtk.Window):
         return get_default_layout_key(self.keyboard_layouts)
 
     def get_layout_config(self):
-        return self.keyboard_layouts[self.keyboard_layout]
+        if getattr(self, "_active_layout_config", None) is None:
+            self.current_layout_error = None
+            metadata = self.keyboard_layouts[self.keyboard_layout]
+            try:
+                self._active_layout_config = load_keyboard_layout(metadata["path"])
+            except (OSError, ValueError) as exc:
+                self.current_layout_error = {
+                    "path": metadata["path"],
+                    "error": str(exc),
+                }
+                return None
+        return self._active_layout_config
 
     def get_active_key_rows(self):
-        return self.get_layout_config()["rows"]
+        config = self.get_layout_config()
+        return config["rows"] if config is not None else []
 
     def get_active_key_labels(self):
-        return self.get_layout_config()["labels"]
+        config = self.get_layout_config()
+        return config["labels"] if config is not None else {}
 
     def get_active_shifted_map(self):
-        return self.get_layout_config()["shifted"]
+        config = self.get_layout_config()
+        return config["shifted"] if config is not None else {}
 
     def sync_caps_lock_from_system(self, keymap=None, connect=False):
         try:
@@ -1165,7 +1204,86 @@ class VirtualKeyboard(Gtk.Window):
         except (AttributeError, TypeError, RuntimeError):
             return
 
+    def _discover_altgr_map(self):
+        """Discover AltGr characters for current layout using Gdk Keymap."""
+        altgr_map = {}
+        try:
+            display = Gdk.Display.get_default()
+            if not display:
+                return altgr_map
+            keymap = Gdk.Keymap.get_for_display(display)
+        except Exception:
+            return altgr_map
+
+        try:
+            import uinput
+        except ImportError:
+            return altgr_map
+
+        config = self.get_layout_config()
+        if config is None:
+            return altgr_map
+
+        def evdev_code(sym):
+            if isinstance(sym, (list, tuple)):
+                candidates = sym
+            else:
+                candidates = (sym,)
+            for candidate in candidates:
+                if not isinstance(candidate, str):
+                    continue
+                v = getattr(uinput, candidate, None)
+                if isinstance(v, (tuple, list)) and len(v) >= 1:
+                    return v[-1]
+            return None
+
+        key_map = merge_key_map(config)
+
+        key_events = []
+        for row in self.get_active_key_rows():
+            for key_event in row:
+                if key_event not in key_events:
+                    key_events.append(key_event)
+
+        for key_event in key_events:
+            if key_event in MODIFIER_KEYS:
+                continue
+            try:
+                symbol = key_map.get(key_event, key_event)
+                code = evdev_code(symbol)
+                if code is None:
+                    continue
+                hw = code + 8
+
+                ok, kv, _, level, _ = keymap.translate_keyboard_state(hw, 0, 0)
+                primary = Gdk.keyval_to_unicode(kv) if ok else None
+
+                ok, kv, _, level, _ = keymap.translate_keyboard_state(
+                    hw, Gdk.ModifierType.SHIFT_MASK, 0
+                )
+                shifted = Gdk.keyval_to_unicode(kv) if ok else None
+
+                ok, kv, _, level, _ = keymap.translate_keyboard_state(
+                    hw, Gdk.ModifierType.MOD5_MASK, 0
+                )
+                altgr = Gdk.keyval_to_unicode(kv) if ok else None
+
+                if altgr and altgr not in (primary, shifted):
+                    ch = chr(altgr)
+                    if len(ch) == 1 and ch.isprintable():
+                        altgr_map[key_event] = ch
+            except Exception:
+                continue
+
+        # Overlay explicit "altgr" values from the layout JSON.
+        for key_event, altgr_char in self.get_layout_config().get("altgr", {}).items():
+            altgr_map[key_event] = altgr_char
+
+        self.altgr_map = altgr_map
+        return altgr_map
+
     def refresh_layout_character_lookup(self):
+        self._discover_altgr_map()
         lookup = {}
         key_labels = self.get_active_key_labels()
         shifted_map = self.get_active_shifted_map()
@@ -1178,21 +1296,30 @@ class VirtualKeyboard(Gtk.Window):
                 key_label = key_labels.get(key_event, key_event)
                 if len(key_label) == 1:
                     if key_label.isalpha():
-                        lookup[key_label.lower()] = (key_event, False)
-                        lookup[key_label.upper()] = (key_event, True)
+                        lookup[key_label.lower()] = (key_event, False, False)
+                        lookup[key_label.upper()] = (key_event, True, False)
                     else:
-                        lookup[key_label] = (key_event, False)
+                        lookup[key_label] = (key_event, False, False)
 
                 shifted_label = shifted_map.get(key_event)
                 if shifted_label is not None:
-                    lookup[shifted_label] = (key_event, True)
+                    lookup[shifted_label] = (key_event, True, False)
+
+        for key_event, altgr_char in self.altgr_map.items():
+            lookup[altgr_char] = (key_event, False, True)
 
         self.layout_character_lookup = lookup
 
     def apply_backend_key_map(self):
-        self.backend.set_key_map(merge_key_map(self.get_layout_config()))
+        config = self.get_layout_config()
+        if config is None:
+            return
+        self.backend.set_key_map(merge_key_map(config))
 
     def rebuild_keyboard_grid(self):
+        self.grid.set_row_homogeneous(True)
+        self.grid.set_column_homogeneous(True)
+
         for child in self.grid.get_children():
             self.grid.remove(child)
 
@@ -1200,30 +1327,195 @@ class VirtualKeyboard(Gtk.Window):
         self.key_parts = {}
         self.key_label_cache = {}
         self.modifier_buttons = {}
+
+        if self.current_layout_error is not None:
+            self.grid.set_row_homogeneous(False)
+            self.grid.set_column_homogeneous(False)
+
+            error = self.current_layout_error
+            message = Gtk.Label()
+            err_msg = error.get('error', 'Unknown')
+            err_path = error.get('path', 'Unknown')
+            message.set_text(f"⚠️ Error loading layout:\n{err_msg}\n\nPath: {err_path}")
+            message.set_line_wrap(True)
+            message.set_width_chars(30)
+            message.set_max_width_chars(30)
+            message.set_halign(Gtk.Align.CENTER)
+            message.set_valign(Gtk.Align.CENTER)
+            self.grid.add(message)
+            message.show()
+            return False
+
         self.create_keys(self.grid)
 
         self.grid.show_all()
         self.update_suggestion_bar_scale()
+        return True
+
+    def detect_system_language(self):
+        detected = None
+        try:
+            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            layouts_result = connection.call_sync(
+                "org.kde.keyboard",
+                "/Layouts",
+                "org.kde.KeyboardLayouts",
+                "getLayoutsList",
+                None,
+                GLib.VariantType.new("(a(sss))"),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            layouts = layouts_result.unpack()[0]
+            index_result = connection.call_sync(
+                "org.kde.keyboard",
+                "/Layouts",
+                "org.kde.KeyboardLayouts",
+                "getLayout",
+                None,
+                GLib.VariantType.new("(u)"),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            index = index_result.unpack()[0]
+            if 0 <= index < len(layouts):
+                detected = layouts[index][0]
+        except Exception:
+            pass
+
+        if detected is None:
+            try:
+                connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                result = connection.call_sync(
+                    "org.kde.KeyboardLayouts",
+                    "/Layouts",
+                    "org.kde.KeyboardLayouts",
+                    "getCurrentLayout",
+                    None,
+                    GLib.VariantType.new("(s)"),
+                    Gio.DBusCallFlags.NONE,
+                    1000,
+                    None,
+                )
+                detected = result.unpack()[0]
+            except Exception:
+                pass
+
+        if detected is None:
+            try:
+                settings = Gio.Settings.new("org.gnome.desktop.input-sources")
+                sources = settings.get_value("mru-sources").unpack()
+                if sources:
+                    source = sources[0]
+                    if isinstance(source, tuple) and len(source) >= 2:
+                        detected = source[1]
+            except Exception:
+                pass
+
+        layout_map = {"us": "en", "gb": "en"}
+        if detected:
+            return layout_map.get(detected, detected)
+        return None
+
+    def _detect_and_apply_language(self):
+        detected = self.detect_system_language()
+        target = detected if detected in self.keyboard_layouts else "en"
+        self.update_detection_label(detected)
+        # Only apply the detected keyboard layout if it actually changed
+        if self.language != target:
+            self.language = target
+            if self.keyboard_layout != target:
+                self.keyboard_layout = target
+                self._active_layout_config = None
+                self.refresh_layout_character_lookup()
+                self.apply_backend_key_map()
+                self.rebuild_keyboard_grid()
+                if self.gesture_controller is not None:
+                    self.gesture_controller.refresh_layout_cache()
+                    self.gesture_controller.queue_overlay_draw()
+                self.clear_suggestion_override(update=False)
+                self.current_word = ""
+                self.update_suggestions()
+                self.sync_tray_items()
+                self.save_settings()
+                self.refresh_header_layout_selector()
+
+    def update_detection_label(self, detected: str | None):
+        label = getattr(self, "detection_label", None)
+        if label is not None:
+            if detected:
+                label.set_text(f"Detected: {detected}")
+            else:
+                label.set_text("Detected: unavailable")
 
     def set_keyboard_layout(self, layout_key):
-        normalized_layout = self.normalize_keyboard_layout(layout_key)
-        if normalized_layout == self.keyboard_layout:
+        if layout_key == "auto":
+            if not self.auto_layout:
+                self.auto_layout = True
+                self._detect_and_apply_language()
             return
 
+        normalized_layout = self.normalize_keyboard_layout(layout_key)
         self.keyboard_layout = normalized_layout
+        self._active_layout_config = None
+        metadata = self.keyboard_layouts[normalized_layout]
+        self.language = metadata.get("language", normalized_layout)
+        self.layout_variant = metadata.get("variant", "default")
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
-        self.rebuild_keyboard_grid()
-        if self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-            self.gesture_controller.queue_overlay_draw()
-
         self.clear_suggestion_override(update=False)
         self.current_word = ""
-        self.update_suggestions()
-        self.sync_tray_items()
+        if self.rebuild_keyboard_grid():
+            self.current_layout_error = None
+            self.current_word = ""
+            self.update_suggestions()
+            self.sync_tray_items()
+            self.save_settings()
+            self.refresh_header_layout_selector()
+            if self.gesture_controller is not None:
+                self.gesture_controller.refresh_layout_cache()
+                self.gesture_controller.queue_overlay_draw()
+        else:
+            self.current_word = ""
+            self.update_suggestions()
+            self.sync_tray_items()
+            self.save_settings()
+            self.refresh_header_layout_selector()
 
-        self.save_settings()
+    def refresh_header_layout_selector(self):
+        if getattr(self, "layout_selector", None) is None:
+            return
+        self._syncing_layout_items = True
+        try:
+            # Rebuild the model with only current language's layout variants
+            model = self.layout_selector.get_model()
+            if model:
+                # Clear existing items
+                self.layout_selector.remove_all()
+            else:
+                model = Gtk.ListStore(str, str)
+                self.layout_selector.set_model(model)
+
+            # Populate with layout variants of the current language
+            for layout_key, layout_name in self.keyboard_layout_choices:
+                layout_language = self.keyboard_layouts[layout_key].get(
+                    "language", layout_key
+                )
+                if layout_language == self.language:
+                    self.layout_selector.append(layout_key, layout_name)
+
+            if self.layout_selector.get_model() and len(
+                self.layout_selector.get_model()
+            ) == 0:
+                # Fallback: show all layouts if none match current language
+                for layout_key, layout_name in self.keyboard_layout_choices:
+                    self.layout_selector.append(layout_key, layout_name)
+
+            self.layout_selector.set_active_id(self.keyboard_layout)
+        finally:
+            self._syncing_layout_items = False
 
     def sync_gesture_controls(self):
         if (
@@ -1305,9 +1597,12 @@ class VirtualKeyboard(Gtk.Window):
         about_dialog.set_version(VERSION)
         about_dialog.set_comments(
             "A lightweight virtual keyboard for GNU/Linux with Wayland support.\n\n"
-            "Originally created by mdev588. The original project was archived, "
-            "and it is now maintained by Archisman Panigrahi.\n\n"
-            "Original project: https://github.com/mdev588/vboard\n"
+            "Viboard is an independent fork of the vboard project. It keeps the "
+            "spirit of the original while following its own design decisions, "
+            "and it is not affiliated with or maintained by the original vboard "
+            "maintainers.\n\n"
+            "Originally created by mdev588. The original vboard project was "
+            "archived and later maintained by Archisman Panigrahi.\n\n"
             "Special thanks to honjow for the icon and patches.\n"
             "Thanks to Yavuz Kagan Yadigar for the enhanced theme inspiration.\n"
             "Thanks to onboard developers for the droid theme inspiration.\n"
@@ -1316,13 +1611,40 @@ class VirtualKeyboard(Gtk.Window):
         )
         about_dialog.set_copyright(
             "Copyright © 2025 mdev588\n"
-            "Copyright © 2026 Archisman Panigrahi"
+            "Copyright © 2026 Archisman Panigrahi\n"
+            "Copyright © 2026 Viboard contributors"
         )
-        about_dialog.set_website("https://github.com/archisman-panigrahi/vboard")
-        about_dialog.set_website_label("Homepage")
+        about_dialog.set_license_type(Gtk.License.GPL_3_0)
+        about_dialog.set_wrap_license(True)
         about_dialog.set_logo_icon_name(self.get_app_icon_name())
         about_dialog.run()
         about_dialog.destroy()
+
+    def show_todo_dialog(self, title, message):
+        dialog = Gtk.MessageDialog(
+            transient_for=self if self.get_visible() else None,
+            modal=True,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text=title,
+        )
+        dialog.format_secondary_text(message)
+        dialog.run()
+        dialog.destroy()
+
+    def on_tray_homepage(self, widget=None):
+        self.show_todo_dialog(
+            "Homepage is not available yet",
+            "Viboard does not have a public repository or homepage yet. "
+            "This will be added once the project is published.",
+        )
+
+    def on_report_bugs(self, widget=None):
+        self.show_todo_dialog(
+            "Bug reporting is not available yet",
+            "Viboard does not have a public issue tracker yet. "
+            "This will be added once the project is published.",
+        )
 
     def on_tray_quit(self, widget):
         self.exiting = True
@@ -1330,24 +1652,20 @@ class VirtualKeyboard(Gtk.Window):
         self.clear_tray_icon()
         self.destroy()
 
-    def on_report_bugs(self, widget=None):
-        self.open_bug_report_url()
-
-    def open_bug_report_url(self):
-        Gio.AppInfo.launch_default_for_uri(BUG_REPORT_URL, None)
-
     def on_delete_event(self, widget, event):
         if self.exiting:
             return False
         if self.lockscreen_mode:
             self.on_lockscreen_close_clicked()
             return True
+
         if self.tray_icon is None:
             return False
         self.save_settings()
         self.hide()
         self.update_tray_menu()
         return True
+
 
     def on_lockscreen_close_clicked(self, widget=None):
         if self.on_lockscreen_close_callback is not None:
@@ -1401,6 +1719,28 @@ class VirtualKeyboard(Gtk.Window):
         self.opacity_control.pack_start(self.opacity_icon, False, False, 0)
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
 
+        self.layout_selector = Gtk.ComboBoxText()
+        self.layout_selector.set_tooltip_text("Keyboard layout")
+        self.layout_selector.set_name("layout-selector")
+        # Populate only with layout variants of the current language,
+        # mirroring the settings dialog behaviour.
+        for layout_key, layout_name in self.keyboard_layout_choices:
+            layout_language = self.keyboard_layouts[layout_key].get(
+                "language", layout_key
+            )
+            if layout_language == self.language:
+                self.layout_selector.append(layout_key, layout_name)
+        if not self.layout_selector.get_model() or len(
+            self.layout_selector.get_model()
+        ) == 0:
+            # Fallback: show all layouts if none match current language.
+            for layout_key, layout_name in self.keyboard_layout_choices:
+                self.layout_selector.append(layout_key, layout_name)
+        # Set active based on current layout
+        self.layout_selector.set_active_id(self.keyboard_layout)
+        self.layout_selector.connect("changed", self.on_header_layout_changed)
+        self.header.pack_start(self.layout_selector)
+
         self.menu_button = self.create_hamburger_menu()
         self.header.pack_end(self.menu_button)
         self.header.pack_end(self.opacity_control)
@@ -1414,7 +1754,7 @@ class VirtualKeyboard(Gtk.Window):
             return
 
         dialog = Gtk.Dialog(
-            title="Options for Vboard",
+            title=f"Options for {APP_DISPLAY_NAME}",
             transient_for=self,
             modal=True,
         )
@@ -1456,14 +1796,45 @@ class VirtualKeyboard(Gtk.Window):
         )
         grid.attach(start_minimized_check, 0, 3, 2, 1)
 
+        language_label = Gtk.Label(label="Language", xalign=0)
+        language_combo = Gtk.ComboBoxText()
+        language_combo.append("auto", "Automatic (Follow System)")
+        language_ids = {}
+        for layout_id, layout in self.keyboard_layouts.items():
+            language_id = layout.get("language", layout_id)
+            if language_id not in language_ids:
+                language_ids[language_id] = layout.get("label", language_id)
+        for language_id, language_name in sorted(
+            language_ids.items(), key=lambda item: item[1].lower()
+        ):
+            language_combo.append(language_id, language_name)
+        language_combo.set_active_id(
+            "auto" if self.auto_layout else (self.language or self.keyboard_layout)
+        )
+        language_combo.connect("changed", self.on_settings_language_changed)
+        self.language_combo = language_combo
+        grid.attach(language_label, 0, 4, 1, 1)
+        grid.attach(language_combo, 1, 4, 1, 1)
+
+        self.detection_label = Gtk.Label(label="", xalign=0)
+        self.detection_label.set_tooltip_text("Currently detected system language")
+        grid.attach(self.detection_label, 0, 5, 2, 1)
+        detected = self.detect_system_language()
+        self.update_detection_label(detected)
+
         layout_label = Gtk.Label(label="Keyboard Layout", xalign=0)
         layout_combo = Gtk.ComboBoxText()
         for layout_key, layout_name in self.keyboard_layout_choices:
-            layout_combo.append(layout_key, layout_name)
+            layout_language = self.keyboard_layouts[layout_key].get(
+                "language", layout_key
+            )
+            if layout_language == self.language:
+                layout_combo.append(layout_key, layout_name)
         layout_combo.set_active_id(self.keyboard_layout)
         layout_combo.connect("changed", self.on_settings_layout_changed)
-        grid.attach(layout_label, 0, 4, 1, 1)
-        grid.attach(layout_combo, 1, 4, 1, 1)
+        self.layout_combo = layout_combo
+        grid.attach(layout_label, 0, 6, 1, 1)
+        grid.attach(layout_combo, 1, 6, 1, 1)
 
         theme_label = Gtk.Label(label="Theme", xalign=0)
         color_combo = Gtk.ComboBoxText()
@@ -1477,8 +1848,8 @@ class VirtualKeyboard(Gtk.Window):
         for cell in color_combo.get_cells():
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             cell.set_property("width_chars", 3)
-        grid.attach(theme_label, 0, 5, 1, 1)
-        grid.attach(color_combo, 1, 5, 1, 1)
+        grid.attach(theme_label, 0, 7, 1, 1)
+        grid.attach(color_combo, 1, 7, 1, 1)
 
         self.settings_dialog = dialog
         dialog.show_all()
@@ -1490,6 +1861,9 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.language_combo = None
+        self.layout_combo = None
+        self.detection_label = None
         self.color_combobox = None
 
     def on_settings_prediction_toggled(self, widget):
@@ -1510,15 +1884,78 @@ class VirtualKeyboard(Gtk.Window):
         self.set_start_minimized(widget.get_active())
 
     def on_settings_layout_changed(self, widget):
+        if self._syncing_layout_items:
+            return
         layout_key = widget.get_active_id()
         if layout_key is not None:
             self.set_keyboard_layout(layout_key)
+            self.refresh_settings_comboboxes()
+
+    def on_header_layout_changed(self, widget):
+        if self._syncing_layout_items:
+            return
+        layout_key = widget.get_active_id()
+        if layout_key is not None and layout_key != self.keyboard_layout:
+            self.set_keyboard_layout(layout_key)
+
+    def on_settings_language_changed(self, widget):
+        if self._syncing_layout_items:
+            return
+        lang_id = widget.get_active_id()
+        if lang_id is None:
+            return
+        if lang_id == "auto":
+            self.auto_layout = True
+            self._detect_and_apply_language()
+        else:
+            self.auto_layout = False
+            self.language = lang_id
+            matching_layouts = [
+                layout_key
+                for layout_key, layout in self.keyboard_layouts.items()
+                if layout.get("language", layout_key) == lang_id
+            ]
+            if matching_layouts:
+                matching_layouts.sort(
+                    key=lambda layout_key: (
+                        self.keyboard_layouts[layout_key].get("order", 9999),
+                        layout_key,
+                    )
+                )
+                if self.keyboard_layout not in matching_layouts:
+                    self.set_keyboard_layout(matching_layouts[0])
+        self.refresh_settings_comboboxes()
+
+    def refresh_settings_comboboxes(self):
+        if self.language_combo is None or self.layout_combo is None:
+            return
+        self._syncing_layout_items = True
+        try:
+            self.language_combo.set_active_id(
+                "auto" if self.auto_layout else (self.language or self.keyboard_layout)
+            )
+            filtered_choices = []
+            for layout_key, layout_name in self.keyboard_layout_choices:
+                layout_language = self.keyboard_layouts[layout_key].get(
+                    "language", layout_key
+                )
+                if layout_language == self.language:
+                    filtered_choices.append((layout_key, layout_name))
+            if not filtered_choices:
+                filtered_choices = list(self.keyboard_layout_choices)
+
+            self.layout_combo.remove_all()
+            for layout_key, layout_name in filtered_choices:
+                self.layout_combo.append(layout_key, layout_name)
+            self.layout_combo.set_active_id(self.keyboard_layout)
+        finally:
+            self._syncing_layout_items = False
 
     def on_settings_about_clicked(self, widget):
         self.on_tray_about(widget)
 
     def on_settings_report_bugs_clicked(self, widget):
-        self.open_bug_report_url()
+        self.on_report_bugs()
 
     def on_settings_quit_clicked(self, widget):
         self.on_tray_quit(widget)
@@ -1623,13 +2060,17 @@ class VirtualKeyboard(Gtk.Window):
         self.schedule_fit_labels()
 
     def get_layout_scale(self):
+        if getattr(self, "current_layout_error", None) is not None:
+            return 1.0
+
         width, height = self.get_size()
         if width <= 1 or height <= 1:
             return 1.0
-        return max(
+        scale = max(
             1.0,
             min(width / self.BASE_WINDOW_WIDTH, height / self.BASE_WINDOW_HEIGHT),
         )
+        return min(scale, 2.0)
 
     def update_key_font_scale(self):
         font_size = max(
@@ -1660,6 +2101,7 @@ class VirtualKeyboard(Gtk.Window):
         if self._fit_retry_count < 10 and self._fit_labels_unallocated():
             self._fit_retry_count += 1
             return True
+
         self._fit_update_pending = False
         self._fit_retry_count = 0
         self.fit_label_sizes()
@@ -1682,6 +2124,7 @@ class VirtualKeyboard(Gtk.Window):
                 allocation = label.get_allocation()
                 if allocation.width <= 1 or allocation.height <= 1:
                     return True
+
         return False
 
     def fit_label_sizes(self):
@@ -1746,6 +2189,7 @@ class VirtualKeyboard(Gtk.Window):
             return False
         return True
 
+
     def on_window_state_changed(self, widget, event):
         self.request_keep_above()
         return False
@@ -1760,6 +2204,10 @@ class VirtualKeyboard(Gtk.Window):
         about_item = Gtk.MenuItem(label="About")
         about_item.connect("activate", self.on_tray_about)
         menu.append(about_item)
+
+        homepage_item = Gtk.MenuItem(label="Homepage")
+        homepage_item.connect("activate", self.on_tray_homepage)
+        menu.append(homepage_item)
 
         report_bugs_item = Gtk.MenuItem(label="Report bugs")
         report_bugs_item.connect("activate", self.on_report_bugs)
@@ -1919,7 +2367,7 @@ class VirtualKeyboard(Gtk.Window):
 
         if self.style_variant == "onboard":
             css = f"""
-            #vboard-main {{
+            #viboard-main {{
                 background-color: {rgba((18, 24, 33), 1.0)};
                 background-image: linear-gradient(
                     to bottom,
@@ -1931,7 +2379,7 @@ class VirtualKeyboard(Gtk.Window):
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
-            #vboard-main headerbar {{
+            #viboard-main headerbar {{
                 background-color: {rgba((31, 39, 53), 0.96)};
                 background-image: linear-gradient(
                     to bottom,
@@ -1945,7 +2393,7 @@ class VirtualKeyboard(Gtk.Window):
                 min-height: 18px;
             }}
 
-            #vboard-main headerbar button {{
+            #viboard-main headerbar button {{
                 min-width: 1px;
                 min-height: 1px;
                 padding: 0px;
@@ -1963,13 +2411,13 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific};
             }}
 
-            #vboard-main headerbar .titlebutton {{
+            #viboard-main headerbar .titlebutton {{
                 min-width: 16px;
                 min-height: 16px;
             }}
 
-            #vboard-main headerbar button:hover,
-            #vboard-main #combobox button.combo:hover {{
+            #viboard-main headerbar button:hover,
+            #viboard-main #combobox button.combo:hover {{
                 background-image: linear-gradient(
                     to bottom,
                     {rgba((81, 94, 118), 1.0)},
@@ -1977,8 +2425,8 @@ class VirtualKeyboard(Gtk.Window):
                 );
             }}
 
-            #vboard-main headerbar button:active,
-            #vboard-main #combobox button.combo:active {{
+            #viboard-main headerbar button:active,
+            #viboard-main #combobox button.combo:active {{
                 background-image: linear-gradient(
                     to bottom,
                     {rgba((41, 51, 68), 1.0)},
@@ -1986,35 +2434,35 @@ class VirtualKeyboard(Gtk.Window):
                 );
             }}
 
-            #vboard-main headerbar button label {{
+            #viboard-main headerbar button label {{
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
-            #vboard-main headerbar .title {{
+            #viboard-main headerbar .title {{
                 color: {rgba((239, 243, 250), 0.72)};
                 font-weight: 600;
             }}
 
-            #vboard-main #opacity-scale {{
+            #viboard-main #opacity-scale {{
                 min-width: 70px;
                 min-height: 18px;
                 color: {rgba((239, 243, 250), 1.0)};
                 margin: 0px 2px;
             }}
 
-            #vboard-main #opacity-icon {{
+            #viboard-main #opacity-icon {{
                 color: {rgba((239, 243, 250), 1.0)};
                 font-size: 10px;
                 min-width: 12px;
             }}
 
-            #vboard-main #opacity-scale trough {{
+            #viboard-main #opacity-scale trough {{
                 min-height: 6px;
                 border-radius: 3px;
                 background-color: {rgba((13, 21, 33), 1.0)};
             }}
 
-            #vboard-main #opacity-scale slider {{
+            #viboard-main #opacity-scale slider {{
                 min-width: 16px;
                 min-height: 16px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
@@ -2022,17 +2470,17 @@ class VirtualKeyboard(Gtk.Window):
                 background-color: {rgba((239, 243, 250), 1.0)};
             }}
 
-            #vboard-main #headbar-button,
-            #vboard-main #combobox button.combo {{
+            #viboard-main #headbar-button,
+            #viboard-main #combobox button.combo {{
                 background-color: {rgba((38, 49, 66), 1.0)};
             }}
 
-            #vboard-main #grid button label {{
+            #viboard-main #grid button label {{
                 color: {rgba((244, 247, 251), 1.0)};
                 font-weight: 500;
             }}
 
-            #vboard-main #grid button {{
+            #viboard-main #grid button {{
                 min-width: 1px;
                 min-height: 1px;
                 border: 1px solid {rgba((12, 20, 32), 1.0)};
@@ -2051,11 +2499,11 @@ class VirtualKeyboard(Gtk.Window):
                     0 1px 2px {rgba((0, 0, 0), 0.25)};
             }}
 
-            #vboard-main button {{
+            #viboard-main button {{
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
-            #vboard-main #grid button:hover {{
+            #viboard-main #grid button:hover {{
                 border: 1px solid {rgba((110, 126, 151), 1.0)};
                 background-image: linear-gradient(
                     to bottom,
@@ -2064,8 +2512,8 @@ class VirtualKeyboard(Gtk.Window):
                 );
             }}
 
-            #vboard-main #grid button:active,
-            #vboard-main #grid button:active:hover {{
+            #viboard-main #grid button:active,
+            #viboard-main #grid button:active:hover {{
                 border: 1px solid {rgba((141, 164, 196), 1.0)};
                 background-image: linear-gradient(
                     to bottom,
@@ -2074,7 +2522,7 @@ class VirtualKeyboard(Gtk.Window):
                 );
             }}
 
-            #vboard-main #grid button.active-modifier {{
+            #viboard-main #grid button.active-modifier {{
                 border: 1px solid {rgba((138, 163, 200), 1.0)};
                 background-image: linear-gradient(
                     to bottom,
@@ -2084,7 +2532,7 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific};
             }}
 
-            #vboard-main #grid button.active-command-modifier {{
+            #viboard-main #grid button.active-command-modifier {{
                 border: 1px solid {rgba(command_modifier_rgb, 1.0)};
                 color: {rgba((247, 248, 251), 1.0)};
                 background-color: {rgba(command_modifier_rgb, 1.0)};
@@ -2096,16 +2544,16 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific};
             }}
 
-            #vboard-main #grid button.active-command-modifier label {{
+            #viboard-main #grid button.active-command-modifier label {{
                 color: {rgba((247, 248, 251), 1.0)};
             }}
 
-            #vboard-main tooltip {{
+            #viboard-main tooltip {{
                 color: white;
                 padding: 5px;
             }}
 
-            #vboard-main #combobox button.combo {{
+            #viboard-main #combobox button.combo {{
                 color: {rgba((239, 243, 250), 1.0)};
                 padding: 5px;
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
@@ -2117,11 +2565,11 @@ class VirtualKeyboard(Gtk.Window):
                 );
             }}
 
-            #vboard-main #suggestion-bar {{
+            #viboard-main #suggestion-bar {{
                 background-color: transparent;
             }}
 
-            #vboard-main #suggestion-button {{
+            #viboard-main #suggestion-button {{
                 border: 1px solid {rgba((17, 25, 37), 1.0)};
                 border-radius: 8px;
                 background-color: {rgba((32, 41, 56), 1.0)};
@@ -2135,17 +2583,17 @@ class VirtualKeyboard(Gtk.Window):
                 box-shadow: inset 0 1px {rgba((255, 255, 255), 0.06)};
             }}
 
-            #vboard-main #suggestion-button label,
-            #vboard-main #suggestion-button:disabled label {{
+            #viboard-main #suggestion-button label,
+            #viboard-main #suggestion-button:disabled label {{
                 color: {rgba((216, 223, 234), 1.0)};
                 font-size: {self.suggestion_font_size}px;
             }}
 
-            #vboard-main #suggestion-button.has-suggestion {{
+            #viboard-main #suggestion-button.has-suggestion {{
                 border: 1px solid {rgba((37, 49, 68), 1.0)};
             }}
 
-            #vboard-main #suggestion-button.has-suggestion:hover {{
+            #viboard-main #suggestion-button.has-suggestion:hover {{
                 border: 1px solid {rgba((115, 130, 154), 1.0)};
                 background-image: linear-gradient(
                     to bottom,
@@ -2165,12 +2613,12 @@ class VirtualKeyboard(Gtk.Window):
             text_rgb = contrast_text_rgb(key_rgb)
             accent = accent_color(base_rgb)
             css = f"""
-            #vboard-main {{
+            #viboard-main {{
                 background-color: {rgba(window_rgb, 1.0)};
                 color: rgb({rgb_css(text_rgb)});
             }}
 
-            #vboard-main headerbar {{
+            #viboard-main headerbar {{
                 background-color: {rgba(header_rgb, 1.0)};
                 border: 0px;
                 box-shadow: none;
@@ -2178,7 +2626,7 @@ class VirtualKeyboard(Gtk.Window):
                 min-height: 18px;
             }}
 
-            #vboard-main headerbar button {{
+            #viboard-main headerbar button {{
                 min-width: 1px;
                 min-height: 1px;
                 padding: 0px;
@@ -2191,51 +2639,51 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific};
             }}
 
-            #vboard-main headerbar .titlebutton {{
+            #viboard-main headerbar .titlebutton {{
                 min-width: 16px;
                 min-height: 16px;
             }}
 
-            #vboard-main headerbar button:hover,
-            #vboard-main #combobox button.combo:hover {{
+            #viboard-main headerbar button:hover,
+            #viboard-main #combobox button.combo:hover {{
                 border: 1px solid {accent};
                 background-color: {rgba(key_rgb, 0.85)};
                 background-image: none;
             }}
 
-            #vboard-main headerbar button:active,
-            #vboard-main #combobox button.combo:active {{
+            #viboard-main headerbar button:active,
+            #viboard-main #combobox button.combo:active {{
                 border: 1px solid rgb({rgb_css(text_rgb)});
                 background-color: {rgba(pressed_rgb, 1.0)};
                 background-image: none;
             }}
 
-            #vboard-main headerbar button label,
-            #vboard-main headerbar .title {{
+            #viboard-main headerbar button label,
+            #viboard-main headerbar .title {{
                 color: rgb({rgb_css(text_rgb)});
             }}
 
-            #vboard-main #opacity-scale {{
+            #viboard-main #opacity-scale {{
                 min-width: 70px;
                 min-height: 18px;
                 color: rgb({rgb_css(text_rgb)});
                 margin: 0px 2px;
             }}
 
-            #vboard-main #opacity-icon {{
+            #viboard-main #opacity-icon {{
                 color: rgb({rgb_css(text_rgb)});
                 font-size: 10px;
                 min-width: 12px;
             }}
 
-            #vboard-main #opacity-scale trough {{
+            #viboard-main #opacity-scale trough {{
                 min-height: 6px;
                 border: 1px solid {accent};
                 border-radius: 3px;
                 background-color: {rgba(key_rgb, 0.55)};
             }}
 
-            #vboard-main #opacity-scale slider {{
+            #viboard-main #opacity-scale slider {{
                 min-width: 16px;
                 min-height: 16px;
                 border: 1px solid {accent};
@@ -2243,17 +2691,17 @@ class VirtualKeyboard(Gtk.Window):
                 background-color: rgb({rgb_css(text_rgb)});
             }}
 
-            #vboard-main #headbar-button,
-            #vboard-main #combobox button.combo {{
+            #viboard-main #headbar-button,
+            #viboard-main #combobox button.combo {{
                 background-image: none;
             }}
 
-            #vboard-main #grid button label {{
+            #viboard-main #grid button label {{
                 color: rgb({rgb_css(text_rgb)});
                 font-weight: 500;
             }}
 
-            #vboard-main #grid button {{
+            #viboard-main #grid button {{
                 min-width: 1px;
                 min-height: 1px;
                 border: 1px solid transparent;
@@ -2265,29 +2713,29 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific};
             }}
 
-            #vboard-main button {{
+            #viboard-main button {{
                 background-color: transparent;
                 color: rgb({rgb_css(text_rgb)});
             }}
 
-            #vboard-main #grid button:hover {{
+            #viboard-main #grid button:hover {{
                 border: 1px solid {accent};
                 background-color: {rgba(hover_rgb, 1.0)};
             }}
 
-            #vboard-main #grid button:active,
-            #vboard-main #grid button:active:hover {{
+            #viboard-main #grid button:active,
+            #viboard-main #grid button:active:hover {{
                 border: 1px solid rgb({rgb_css(text_rgb)});
                 background-color: {rgba(pressed_rgb, 1.0)};
             }}
 
-            #vboard-main #grid button.active-modifier {{
+            #viboard-main #grid button.active-modifier {{
                 border: 1px solid {accent};
                 background-color: {rgba(pressed_rgb, 1.0)};
                 {gnome_specific};
             }}
 
-            #vboard-main #grid button.active-command-modifier {{
+            #viboard-main #grid button.active-command-modifier {{
                 border: 1px solid {rgba(command_modifier_rgb, 1.0)};
                 color: white;
                 background-color: {rgba(command_modifier_rgb, 1.0)};
@@ -2295,16 +2743,16 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific};
             }}
 
-            #vboard-main #grid button.active-command-modifier label {{
+            #viboard-main #grid button.active-command-modifier label {{
                 color: white;
             }}
 
-            #vboard-main tooltip {{
+            #viboard-main tooltip {{
                 color: white;
                 padding: 5px;
             }}
 
-            #vboard-main #combobox button.combo {{
+            #viboard-main #combobox button.combo {{
                 color: rgb({rgb_css(text_rgb)});
                 padding: 5px;
                 border: 1px solid transparent;
@@ -2313,11 +2761,11 @@ class VirtualKeyboard(Gtk.Window):
                 background-image: none;
             }}
 
-            #vboard-main #suggestion-bar {{
+            #viboard-main #suggestion-bar {{
                 background-color: transparent;
             }}
 
-            #vboard-main #suggestion-button {{
+            #viboard-main #suggestion-button {{
                 border: 1px solid transparent;
                 border-radius: 6px;
                 background-color: {rgba(suggestion_rgb, 1.0)};
@@ -2326,28 +2774,28 @@ class VirtualKeyboard(Gtk.Window):
                 padding: 2px 8px;
             }}
 
-            #vboard-main #suggestion-button label,
-            #vboard-main #suggestion-button:disabled label {{
+            #viboard-main #suggestion-button label,
+            #viboard-main #suggestion-button:disabled label {{
                 color: rgb({rgb_css(text_rgb)});
                 font-size: {self.suggestion_font_size}px;
             }}
 
-            #vboard-main #suggestion-button.has-suggestion {{
+            #viboard-main #suggestion-button.has-suggestion {{
                 border: 1px solid rgb({rgb_css(text_rgb)});
             }}
 
-            #vboard-main #suggestion-button.has-suggestion:hover {{
+            #viboard-main #suggestion-button.has-suggestion:hover {{
                 border: 1px solid {accent};
                 background-color: {rgba(hover_rgb, 1.0)};
             }}
             """
         else:
             css = f"""
-            #vboard-main {{
+            #viboard-main {{
                 background-color: rgba({self.bg_color}, {self.opacity});
             }}
 
-            #vboard-main headerbar {{
+            #viboard-main headerbar {{
                 background-color: rgba({self.bg_color}, {self.opacity});
                 border: 0px;
                 box-shadow: none;
@@ -2355,7 +2803,7 @@ class VirtualKeyboard(Gtk.Window):
                 min-height: 18px;
             }}
 
-            #vboard-main headerbar button {{
+            #viboard-main headerbar button {{
                 min-width: 1px;
                 padding: 0px;
                 border: 0px;
@@ -2363,36 +2811,36 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific}
             }}
 
-            #vboard-main headerbar .titlebutton {{
+            #viboard-main headerbar .titlebutton {{
                 min-width: 16px;
                 min-height: 16px;
             }}
 
-            #vboard-main headerbar button label {{
+            #viboard-main headerbar button label {{
                 color: {self.text_color};
             }}
 
-            #vboard-main #opacity-scale {{
+            #viboard-main #opacity-scale {{
                 min-width: 70px;
                 min-height: 18px;
                 color: {self.text_color};
                 margin: 0px 2px;
             }}
 
-            #vboard-main #opacity-icon {{
+            #viboard-main #opacity-icon {{
                 color: {self.text_color};
                 font-size: 10px;
                 min-width: 12px;
             }}
 
-            #vboard-main #opacity-scale trough {{
+            #viboard-main #opacity-scale trough {{
                 min-height: 6px;
                 border: 1px solid {self.text_color};
                 border-radius: 3px;
                 background-color: transparent;
             }}
 
-            #vboard-main #opacity-scale slider {{
+            #viboard-main #opacity-scale slider {{
                 min-width: 16px;
                 min-height: 16px;
                 border: 1px solid {self.text_color};
@@ -2400,16 +2848,16 @@ class VirtualKeyboard(Gtk.Window):
                 background-color: {self.text_color};
             }}
 
-            #vboard-main #headbar-button,
-            #vboard-main #combobox button.combo {{
+            #viboard-main #headbar-button,
+            #viboard-main #combobox button.combo {{
                 background-image: none;
             }}
 
-            #vboard-main #grid button label {{
+            #viboard-main #grid button label {{
                 color: {self.text_color};
             }}
 
-            #vboard-main #grid button {{
+            #viboard-main #grid button {{
                 min-width: 1px;
                 border: 1px solid {self.text_color};
                 background-image: none;
@@ -2417,26 +2865,26 @@ class VirtualKeyboard(Gtk.Window):
                 margin: 1px;
             }}
 
-            #vboard-main button {{
+            #viboard-main button {{
                 background-color: transparent;
                 color: {self.text_color};
             }}
 
-            #vboard-main #grid button:hover {{
+            #viboard-main #grid button:hover {{
                 border: 1px solid #00CACB;
             }}
 
-            #vboard-main #grid button.pressed,
-            #vboard-main #grid button.pressed:hover {{
+            #viboard-main #grid button.pressed,
+            #viboard-main #grid button.pressed:hover {{
                 border: 1px solid {self.text_color};
             }}
 
-            #vboard-main #grid button.active-modifier {{
+            #viboard-main #grid button.active-modifier {{
                 border: 1px solid #00CACB;
                 {gnome_specific}
             }}
 
-            #vboard-main #grid button.active-command-modifier {{
+            #viboard-main #grid button.active-command-modifier {{
                 border: 1px solid rgb{command_modifier_rgb};
                 color: white;
                 background-color: {rgba(command_modifier_rgb, 1.0)};
@@ -2444,53 +2892,53 @@ class VirtualKeyboard(Gtk.Window):
                 {gnome_specific}
             }}
 
-            #vboard-main #grid button.active-command-modifier label {{
+            #viboard-main #grid button.active-command-modifier label {{
                 color: white;
             }}
 
-            #vboard-main tooltip {{
+            #viboard-main tooltip {{
                 color: white;
                 padding: 5px;
             }}
 
-            #vboard-main #combobox button.combo {{
+            #viboard-main #combobox button.combo {{
                 color: {self.text_color};
                 padding: 5px;
             }}
 
-            #vboard-main #suggestion-bar {{
+            #viboard-main #suggestion-bar {{
                 background-color: transparent;
             }}
 
-            #vboard-main #suggestion-button {{
+            #viboard-main #suggestion-button {{
                 border: 1px solid transparent;
                 background-image: none;
                 min-height: 0px;
                 padding: 2px 8px;
             }}
 
-            #vboard-main #suggestion-button label,
-            #vboard-main #suggestion-button:disabled label {{
+            #viboard-main #suggestion-button label,
+            #viboard-main #suggestion-button:disabled label {{
                 color: {self.text_color};
                 font-size: {self.suggestion_font_size}px;
             }}
 
-            #vboard-main #suggestion-button.has-suggestion {{
+            #viboard-main #suggestion-button.has-suggestion {{
                 border: 1px solid {self.text_color};
             }}
 
-            #vboard-main #suggestion-button.has-suggestion:hover {{
+            #viboard-main #suggestion-button.has-suggestion:hover {{
                 border: 1px solid #00CACB;
             }}
             """
 
         css += f"""
-            #vboard-main #lockscreen-bar {{
+            #viboard-main #lockscreen-bar {{
                 background-color: rgba(0, 0, 0, 0.35);
                 border-bottom: 1px solid rgba(255, 255, 255, 0.12);
             }}
 
-            #vboard-main #lockscreen-close-button {{
+            #viboard-main #lockscreen-close-button {{
                 border: 1px solid rgba(255, 255, 255, 0.45);
                 border-radius: 4px;
                 background-color: rgba(0, 0, 0, 0.55);
@@ -2501,35 +2949,35 @@ class VirtualKeyboard(Gtk.Window):
                 min-height: 24px;
             }}
 
-            #vboard-main #lockscreen-close-button:hover {{
+            #viboard-main #lockscreen-close-button:hover {{
                 border-color: #00CACB;
                 background-color: rgba(40, 40, 40, 0.85);
             }}
         """
 
         css += """
-            #vboard-main #grid button.join-top {
+            #viboard-main #grid button.join-top {
                 border-top-width: 0px;
                 margin-top: 0px;
                 border-top-left-radius: 0px;
                 border-top-right-radius: 0px;
             }
 
-            #vboard-main #grid button.join-bottom {
+            #viboard-main #grid button.join-bottom {
                 border-bottom-width: 0px;
                 margin-bottom: 0px;
                 border-bottom-left-radius: 0px;
                 border-bottom-right-radius: 0px;
             }
 
-            #vboard-main #grid button.join-left {
+            #viboard-main #grid button.join-left {
                 border-left-width: 0px;
                 margin-left: 0px;
                 border-top-left-radius: 0px;
                 border-bottom-left-radius: 0px;
             }
 
-            #vboard-main #grid button.join-right {
+            #viboard-main #grid button.join-right {
                 border-right-width: 0px;
                 margin-right: 0px;
                 border-top-right-radius: 0px;
@@ -2563,25 +3011,12 @@ class VirtualKeyboard(Gtk.Window):
             )
         self._css_provider_registered = False
 
-    def _create_button_label(self, label_def: str | Dict[str, str]):
-        orientation_map = {"<": 0, ">": 1, "|": 0.5}
-
-        if isinstance(label_def, str):
-            label = ShrinkableLabel()
-            label.set_label_text(label_def)
-            self.make_shrinkable(label)
-            label.show()
-            return label
-
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        for orientation, text in label_def.items():
-            line = ShrinkableLabel()
-            line.set_label_text(text)
-            line.set_xalign(orientation_map[orientation])
-            box.pack_start(self.make_shrinkable(line), True, True, 0)
-        self.make_shrinkable(box)
-        box.show_all()
-        return box
+    def _create_button_label(self, label_def: str):
+        label = ShrinkableLabel()
+        label.set_label_text(label_def)
+        self.make_shrinkable(label)
+        label.show()
+        return label
 
     def get_key_metrics(self, key_event):
         widths = {**KEY_WIDTHS, **self.get_layout_config().get("key_widths", {})}
@@ -2709,6 +3144,10 @@ class VirtualKeyboard(Gtk.Window):
         shifted_map = self.get_active_shifted_map()
         shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
         key_label = key_labels.get(key_event, key_event)
+        altgr_active = self.modifiers["Alt_R"]
+
+        if altgr_active and key_event in self.altgr_map:
+            return self.altgr_map[key_event]
 
         if len(key_label) == 1 and key_label.isalpha():
             uppercase_active = shift_active != self.caps_lock_active
@@ -2741,7 +3180,7 @@ class VirtualKeyboard(Gtk.Window):
         style_context = button.get_style_context()
         modifier_class = (
             "active-command-modifier"
-            if key_event.startswith(("Shift", "Ctrl", "Alt"))
+            if key_event.startswith(("Shift", "Ctrl", "Alt", "Super"))
             else "active-modifier"
         )
         style_context.remove_class("active-modifier")
@@ -2779,6 +3218,7 @@ class VirtualKeyboard(Gtk.Window):
         if event.type in (Gdk.EventType._2BUTTON_PRESS, Gdk.EventType._3BUTTON_PRESS):
             return True
 
+
         self.stop_key_repeat()
         self.clear_suggestion_override(update=False)
 
@@ -2786,6 +3226,7 @@ class VirtualKeyboard(Gtk.Window):
             if key_event not in self.modifiers:
                 self.emit_shifted_key(key_event)
             return True
+
 
         if event.button != 1:
             return False
@@ -2860,6 +3301,7 @@ class VirtualKeyboard(Gtk.Window):
     def repeat_key(self, key_event):
         self.emit_key(key_event)
         return True
+
 
     def emit_shifted_key(self, key_event):
         modifiers = dict(self.modifiers)
@@ -3039,10 +3481,12 @@ class VirtualKeyboard(Gtk.Window):
 
         key_event_with_shift = self.layout_character_lookup.get(char)
         if key_event_with_shift is not None:
-            key_event, needs_shift = key_event_with_shift
+            key_event, needs_shift, needs_altgr = key_event_with_shift
             if self.caps_lock_active and char.isalpha():
                 needs_shift = not needs_shift
-            if needs_shift:
+            if needs_altgr:
+                modifiers["Alt_R"] = True
+            elif needs_shift:
                 modifiers["Shift_L"] = True
             return key_event, modifiers
 
@@ -3088,6 +3532,13 @@ class VirtualKeyboard(Gtk.Window):
                         fallback=DEFAULT_KEYBOARD_LAYOUT,
                     )
                 )
+                self.language = self.config.get("DEFAULT", "language", fallback="en")
+                self.layout_variant = self.config.get(
+                    "DEFAULT", "layout_variant", fallback="default"
+                )
+                self.auto_layout = self.config.getboolean(
+                    "DEFAULT", "auto_layout", fallback=True
+                )
                 self.width = self.config.getint("DEFAULT", "width", fallback=0)
                 self.height = self.config.getint("DEFAULT", "height", fallback=0)
                 pos_x_str = self.config.get("DEFAULT", "pos_x", fallback="0")
@@ -3119,6 +3570,9 @@ class VirtualKeyboard(Gtk.Window):
                 self.gesture_visual_feedback_enabled
             ),
             "keyboard_layout": self.keyboard_layout,
+            "language": self.language,
+            "layout_variant": self.layout_variant,
+            "auto_layout": str(self.auto_layout),
             "width": self.width,
             "height": self.height,
             "pos_x": str(self.pos_x),

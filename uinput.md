@@ -1,8 +1,8 @@
 # uinput troubleshooting
 
-vboard now uses `uinput` as its only input backend. This document covers common device and permission issues.
+viboard now uses `uinput` as its only input backend. This document covers common device and permission issues.
 
-If `vboard.py` fails with:
+If `viboard.py` fails with:
 
 ```text
 OSError: [Errno 19] Failed to open the uinput device: No such device
@@ -30,7 +30,7 @@ sudo modprobe uinput
 ls -l /dev/uinput
 ```
 
-4. For system installs of vboard, the package now installs `/etc/udev/rules.d/70-vboard-uinput.rules` automatically. If permissions are still restrictive, reload the rule or log out/in:
+4. For system installs of viboard, the package now installs `/etc/udev/rules.d/70-viboard-uinput.rules` automatically. If permissions are still restrictive, reload the rule or log out/in:
 
 ```bash
 sudo udevadm control --reload-rules

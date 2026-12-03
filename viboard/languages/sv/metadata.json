@@ -1,0 +1,6 @@
+{
+  "id": "sv",
+  "label": "Swedish",
+  "system_codes": ["sv", "sv_SE", "Swedish"],
+  "default_variant": "default"
+}

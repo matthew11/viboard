@@ -1,55 +1,56 @@
-project('vboard', version: '1.3')
+project('viboard', version: '0.1.0')
 
-vboard_data_dir = join_paths(get_option('datadir'), 'vboard')
-vboard_python_dir = join_paths(vboard_data_dir, 'vboard')
-scripts_install_dir = join_paths(vboard_data_dir, 'scripts')
-udev_data_dir = join_paths(vboard_data_dir, 'udev')
+viboard_data_dir = join_paths(get_option('datadir'), 'viboard')
+viboard_python_dir = join_paths(viboard_data_dir, 'viboard')
+scripts_install_dir = join_paths(viboard_data_dir, 'scripts')
+udev_data_dir = join_paths(viboard_data_dir, 'udev')
 applications_dir = join_paths(get_option('datadir'), 'applications')
 icons_dir = join_paths(get_option('datadir'), 'icons', 'hicolor', 'scalable', 'apps')
 
 install_data(
-  'vboard.py',
+  'viboard.py',
   install_dir: get_option('bindir'),
-  rename: 'vboard',
+  rename: 'viboard',
   install_mode: 'rwxr-xr-x',
 )
 
 install_data(
   'uinput.md',
   'LICENSE',
-  install_dir: vboard_data_dir,
+  install_dir: viboard_data_dir,
 )
 
 install_data(
-  'udev/70-vboard-uinput.rules',
+  'udev/70-viboard-uinput.rules',
   install_dir: udev_data_dir,
 )
 
 install_data(
   files(
-    'vboard/__init__.py',
-    'vboard/__main__.py',
-    'vboard/app.py',
-    'vboard/constants.py',
-    'vboard/environment.py',
-    'vboard/gesture.py',
-    'vboard/gtk.py',
-    'vboard/input_backends.py',
-    'vboard/layouts.py',
-    'vboard/plasma_overlay.py',
-    'vboard/suggestions.py',
-    'vboard/window.py',
+    'viboard/__init__.py',
+    'viboard/__main__.py',
+    'viboard/app.py',
+    'viboard/constants.py',
+    'viboard/environment.py',
+    'viboard/gesture.py',
+    'viboard/gtk.py',
+    'viboard/input_backends.py',
+    'viboard/keymaps.py',
+    'viboard/layouts.py',
+    'viboard/plasma_overlay.py',
+    'viboard/suggestions.py',
+    'viboard/window.py',
   ),
-  install_dir: vboard_python_dir,
+  install_dir: viboard_python_dir,
 )
 
 install_subdir(
-  'vboard/layouts',
-  install_dir: vboard_python_dir,
+  'viboard/languages',
+  install_dir: viboard_python_dir,
 )
 
 install_data(
-  'io.github.archisman-panigrahi.vboard.svg',
+  'io.github.matthew11.viboard.svg',
   install_dir: icons_dir,
 )
 
@@ -64,12 +65,12 @@ install_data(
 
 desktop_conf = configuration_data()
 desktop_conf.set(
-  'VBOARD_EXEC',
-  join_paths(get_option('prefix'), get_option('bindir'), 'vboard'),
+  'VIBOARD_EXEC',
+  join_paths(get_option('prefix'), get_option('bindir'), 'viboard'),
 )
 configured_desktop = configure_file(
-  input: 'meson/io.github.archisman-panigrahi.vboard.desktop.in',
-  output: 'io.github.archisman-panigrahi.vboard.desktop',
+  input: 'meson/io.github.matthew11.viboard.desktop.in',
+  output: 'io.github.matthew11.viboard.desktop',
   configuration: desktop_conf,
 )
 

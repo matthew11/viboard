@@ -10,7 +10,7 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 echo -e "${BLUE}========================================${NC}"
-echo -e "${BLUE}Vboard Setup for Ubuntu/Debian${NC}"
+echo -e "${BLUE}Viboard Setup for Ubuntu/Debian${NC}"
 echo -e "${BLUE}========================================${NC}"
 echo ""
 
@@ -44,7 +44,7 @@ echo ""
 echo -e "${YELLOW}Step 3: Setting up uinput module...${NC}"
 if [ ! -f "scripts/setup-uinput.sh" ]; then
     echo -e "${RED}Error: scripts/setup-uinput.sh not found.${NC}"
-    echo -e "${RED}Please run this script from the vboard project root directory.${NC}"
+    echo -e "${RED}Please run this script from the viboard project root directory.${NC}"
     exit 1
 fi
 
@@ -95,7 +95,7 @@ echo -e "${GREEN}Build completed successfully.${NC}"
 echo ""
 
 # Step 5: Install
-echo -e "${YELLOW}Step 5: Installing vboard to $PREFIX...${NC}"
+echo -e "${YELLOW}Step 5: Installing viboard to $PREFIX...${NC}"
 
 echo "Installing to system location (requires sudo)..."
 sudo ninja install
@@ -114,10 +114,10 @@ echo -e "${GREEN}Installation completed successfully!${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo ""
 
-echo -e "${BLUE}Vboard has been installed to $PREFIX${NC}"
+echo -e "${BLUE}Viboard has been installed to $PREFIX${NC}"
 echo ""
-echo "You can now run vboard from anywhere:"
-echo -e "  ${YELLOW}vboard${NC}"
+echo "You can now run viboard from anywhere:"
+echo -e "  ${YELLOW}viboard${NC}"
 echo ""
 echo -e "${BLUE}For KDE/Plasma integration, the setup is automatic.${NC}"
 echo -e "${BLUE}For other environments, see the README for manual setup.${NC}"

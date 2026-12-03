@@ -1,3 +1,10 @@
+viboard (0.1.0-1) unstable; urgency=medium
+
+  * Initial Viboard release: independent fork of vboard with a new identity,
+    a fresh 0.x versioning scheme, and TODO dialogs for homepage and bug reports.
+
+ -- Viboard contributors <viboard@example.com>  Thu, 03 Dec 2026 12:00:00 +0000
+
 vboard (2.7.0-1) unstable; urgency=medium
 
   * add --toggle and --help arguments

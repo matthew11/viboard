@@ -1,0 +1,159 @@
+{
+  "language": "hu",
+  "variant": "erroneous",
+  "id": "hu-error",
+  "label": "Hibás",
+  "order": 10
+  "rows": [
+    ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Ö", "Ü", "Ó", "Backspace", "Del", "Home"],
+    ["Tab", "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ő", "Ú", "Enter", "End"],
+    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", "É", "Á", "Ű", "Pageup"],
+    ["Shift_L", "Í", "Y", "X", "C", "V", "B", "N", "M", ",", ".", "-", "Shift_R", "↑", "Pagedown"],
+    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R_Press", "Ctrl_R", "←", "↓", "→"]
+  ],
+  "key_map": {
+    "0": "KEY_GRAVE",
+    "Ö": "KEY_0",
+    "Ü": "KEY_MINUS",
+    "Ó": "KEY_EQUAL",
+    "Z": "KEY_Y",
+    "Y": "KEY_Z",
+    "Ő": "KEY_LEFTBRACE",
+    "Ú": "KEY_RIGHTBRACE",
+    "É": "KEY_SEMICOLON",
+    "Á": "KEY_APOSTROPHE",
+    "Ű": "KEY_BACKSLASH",
+    "Í": [
+      "KEY_LESS",
+      "KEY_102ND"
+    ],
+    "-": "KEY_SLASH"
+  },
+  "keys": {
+    "Tab": {
+      "label": "⇤\n⇥",
+      "width": 3
+    },
+    "Backspace": {
+      "label": "⭠",
+      "width": 2
+    },
+    "CapsLock": {
+      "label": "Caps\nLock",
+      "width": 4
+    },
+    "Super_L": {
+      "label": "⊞⬇",
+      "width": 2
+    },
+    "Super_R_Press": {
+      "label": "⊞",
+      "width": 2
+    },
+    "Shift_L": {
+      "label": "⇧",
+      "width": 3
+    },
+    "Shift_R": {
+      "label": "⇧",
+      "width": 3
+    },
+    "Alt_R": {
+      "label": "Alt Gr",
+      "width": 2
+    },
+    "Pagedown": {
+      "label": "Page\nDown"
+    },
+    "Pageup": {
+      "label": "Page\nUp"
+    },
+    "Del": {
+      "label": "Delete"
+    },
+    "Space": {
+      "width": 12
+    },
+    " ": {
+      "width": 1
+    },
+    "Ctrl_L": {
+      "width": 3
+    },
+    "Ctrl_R": {
+      "width": 3
+    },
+    "Alt_L": {
+      "width": 2
+    },
+    "Enter": {
+      "width": 4,
+      "shape": [
+        {
+          "dx": 0,
+          "dy": 0,
+          "width": 1,
+          "height": 1
+        },
+        {
+          "dx": 1,
+          "dy": 0,
+          "width": 2,
+          "height": 1
+        },
+        {
+          "dx": 1,
+          "dy": 1,
+          "width": 2,
+          "height": 1
+        }
+      ]
+    },
+    "0": {
+      "shifted": "§",
+      "width": 2
+    },
+    "1": {
+      "shifted": "'"
+    },
+    "2": {
+      "shifted": "\""
+    },
+    "3": {
+      "shifted": "+"
+    },
+    "4": {
+      "shifted": "!"
+    },
+    "5": {
+      "shifted": "%"
+    },
+    "6": {
+      "shifted": "/"
+    },
+    "7": {
+      "shifted": "="
+    },
+    "8": {
+      "shifted": "("
+    },
+    "9": {
+      "shifted": ")"
+    },
+    ",": {
+      "shifted": "?"
+    },
+    ".": {
+      "shifted": ":"
+    },
+    "-": {
+      "shifted": "_"
+    },
+    "Ű": {
+      "width": 2
+    },
+    "Í": {
+      "width": 2
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "id": "de",
+  "label": "Német",
+  "system_codes": ["de", "de_DE", "German"],
+  "default_variant": "default"
+}

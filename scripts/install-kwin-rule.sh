@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RULE_NAME="vboard"
-APP_ID="io.github.archisman-panigrahi.vboard"
-DEFAULT_SCOPE="${VBOARD_INSTALL_SCOPE:-auto}"
+RULE_NAME="${VIBOARD_RULE_NAME:-viboard}"
+APP_ID="${VIBOARD_APP_ID:-io.github.matthew11.viboard}"
+RULE_DESCRIPTION="${VIBOARD_RULE_DESCRIPTION:-viboard always on top, no focus}"
+DEFAULT_SCOPE="${VIBOARD_INSTALL_SCOPE:-auto}"
 SCOPE="$DEFAULT_SCOPE"
-SYSTEM_PREFIX="${VBOARD_PREFIX:-/usr/local}"
+SYSTEM_PREFIX="${VIBOARD_PREFIX:-/usr/local}"
 SYSTEM_CONFIG_FILE="/etc/xdg/kwinrulesrc"
 USER_CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"
 
@@ -53,14 +54,14 @@ reload_kwin_rules() {
     done
 
     if [[ -z "$dbus_cmd" ]]; then
-        echo "vboard: qdbus not found; KWin will reload rules later"
+        echo "viboard: qdbus not found; KWin will reload rules later"
         return 0
     fi
 
     "$dbus_cmd" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
 }
 
-python3 - "$CONFIG_FILE" "$RULE_NAME" "$APP_ID" <<'PY'
+python3 - "$CONFIG_FILE" "$RULE_NAME" "$APP_ID" "$RULE_DESCRIPTION" <<'PY'
 import configparser
 import os
 import sys
@@ -68,6 +69,7 @@ import sys
 config_file = sys.argv[1]
 rule_name = sys.argv[2]
 app_id = sys.argv[3]
+rule_description = sys.argv[4]
 
 config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
 config.optionxform = str
@@ -93,7 +95,7 @@ for key in geometry_keys:
 
 # KWin stores the application-identity matcher under the historical wmclass keys.
 values = {
-    "Description": "vboard always on top, no focus",
+    "Description": rule_description,
     "Enabled": "true",
     "wmclass": app_id,
     "wmclassmatch": "1",
@@ -116,6 +118,10 @@ if rule_name not in rules:
     rules.append(rule_name)
 config.set("General", "rules", ",".join(rules))
 config.set("General", "count", str(len(rules)))
+
+config_dir = os.path.dirname(config_file)
+if config_dir:
+    os.makedirs(config_dir, exist_ok=True)
 
 with open(config_file, "w", encoding="utf-8") as handle:
     config.write(handle)

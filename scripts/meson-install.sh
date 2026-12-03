@@ -69,5 +69,5 @@ else
   meson install -C "$BUILD_DIR"
 fi
 
-echo "Installed vboard to prefix: $PREFIX"
+echo "Installed viboard to prefix: $PREFIX"
 echo "Uninstall with: meson compile -C $BUILD_DIR uninstall-local"

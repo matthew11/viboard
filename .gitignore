@@ -2,5 +2,5 @@ __pycache*
 .codex
 AUR/pkg/
 AUR/src/
-AUR/vboard/
+AUR/viboard/
 AUR/*.tar.zst

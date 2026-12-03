@@ -4,16 +4,16 @@ from .constants import APP_DISPLAY_NAME, APP_ID
 from .environment import install_kwin_rule_if_needed
 from .gtk import Gio, GLib, Gtk
 from .plasma_overlay import PlasmaLockscreenOverlay
-from .window import BUG_REPORT_URL, VirtualKeyboard
+from .window import VirtualKeyboard
 
 
-USAGE = f"""Usage: vboard [OPTION]
+USAGE = f"""Usage: viboard [OPTION]
 
 Options:
-  --toggle    Toggle the vboard window show/hide status
+  --toggle    Toggle the {APP_DISPLAY_NAME} window show/hide status
   --help      Show this help message
 
-Report bugs: {BUG_REPORT_URL}
+Bug reporting is not available yet: Viboard has no public issue tracker.
 """
 
 SCREENSAVER_NAME = "org.freedesktop.ScreenSaver"
@@ -23,7 +23,7 @@ KWIN_VIRTUAL_KEYBOARD_PATH = "/VirtualKeyboard"
 KWIN_VIRTUAL_KEYBOARD_INTERFACE = "org.kde.kwin.VirtualKeyboard"
 
 
-class VboardApplication(Gtk.Application):
+class ViboardApplication(Gtk.Application):
     def __init__(self):
         super().__init__(
             application_id=APP_ID,
@@ -37,7 +37,9 @@ class VboardApplication(Gtk.Application):
         self._dbus_connection = None
         self._screensaver_signal_id = None
         self._kwin_signal_id = None
+        self._kde_layout_signal_id = None
         self._ignore_kwin_active_until = 0
+        self._language_poll_id = None
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -48,6 +50,15 @@ class VboardApplication(Gtk.Application):
         close_action.connect("activate", lambda *_: self.on_lockscreen_close())
         self.add_action(close_action)
         self.setup_lock_monitoring()
+        self._language_poll_id = GLib.timeout_add(2000, self._poll_language, None)
+
+    def _poll_language(self, _user_data=None):
+        if self.window is None:
+            return True
+        if getattr(self.window, "auto_layout", False):
+            self.window._detect_and_apply_language()
+            self.window.refresh_settings_comboboxes()
+        return True
 
     def do_shutdown(self):
         connection = self._dbus_connection
@@ -56,6 +67,10 @@ class VboardApplication(Gtk.Application):
                 connection.signal_unsubscribe(self._screensaver_signal_id)
             if self._kwin_signal_id is not None:
                 connection.signal_unsubscribe(self._kwin_signal_id)
+            if self._kde_layout_signal_id is not None:
+                connection.signal_unsubscribe(self._kde_layout_signal_id)
+        if self._language_poll_id is not None:
+            GLib.source_remove(self._language_poll_id)
         Gtk.Application.do_shutdown(self)
 
     def setup_lock_monitoring(self):
@@ -112,6 +127,28 @@ class VboardApplication(Gtk.Application):
             )
         except GLib.Error:
             self._kwin_signal_id = None
+
+        try:
+            self._kde_layout_signal_id = connection.signal_subscribe(
+                "org.kde.keyboard",
+                "org.kde.KeyboardLayouts",
+                "layoutChanged",
+                "/Layouts",
+                None,
+                Gio.DBusSignalFlags.NONE,
+                self.on_kde_layout_changed,
+                None,
+            )
+        except GLib.Error:
+            self._kde_layout_signal_id = None
+
+    def on_kde_layout_changed(
+        self, connection, sender, path, interface, signal, parameters, user_data
+    ):
+        if self.window is None or not getattr(self.window, "auto_layout", False):
+            return
+        self.window._detect_and_apply_language()
+        self.window.refresh_settings_comboboxes()
 
     def on_screensaver_active_changed(
         self, connection, sender, path, interface, signal, parameters, user_data
@@ -356,5 +393,5 @@ class VboardApplication(Gtk.Application):
 
 def main(argv=None):
     install_kwin_rule_if_needed()
-    app = VboardApplication()
+    app = ViboardApplication()
     return app.run(argv or sys.argv)

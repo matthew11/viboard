@@ -13,7 +13,7 @@ message="$2"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 debian_changelog="${script_dir}/debian/changelog"
 aur_pkgbuild="${script_dir}/AUR/PKGBUILD"
-python_constants="${script_dir}/vboard/constants.py"
+python_constants="${script_dir}/viboard/constants.py"
 
 if [[ ! -f "${debian_changelog}" ]]; then
   echo "Error: ${debian_changelog} not found" >&2
@@ -47,7 +47,7 @@ tmp_constants="$(mktemp)"
 trap 'rm -f "${tmp_changelog}" "${tmp_pkgbuild}" "${tmp_constants}"' EXIT
 
 {
-  printf 'vboard (%s) unstable; urgency=medium\n\n' "${debian_version}"
+  printf 'viboard (%s) unstable; urgency=medium\n\n' "${debian_version}"
   printf '  * %s\n\n' "${message}"
   printf ' %s  %s\n\n' "${maintainer_signature}" "$(date -R)"
   cat "${debian_changelog}"

@@ -1,6 +1,8 @@
 import os
 import subprocess
 
+from .constants import APP_DISPLAY_NAME, APP_ID, BASE_APP_ID
+
 
 def get_desktop_environment():
     desktop_env = os.environ.get("XDG_CURRENT_DESKTOP", "")
@@ -70,12 +72,20 @@ def install_kwin_rule_if_needed():
     local_script = os.path.join(get_data_root(), "scripts", "install-kwin-rule.sh")
     for script_path in (
         local_script,
-        "/usr/share/vboard/scripts/install-kwin-rule.sh",
+        "/usr/share/viboard/scripts/install-kwin-rule.sh",
         "./scripts/install-kwin-rule.sh",
     ):
         if os.path.isfile(script_path):
+            env = os.environ.copy()
+            env["VIBOARD_APP_ID"] = APP_ID
+            if APP_ID != BASE_APP_ID:
+                env.setdefault("VIBOARD_RULE_NAME", "viboard-dev")
+                env.setdefault(
+                    "VIBOARD_RULE_DESCRIPTION",
+                    f"{APP_DISPLAY_NAME} development build, always on top, no focus",
+                )
             try:
-                subprocess.run(["bash", script_path], check=False)
+                subprocess.run(["bash", script_path], check=False, env=env)
             except OSError as exc:
                 print(f"Warning: Could not run {script_path}: {exc}")
             return

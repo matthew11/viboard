@@ -1,13 +1,13 @@
-# Maintainer: Archisman Panigrahi <apandada1ATgmail.com>
+# Maintainer: Viboard contributors
 # Contributor: honjow
 
-_pkgname=vboard
+_pkgname=viboard
 pkgname="${_pkgname}-git"
-pkgver=2.7.0
+pkgver=0.1.0
 pkgrel=1
 pkgdesc='Wayland virtual keyboard for GNU/Linux with modifier key support'
 arch=('any')
-url='https://github.com/archisman-panigrahi/vboard'
+url='https://github.com/matthew11/viboard'
 license=('GPL3')
 install="${pkgname}.install"
 depends=(
@@ -29,7 +29,7 @@ optdepends=(
 )
 provides=("${_pkgname}")
 conflicts=("${_pkgname}")
-source=("${_pkgname}::git+https://github.com/archisman-panigrahi/vboard.git#branch=kde-fix")
+source=("${_pkgname}::git+https://github.com/matthew11/viboard.git")
 sha256sums=('SKIP')
 
 pkgver() {

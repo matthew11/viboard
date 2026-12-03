@@ -81,7 +81,7 @@ class PlasmaLockscreenOverlay:
 
     def _probe(self):
         library_path = (
-            os.environ.get("VBOARD_GTK_LAYER_SHELL_LIBRARY")
+            os.environ.get("VIBOARD_GTK_LAYER_SHELL_LIBRARY")
             or ctypes.util.find_library("gtk-layer-shell")
             or "libgtk-layer-shell.so.0"
         )
@@ -196,7 +196,7 @@ class PlasmaLockscreenOverlay:
         self._layer_shell.gtk_layer_init_for_window(window_ptr)
         self._layer_shell.gtk_layer_set_namespace(
             window_ptr,
-            b"vboard",
+            b"viboard",
         )
         self._layer_shell.gtk_layer_set_layer(window_ptr, 3)
         for edge in (0, 1, 3):
