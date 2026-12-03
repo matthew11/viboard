@@ -1,7 +1,7 @@
 import sys
 
 from .constants import APP_DISPLAY_NAME, APP_ID
-from .environment import install_kwin_rule_if_needed
+from .environment import install_kwin_rule_if_needed, is_gnome_environment
 from .gtk import Gio, GLib, Gtk
 from .plasma_overlay import PlasmaLockscreenOverlay
 from .window import VirtualKeyboard
@@ -40,6 +40,9 @@ class ViboardApplication(Gtk.Application):
         self._kde_layout_signal_id = None
         self._ignore_kwin_active_until = 0
         self._language_poll_id = None
+        self._language_signals_active = False
+        self._gnome_settings = None
+        self._gnome_settings_signal_id = None
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -50,14 +53,18 @@ class ViboardApplication(Gtk.Application):
         close_action.connect("activate", lambda *_: self.on_lockscreen_close())
         self.add_action(close_action)
         self.setup_lock_monitoring()
-        self._language_poll_id = GLib.timeout_add(2000, self._poll_language, None)
+        if not self._language_signals_active:
+            # No reliable change signal was available: fall back to a periodic
+            # (non-blocking) check instead of missing language switches.
+            self._language_poll_id = GLib.timeout_add(
+                2000, self._poll_language, None
+            )
 
     def _poll_language(self, _user_data=None):
         if self.window is None:
             return True
         if getattr(self.window, "auto_layout", False):
             self.window._detect_and_apply_language()
-            self.window.refresh_settings_comboboxes()
         return True
 
     def do_shutdown(self):
@@ -71,6 +78,14 @@ class ViboardApplication(Gtk.Application):
                 connection.signal_unsubscribe(self._kde_layout_signal_id)
         if self._language_poll_id is not None:
             GLib.source_remove(self._language_poll_id)
+        if (
+            self._gnome_settings is not None
+            and self._gnome_settings_signal_id is not None
+        ):
+            try:
+                self._gnome_settings.disconnect(self._gnome_settings_signal_id)
+            except (TypeError, ValueError):
+                pass
         Gtk.Application.do_shutdown(self)
 
     def setup_lock_monitoring(self):
@@ -142,13 +157,60 @@ class ViboardApplication(Gtk.Application):
         except GLib.Error:
             self._kde_layout_signal_id = None
 
+        try:
+            self._gnome_settings = Gio.Settings.new(
+                "org.gnome.desktop.input-sources"
+            )
+            self._gnome_settings_signal_id = self._gnome_settings.connect(
+                "changed::mru-sources", self.on_gnome_input_sources_changed
+            )
+        except Exception:
+            self._gnome_settings = None
+            self._gnome_settings_signal_id = None
+
+        # A subscription is only trustworthy if the service it comes from
+        # actually owns its bus name: signal_subscribe succeeds even when the
+        # sender is absent, which would silently miss every language change.
+        kde_signals = (
+            self._kde_layout_signal_id is not None
+            and self._dbus_name_has_owner(connection, "org.kde.keyboard")
+        )
+        gnome_signals = (
+            self._gnome_settings_signal_id is not None
+            and is_gnome_environment()
+        )
+
+        # Only skip the periodic poll when a change signal is known to work.
+        self._language_signals_active = kde_signals or gnome_signals
+
+    def _dbus_name_has_owner(self, connection, name):
+        try:
+            result = connection.call_sync(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                GLib.Variant("(s)", (name,)),
+                GLib.VariantType.new("(b)"),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            return bool(result.unpack()[0])
+        except GLib.Error:
+            return False
+
+    def on_gnome_input_sources_changed(self, settings, key):
+        if self.window is None or not getattr(self.window, "auto_layout", False):
+            return
+        self.window._detect_and_apply_language()
+
     def on_kde_layout_changed(
         self, connection, sender, path, interface, signal, parameters, user_data
     ):
         if self.window is None or not getattr(self.window, "auto_layout", False):
             return
         self.window._detect_and_apply_language()
-        self.window.refresh_settings_comboboxes()
 
     def on_screensaver_active_changed(
         self, connection, sender, path, interface, signal, parameters, user_data

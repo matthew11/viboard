@@ -18,7 +18,7 @@ from .constants import (
     SUGGESTION_LIMIT,
     VERSION,
 )
-from .environment import DESKTOP_ENV
+from .environment import DESKTOP_ENV, install_kwin_rule, is_kde_environment
 from .gtk import (
     APPINDICATOR_AVAILABLE,
     APPINDICATOR_BACKEND,
@@ -164,6 +164,8 @@ class StatusNotifierTrayIcon:
         self.menu_registration_id = None
         self.menu_revision = 1
         self.name_acquired = False
+        self._icon_pixmap = None
+        self._property_values = None
         try:
             request_result = self.connection.call_sync(
                 self.DBUS_NAME,
@@ -249,6 +251,17 @@ class StatusNotifierTrayIcon:
         )
 
     def get_icon_pixmap(self):
+        """Return the ARGB icon pixel data, built once and cached.
+
+        Building the GLib.Variant from this data (see get_property_values) is
+        very slow in the PyGObject override, so it must not run on every
+        property read.
+        """
+        if self._icon_pixmap is None:
+            self._icon_pixmap = self._build_icon_pixmap()
+        return self._icon_pixmap
+
+    def _build_icon_pixmap(self):
         pixbuf = self.window.get_app_icon_pixbuf()
         if pixbuf is None:
             return []
@@ -280,29 +293,40 @@ class StatusNotifierTrayIcon:
         interface_name,
         property_name,
     ):
-        icon_pixmap = self.get_icon_pixmap()
-        property_values = {
-            "Category": GLib.Variant("s", "ApplicationStatus"),
-            "Id": GLib.Variant("s", "viboard"),
-            "Title": GLib.Variant("s", APP_DISPLAY_NAME),
-            "Status": GLib.Variant("s", "Active"),
-            "WindowId": GLib.Variant("i", 0),
-            "IconName": GLib.Variant("s", self.icon_name),
-            "IconThemePath": GLib.Variant("s", ""),
-            "IconPixmap": GLib.Variant("a(iiay)", icon_pixmap),
-            "OverlayIconName": GLib.Variant("s", ""),
-            "OverlayIconPixmap": GLib.Variant("a(iiay)", []),
-            "AttentionIconName": GLib.Variant("s", ""),
-            "AttentionIconPixmap": GLib.Variant("a(iiay)", []),
-            "AttentionMovieName": GLib.Variant("s", ""),
-            "ToolTip": GLib.Variant(
-                "(sa(iiay)ss)",
-                (self.icon_name, icon_pixmap[:1], APP_DISPLAY_NAME, "Virtual Keyboard"),
-            ),
-            "ItemIsMenu": GLib.Variant("b", False),
-            "Menu": GLib.Variant("o", self.MENU_PATH),
-        }
-        return property_values.get(property_name)
+        return self.get_property_values().get(property_name)
+
+    def get_property_values(self):
+        """Return the StatusNotifierItem properties, built once and cached.
+
+        All of these values are static, so they are cached. Building the
+        IconPixmap variant on every property read is extremely slow in the
+        PyGObject override (tens of milliseconds per call), and the tray host
+        reads several properties during startup.
+        """
+        if self._property_values is None:
+            icon_pixmap = self.get_icon_pixmap()
+            self._property_values = {
+                "Category": GLib.Variant("s", "ApplicationStatus"),
+                "Id": GLib.Variant("s", "viboard"),
+                "Title": GLib.Variant("s", APP_DISPLAY_NAME),
+                "Status": GLib.Variant("s", "Active"),
+                "WindowId": GLib.Variant("i", 0),
+                "IconName": GLib.Variant("s", self.icon_name),
+                "IconThemePath": GLib.Variant("s", ""),
+                "IconPixmap": GLib.Variant("a(iiay)", icon_pixmap),
+                "OverlayIconName": GLib.Variant("s", ""),
+                "OverlayIconPixmap": GLib.Variant("a(iiay)", []),
+                "AttentionIconName": GLib.Variant("s", ""),
+                "AttentionIconPixmap": GLib.Variant("a(iiay)", []),
+                "AttentionMovieName": GLib.Variant("s", ""),
+                "ToolTip": GLib.Variant(
+                    "(sa(iiay)ss)",
+                    (self.icon_name, icon_pixmap[:1], APP_DISPLAY_NAME, "Virtual Keyboard"),
+                ),
+                "ItemIsMenu": GLib.Variant("b", False),
+                "Menu": GLib.Variant("o", self.MENU_PATH),
+            }
+        return self._property_values
 
     def on_menu_method_call(
         self,
@@ -847,6 +871,7 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.kwin_rule_button = None
         self.css_provider = Gtk.CssProvider()
         self.css_screen = None
         self._css_provider_registered = False
@@ -1716,19 +1741,133 @@ class VirtualKeyboard(Gtk.Window):
             except Exception:
                 pass
 
-        layout_map = {"us": "en", "gb": "en"}
-        if detected:
-            return layout_map.get(detected, detected)
-        return None
+        return self._map_detected_language(detected)
 
     def _detect_and_apply_language(self):
-        detected = self.detect_system_language()
+        self.detect_system_language_async(self._apply_detected_language)
+
+    def _apply_detected_language(self, detected):
         self.update_detection_label(detected)
         target = self.resolve_detected_language(detected)
         if target is None:
             target = self.normalize_language(self.language)
         if target != self.language:
             self.apply_language(target)
+        self.refresh_settings_comboboxes()
+
+    def detect_system_language_async(self, callback):
+        """Detect the current system language without blocking the main loop.
+
+        Every D-Bus query is asynchronous, so the UI keeps running while the
+        answer is in flight. ``callback(detected_code_or_None)`` is invoked on
+        the main loop once detection finishes.
+        """
+        try:
+            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error:
+            callback(self._detect_language_from_settings())
+            return
+
+        connection.call(
+            "org.kde.keyboard",
+            "/Layouts",
+            "org.kde.KeyboardLayouts",
+            "getLayoutsList",
+            None,
+            GLib.VariantType.new("(a(sss))"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+            lambda conn, result, _user_data: self._on_kde_layouts_list(
+                conn, result, callback
+            ),
+            None,
+        )
+
+    def _on_kde_layouts_list(self, connection, result, callback):
+        layouts = None
+        try:
+            layouts = connection.call_finish(result).unpack()[0]
+        except Exception:
+            layouts = None
+        if layouts is None:
+            self._detect_kde_current_layout_async(connection, callback)
+            return
+        connection.call(
+            "org.kde.keyboard",
+            "/Layouts",
+            "org.kde.KeyboardLayouts",
+            "getLayout",
+            None,
+            GLib.VariantType.new("(u)"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+            lambda conn, res, _user_data: self._on_kde_layout_index(
+                conn, res, layouts, callback
+            ),
+            None,
+        )
+
+    def _on_kde_layout_index(self, connection, result, layouts, callback):
+        detected = None
+        try:
+            index = connection.call_finish(result).unpack()[0]
+            if 0 <= index < len(layouts):
+                detected = layouts[index][0]
+        except Exception:
+            detected = None
+        if detected is None:
+            self._detect_kde_current_layout_async(connection, callback)
+            return
+        callback(self._map_detected_language(detected))
+
+    def _detect_kde_current_layout_async(self, connection, callback):
+        connection.call(
+            "org.kde.KeyboardLayouts",
+            "/Layouts",
+            "org.kde.KeyboardLayouts",
+            "getCurrentLayout",
+            None,
+            GLib.VariantType.new("(s)"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+            lambda conn, result, _user_data: self._on_kde_current_layout(
+                conn, result, callback
+            ),
+            None,
+        )
+
+    def _on_kde_current_layout(self, connection, result, callback):
+        detected = None
+        try:
+            detected = connection.call_finish(result).unpack()[0]
+        except Exception:
+            detected = None
+        if detected is None:
+            callback(self._detect_language_from_settings())
+            return
+        callback(self._map_detected_language(detected))
+
+    def _detect_language_from_settings(self):
+        try:
+            settings = Gio.Settings.new("org.gnome.desktop.input-sources")
+            sources = settings.get_value("mru-sources").unpack()
+            if sources:
+                source = sources[0]
+                if isinstance(source, tuple) and len(source) >= 2:
+                    return self._map_detected_language(source[1])
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _map_detected_language(detected):
+        if not detected:
+            return None
+        layout_map = {"us": "en", "gb": "en"}
+        return layout_map.get(detected, detected)
 
     def update_detection_label(self, detected: str | None):
         label = getattr(self, "detection_label", None)
@@ -2150,6 +2289,18 @@ class VirtualKeyboard(Gtk.Window):
         grid.attach(theme_label, 0, 8, 1, 1)
         grid.attach(color_combo, 1, 8, 1, 1)
 
+        kwin_label = Gtk.Label(label="Window Rules", xalign=0)
+        kwin_button = Gtk.Button(label="Install / Repair KWin Rule")
+        kwin_button.set_tooltip_text(
+            "Recreate the KDE Plasma window rule that keeps Viboard above "
+            "other windows and out of the task bar."
+        )
+        kwin_button.set_sensitive(is_kde_environment())
+        kwin_button.connect("clicked", self.on_settings_install_kwin_rule_clicked)
+        self.kwin_rule_button = kwin_button
+        grid.attach(kwin_label, 0, 9, 1, 1)
+        grid.attach(kwin_button, 1, 9, 1, 1)
+
         self.settings_dialog = dialog
         dialog.show_all()
 
@@ -2160,11 +2311,29 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.kwin_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
         self.landscape_layout_combo = None
         self.detection_label = None
         self.color_combobox = None
+
+    def on_settings_install_kwin_rule_clicked(self, widget):
+        written = install_kwin_rule(force=True)
+        dialog = Gtk.MessageDialog(
+            transient_for=self.settings_dialog or self,
+            modal=True,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text="KWin rule installed" if written else "KWin rule not changed",
+        )
+        dialog.format_secondary_text(
+            "The window rule was written and KWin was asked to reload it."
+            if written
+            else "Viboard could not write the KWin rule for this session."
+        )
+        dialog.run()
+        dialog.destroy()
 
     def on_settings_prediction_toggled(self, widget):
         self.set_text_prediction_enabled(widget.get_active())
@@ -2358,7 +2527,7 @@ class VirtualKeyboard(Gtk.Window):
         self.sync_tray_items()
 
     def preload_suggestions(self):
-        self.suggestion_engine.ensure_loaded()
+        self.suggestion_engine.start_loading()
         return False
 
     def place_at_bottom_full_width(self):
@@ -3789,6 +3958,10 @@ class VirtualKeyboard(Gtk.Window):
             suggestions = []
         elif self.suggestion_override is not None:
             suggestions = self.suggestion_override
+        elif not self.current_word:
+            # No input yet: don't touch the (possibly still loading) dictionary
+            # just because the layout was (re)built during startup.
+            suggestions = []
         else:
             suggestions = self.suggestion_engine.get_suggestions(
                 self.current_word,

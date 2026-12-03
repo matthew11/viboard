@@ -1,5 +1,6 @@
 import bisect
 import os
+import threading
 import unicodedata
 
 from .constants import SUGGESTION_LIMIT, SUPPORTED_WORD_CHARS
@@ -10,12 +11,51 @@ class HunspellSuggestionEngine:
         self.words = []
         self.dictionary_path = None
         self.loaded = False
+        self._state_lock = threading.Lock()
+        self._ready = threading.Event()
+        self._load_started = False
+        self._load_thread = None
+
+    def start_loading(self):
+        """Start loading the dictionary on a background thread.
+
+        Returns immediately; the dictionary is parsed off the main thread so
+        the window can appear without waiting. Safe to call repeatedly: the
+        load is only ever started once.
+        """
+        with self._state_lock:
+            if self._load_started or self.loaded:
+                return
+            self._load_started = True
+
+        self._load_thread = threading.Thread(
+            target=self._load_in_background,
+            name="viboard-hunspell-loader",
+            daemon=True,
+        )
+        self._load_thread.start()
 
     def ensure_loaded(self):
+        """Block until the dictionary is ready.
+
+        Starts the background load if it has not begun, then waits for it.
+        This is the synchronization point for code that needs the word list
+        right now, such as a fast typist who outruns the loader.
+        """
         if self.loaded:
             return
+        self.start_loading()
+        self._ready.wait()
 
-        self.loaded = True
+    def _load_in_background(self):
+        try:
+            self._load_dictionary()
+        finally:
+            # Always mark ready, even on failure, so waiters never block forever.
+            self.loaded = True
+            self._ready.set()
+
+    def _load_dictionary(self):
         self.dictionary_path = self.find_dictionary_path()
         if self.dictionary_path is None:
             return

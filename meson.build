@@ -55,7 +55,6 @@ install_data(
 )
 
 install_data(
-  'scripts/install-kwin-rule.sh',
   'scripts/uninstall-kwin-rule.sh',
   'scripts/meson-post-install.sh',
   'scripts/setup-uinput.sh',

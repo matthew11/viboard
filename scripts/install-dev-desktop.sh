@@ -149,8 +149,8 @@ fi
 VIBOARD_RULE_NAME="viboard-dev" \
     VIBOARD_APP_ID="$DEV_APP_ID" \
     VIBOARD_RULE_DESCRIPTION="Viboard development build, always on top, no focus" \
-    VIBOARD_INSTALL_SCOPE=user \
-    bash "$SOURCE_ROOT/scripts/install-kwin-rule.sh" --scope=user
+    PYTHONPATH="$SOURCE_ROOT${PYTHONPATH:+:$PYTHONPATH}" \
+    python3 -c "from viboard.environment import install_kwin_rule; install_kwin_rule(force=True)"
 
 if [[ "$SET_DEFAULT" -eq 1 ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
     kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$TARGET"

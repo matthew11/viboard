@@ -16,19 +16,6 @@ if [[ -n "${DESTDIR:-}" ]]; then
   exit 0
 fi
 
-run_script() {
-  local script_path="$1"
-  shift
-  if [[ ! -x "$script_path" ]]; then
-    echo "viboard: not executable or missing: $script_path"
-    return 0
-  fi
-
-  if ! bash "$script_path" "$@"; then
-    echo "viboard: warning: script failed: $script_path"
-  fi
-}
-
 refresh_desktop_database() {
   local applications_dir="$1"
   if [[ -z "$applications_dir" ]]; then
@@ -85,7 +72,8 @@ else
   echo "viboard: non-root install detected; skipping uinput setup"
 fi
 
-run_script "$SCRIPTS_DIR/install-kwin-rule.sh" "--scope=$scope"
+# The KWin rule is installed by the application itself (natively) on first
+# launch, so no external installer is run here.
 
 session_hint="${XDG_CURRENT_DESKTOP:-} ${DESKTOP_SESSION:-} ${KDE_FULL_SESSION:-}"
 session_lc="$(printf '%s' "$session_hint" | tr '[:upper:]' '[:lower:]')"

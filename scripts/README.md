@@ -2,17 +2,13 @@
 
 This directory contains helper scripts used by viboard installation and integration.
 
-- install-kwin-rule.sh
-  - Adds/updates a KWin rule named `viboard` in `kwinrulesrc`.
-  - Rule matches viboard's application identity in KWin, keeps viboard above other windows, disables focus, and remembers position.
-  - `VIBOARD_RULE_NAME`, `VIBOARD_APP_ID`, and `VIBOARD_RULE_DESCRIPTION` override the defaults for development builds.
-  - Triggers `qdbus6 ... reconfigure` or falls back to `qdbus ... reconfigure` when available.
-
 - uninstall-kwin-rule.sh
   - Removes the `viboard` KWin rule from `kwinrulesrc`.
   - `VIBOARD_RULE_NAME` overrides the rule name for development builds.
   - Cleans up empty config state where possible.
   - Triggers `qdbus6 ... reconfigure` or falls back to `qdbus ... reconfigure` when available.
+  - Note: installing/repairing the rule is done natively by the application
+    (see `viboard/environment.py`), so there is no install-kwin-rule.sh.
 
 - setup-uinput.sh
   - Prepares the uinput environment.
