@@ -270,6 +270,23 @@ To add a new language without modifying source code:
 2. Include the required fields (`id`, `label`, `rows`, etc.) plus `language` and `variant`.
 3. Restart viboard or reload layouts.
 
+## Testing
+
+The test suite lives in `tests/` and uses [pytest](https://pytest.org). Run it from the source checkout:
+
+```bash
+python3 -m pytest
+```
+
+The GUI tests build a real `VirtualKeyboard` in an isolated `$HOME` and stub out hardware integration (uinput, the tray icon, system language detection), so no root privileges are needed. A display is required for those tests; they are skipped automatically when none is available.
+
+With Meson you can run the same suite via `meson test`:
+
+```bash
+meson setup builddir
+meson test -C builddir
+```
+
 ## Troubleshooting
 
 ### Input does not work

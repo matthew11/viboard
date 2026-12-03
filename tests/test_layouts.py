@@ -1,0 +1,177 @@
+"""Tests for layout discovery, validation and selection helpers."""
+
+import json
+
+import pytest
+
+from viboard import layouts
+
+
+def valid_layout(**overrides):
+    layout = {
+        "id": "t",
+        "label": "Test",
+        "rows": [["a", "b"], ["c"]],
+        "keys": {
+            "a": {"label": "A", "width": 2},
+            "b": {"label": "B", "shifted": "!", "height": 2},
+            "c": {"shape": [{"dx": 0, "dy": 0, "width": 2, "height": 1}]},
+        },
+        "key_map": {"a": "KEY_A", "F13": "KEY_F13"},
+        "language": "t",
+        "variant": "default",
+    }
+    layout.update(overrides)
+    return layout
+
+
+def write_layout(tmp_path, layout, name="layout.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(layout), encoding="utf-8")
+    return str(path)
+
+
+def test_load_keyboard_layout_flattens_keys(tmp_path):
+    path = write_layout(tmp_path, valid_layout())
+    config = layouts.load_keyboard_layout(path)
+
+    assert config["id"] == "t"
+    assert config["rows"] == [["a", "b"], ["c"]]
+    assert config["labels"] == {"a": "A", "b": "B"}
+    assert config["shifted"] == {"b": "!"}
+    assert config["key_widths"] == {"a": 2}
+    assert config["key_heights"] == {"b": 2}
+    assert config["key_shapes"] == {
+        "c": [{"dx": 0, "dy": 0, "width": 2, "height": 1}]
+    }
+    assert config["key_map"] == {"a": "KEY_A", "F13": "KEY_F13"}
+
+
+@pytest.mark.parametrize("field", ["id", "label", "rows"])
+def test_missing_required_field_raises(field):
+    layout = valid_layout()
+    del layout[field]
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(layout, "test.json")
+
+
+def test_invalid_row_types_raise():
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(valid_layout(rows=[]), "test.json")
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(rows=[["a", 3]]), "test.json"
+        )
+
+
+def test_invalid_order_raises():
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(valid_layout(order="first"), "test.json")
+
+
+def test_invalid_key_attributes_raise():
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"shifted": 123}}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"width": 0}}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"height": "2"}}), "test.json"
+        )
+
+
+def test_invalid_key_map_raises():
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(key_map={"a": 123}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(key_map={"a": ""}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(key_map={"a": ["KEY_A", 3]}), "test.json"
+        )
+
+
+def test_overlapping_key_shapes_raise():
+    shape = [
+        {"dx": 0, "dy": 0, "width": 2, "height": 1},
+        {"dx": 1, "dy": 0, "width": 1, "height": 1},
+    ]
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"shape": shape}}), "test.json"
+        )
+
+
+def test_invalid_json_raises(tmp_path):
+    path = tmp_path / "broken.json"
+    path.write_text("{ not json", encoding="utf-8")
+    with pytest.raises(ValueError):
+        layouts.load_keyboard_layout(str(path))
+
+
+def test_discover_packaged_layouts(tmp_path):
+    found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
+    for expected in ("en", "de", "fr", "hu", "hu-full", "ru", "sv"):
+        assert expected in found
+    assert found["en"]["language"] == "en"
+    assert found["hu-full"]["variant"] == "full"
+    assert found["en"]["path"].endswith(".json")
+
+
+def test_discover_uses_system_dir_and_reports_invalid_files(tmp_path, monkeypatch):
+    system_dir = tmp_path / "languages"
+    layouts_dir = system_dir / "xx" / "layouts"
+    layouts_dir.mkdir(parents=True)
+    (layouts_dir / "default.json").write_text(
+        json.dumps(valid_layout(id="xx", language="xx")), encoding="utf-8"
+    )
+    (layouts_dir / "bad.json").write_text("{ broken", encoding="utf-8")
+    (system_dir / "xx" / "metadata.json").write_text(
+        json.dumps({"id": "xx", "label": "XX"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(layouts, "SYSTEM_LAYOUT_DIR", str(system_dir))
+
+    found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "missing"))
+    assert "xx" in found
+    assert "xx-bad" in found  # invalid file is still listed for error reporting
+
+
+def test_discover_language_metadata(tmp_path):
+    metadata = layouts.discover_language_metadata(
+        user_layout_dir=str(tmp_path / "none")
+    )
+    assert metadata["hu"]["default_portrait"] == "default"
+    assert metadata["hu"]["default_landscape"] == "default"
+    assert metadata["hu"]["system_codes"] == ["hu", "hu_HU", "Hungarian"]
+
+
+def test_discover_language_metadata_skips_invalid(tmp_path, monkeypatch):
+    system_dir = tmp_path / "languages"
+    (system_dir / "yy").mkdir(parents=True)
+    (system_dir / "yy" / "metadata.json").write_text("{ broken", encoding="utf-8")
+    monkeypatch.setattr(layouts, "SYSTEM_LAYOUT_DIR", str(system_dir))
+    assert layouts.discover_language_metadata(
+        user_layout_dir=str(tmp_path / "missing")
+    ) == {}
+
+
+def test_layout_choice_sorting(tmp_path):
+    discovered = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
+    choices = layouts.get_layout_choices(discovered)
+    keys = [key for key, _label in choices]
+    # Order field wins first; hu-full has order 9, en has order 10.
+    assert keys.index("hu-full") < keys.index("en")
+
+
+def test_get_default_layout_key(tmp_path):
+    discovered = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
+    assert layouts.get_default_layout_key(discovered) in discovered
+    assert layouts.get_default_layout_key({"zz": discovered["en"]}) == "zz"

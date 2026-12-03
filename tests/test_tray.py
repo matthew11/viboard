@@ -1,0 +1,124 @@
+"""Tests for the tray menu structure and the dbusmenu replies."""
+
+from viboard import window
+from viboard.gtk import Gtk
+
+
+def pump():
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+
+
+def gtk_menu_labels(menu):
+    labels = []
+    for child in menu.get_children():
+        if isinstance(child, Gtk.MenuItem):
+            labels.append(child.get_label())
+        else:
+            labels.append(type(child).__name__)
+    return labels
+
+
+def make_notifier(keyboard):
+    notifier = window.StatusNotifierTrayIcon.__new__(window.StatusNotifierTrayIcon)
+    notifier.window = keyboard
+    notifier.menu_revision = 1
+    return notifier
+
+
+def test_gtk_menu_structure(keyboard):
+    menu = keyboard.build_tray_menu()
+    labels = gtk_menu_labels(menu)
+
+    assert "Settings" in labels
+    assert "Lock Layout" in labels
+    assert "Keyboard Layout" in labels
+    assert not any(label and "Touch Typing" in label for label in labels)
+    assert not any(label and "Visual Feedback" in label for label in labels)
+
+
+def test_gtk_menu_layout_submenu_is_language_filtered(keyboard):
+    keyboard.apply_language("en")
+    menu = keyboard.build_tray_menu()
+    layout_item = next(
+        child
+        for child in menu.get_children()
+        if isinstance(child, Gtk.MenuItem) and child.get_label() == "Keyboard Layout"
+    )
+    submenu_labels = gtk_menu_labels(layout_item.get_submenu())
+    assert "English (US)" in submenu_labels
+    assert "Hungarian" not in submenu_labels
+
+    keyboard.apply_language("hu")
+    keyboard.refresh_header_layout_selector()
+    assert "Hungarian" in gtk_menu_labels(layout_item.get_submenu())
+
+
+def test_native_menu_rows(keyboard):
+    notifier = make_notifier(keyboard)
+    rows = {item_id: props for item_id, props in notifier.menu_rows()}
+
+    assert rows[13]["label"] == "Settings"
+    assert rows[12]["label"] == "Lock Layout"
+    assert 3 not in rows
+    assert 4 not in rows
+
+
+def test_get_layout_honours_parent_id(keyboard):
+    notifier = make_notifier(keyboard)
+    keyboard.apply_language("hu")
+
+    root = notifier.get_menu_layout(0)
+    assert root[0] == 0
+    root_ids = [child.unpack()[0] for child in root[2]]
+    assert 6 in root_ids
+    assert 13 in root_ids
+
+    submenu = notifier.get_menu_layout(6)
+    assert submenu[0] == 6
+    child_ids = [child.unpack()[0] for child in submenu[2]]
+    assert child_ids
+    assert all(item_id >= 1000 for item_id in child_ids)
+    # The submenu item in the root must advertise itself as a submenu.
+    submenu_props = notifier.get_menu_properties(6)
+    assert submenu_props["children-display"].unpack() == "submenu"
+
+
+def test_toggle_state_updates_include_layout_and_lock(keyboard):
+    notifier = make_notifier(keyboard)
+    updates = {item_id: state for item_id, state in notifier.get_toggle_state_updates()}
+    assert 12 in updates
+    layout_ids = [
+        notifier.layout_item_id(index)
+        for index in range(len(keyboard.get_tray_layout_choices()))
+    ]
+    assert set(layout_ids) <= set(updates)
+
+
+def test_settings_event_opens_dialog(keyboard, monkeypatch):
+    notifier = make_notifier(keyboard)
+    opened = []
+    monkeypatch.setattr(
+        keyboard, "open_settings_dialog", lambda widget=None: opened.append(True)
+    )
+
+    notifier.handle_menu_event(13, "clicked")
+    pump()
+
+    assert opened == [True]
+
+
+def test_layout_event_switches_layout(keyboard):
+    notifier = make_notifier(keyboard)
+    keyboard.language = "hu"
+    keyboard.current_orientation = keyboard.get_screen_orientation()
+    choices = keyboard.get_tray_layout_choices()
+    target_index = next(
+        index for index, (key, _label) in enumerate(choices) if key != keyboard.keyboard_layout
+    )
+    target_key = choices[target_index][0]
+
+    notifier.handle_menu_event(notifier.layout_item_id(target_index), "clicked")
+    pump()
+
+    assert keyboard.keyboard_layout == target_key

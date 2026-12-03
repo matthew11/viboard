@@ -93,3 +93,17 @@ run_target(
     get_option('datadir'),
   ],
 )
+
+# Unit tests. They run against the source tree (no install needed) and require
+# pytest plus a display for the GUI tests.
+pytest = find_program('pytest', required: false)
+if pytest.found()
+  test(
+    'unit',
+    pytest,
+    args: ['-q', join_paths(meson.current_source_dir(), 'tests')],
+    workdir: meson.current_source_dir(),
+    env: ['PYTHONPATH=' + meson.current_source_dir()],
+    timeout: 300,
+  )
+endif
