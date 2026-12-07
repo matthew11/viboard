@@ -29,6 +29,7 @@ install_data(
   files(
     'viboard/__init__.py',
     'viboard/__main__.py',
+    'viboard/alternatives.py',
     'viboard/app.py',
     'viboard/constants.py',
     'viboard/environment.py',
@@ -37,8 +38,10 @@ install_data(
     'viboard/input_backends.py',
     'viboard/keymaps.py',
     'viboard/layouts.py',
+    'viboard/modifier_options.py',
     'viboard/plasma_overlay.py',
     'viboard/suggestions.py',
+    'viboard/warning_banner.py',
     'viboard/window.py',
   ),
   install_dir: viboard_python_dir,

@@ -32,6 +32,7 @@ def test_gtk_menu_structure(keyboard):
 
     assert "Settings" in labels
     assert "Lock Layout" in labels
+    assert "Key Repeat" in labels
     assert "Keyboard Layout" in labels
     assert not any(label and "Touch Typing" in label for label in labels)
     assert not any(label and "Visual Feedback" in label for label in labels)
@@ -60,6 +61,7 @@ def test_native_menu_rows(keyboard):
 
     assert rows[13]["label"] == "Settings"
     assert rows[12]["label"] == "Lock Layout"
+    assert rows[14]["label"] == "Key Repeat"
     assert 3 not in rows
     assert 4 not in rows
 
@@ -88,6 +90,7 @@ def test_toggle_state_updates_include_layout_and_lock(keyboard):
     notifier = make_notifier(keyboard)
     updates = {item_id: state for item_id, state in notifier.get_toggle_state_updates()}
     assert 12 in updates
+    assert 14 in updates
     layout_ids = [
         notifier.layout_item_id(index)
         for index in range(len(keyboard.get_tray_layout_choices()))
@@ -106,6 +109,16 @@ def test_settings_event_opens_dialog(keyboard, monkeypatch):
     pump()
 
     assert opened == [True]
+
+
+def test_key_repeat_event_toggles_state(keyboard):
+    notifier = make_notifier(keyboard)
+    assert keyboard.key_repeat_enabled is True
+
+    notifier.handle_menu_event(14, "clicked")
+    pump()
+
+    assert keyboard.key_repeat_enabled is False
 
 
 def test_layout_event_switches_layout(keyboard):

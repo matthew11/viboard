@@ -6,8 +6,24 @@ except ImportError:
     uinput = None
 
 
+class InputBackendUnavailable(RuntimeError):
+    """Raised when the input backend cannot be initialized.
+
+    ``reason`` is shown to the user, while ``hint`` contains the concrete
+    remediation step (usually a command to run and a restart reminder).
+    """
+
+    def __init__(self, reason, hint=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.hint = hint
+
+
 class InputBackend:
     name = "unknown"
+    available = True
+    status_message = None
+    hint = None
 
     def set_key_map(self, key_map):
         pass
@@ -18,9 +34,12 @@ class InputBackend:
 
 class NullInputBackend(InputBackend):
     name = "disabled"
+    available = False
 
-    def __init__(self, reason=None):
+    def __init__(self, reason=None, hint=None):
         self.reason = reason
+        self.status_message = reason
+        self.hint = hint
         if reason:
             print(f"Warning: {reason}")
 
@@ -33,7 +52,11 @@ class UInputBackend(InputBackend):
 
     def __init__(self):
         if uinput is None:
-            raise RuntimeError("python-uinput is not installed")
+            raise InputBackendUnavailable(
+                "python-uinput is not installed",
+                "Install it with: sudo apt install python3-uinput\n"
+                "Then restart viboard.",
+            )
 
         self.key_map = {}
         self._warned_symbols = set()
@@ -44,7 +67,14 @@ class UInputBackend(InputBackend):
         capabilities = [
             (event_type, code) for code in range(1, max_code + 1)
         ]
-        self.device = uinput.Device(capabilities)
+        try:
+            self.device = uinput.Device(capabilities)
+        except Exception as exc:
+            raise InputBackendUnavailable(
+                f"Cannot open /dev/uinput ({exc})",
+                "Check /dev/uinput permissions or run "
+                "scripts/setup-uinput.sh, then restart viboard.",
+            ) from exc
 
     @staticmethod
     def _uinput_key(symbol):

@@ -13,7 +13,7 @@ def valid_layout(**overrides):
         "label": "Test",
         "rows": [["a", "b"], ["c"]],
         "keys": {
-            "a": {"label": "A", "width": 2},
+            "a": {"label": "A", "width": 2, "alternatives": ["Á", "À"]},
             "b": {"label": "B", "shifted": "!", "height": 2},
             "c": {"shape": [{"dx": 0, "dy": 0, "width": 2, "height": 1}]},
         },
@@ -44,6 +44,7 @@ def test_load_keyboard_layout_flattens_keys(tmp_path):
     assert config["key_shapes"] == {
         "c": [{"dx": 0, "dy": 0, "width": 2, "height": 1}]
     }
+    assert config["alternatives"] == {"a": ("Á", "À")}
     assert config["key_map"] == {"a": "KEY_A", "F13": "KEY_F13"}
 
 
@@ -99,6 +100,59 @@ def test_invalid_key_map_raises():
         )
 
 
+def test_invalid_alternative_include_raises():
+    for bad in (
+        "accents",
+        [],
+        ["accents", 3],
+        ["does-not-exist"],
+    ):
+        with pytest.raises(ValueError):
+            layouts.validate_keyboard_layout(
+                valid_layout(alternative_include=bad), "test.json"
+            )
+
+
+def test_invalid_auto_alternatives_raise():
+    for bad in (
+        "altgr",
+        [],
+        ["altgr", 3],
+        ["does-not-exist"],
+    ):
+        with pytest.raises(ValueError):
+            layouts.validate_keyboard_layout(
+                valid_layout(auto_alternatives=bad), "test.json"
+            )
+
+
+def test_invalid_key_altgr_raises():
+    for bad in ("", 3):
+        with pytest.raises(ValueError):
+            layouts.validate_keyboard_layout(
+                valid_layout(keys={"a": {"altgr": bad}}), "test.json"
+            )
+
+
+def test_invalid_key_alternatives_raise():
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"alternatives": "Á"}}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"alternatives": []}}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"alternatives": ["Á", 3]}}), "test.json"
+        )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(
+            valid_layout(keys={"a": {"alternatives": [""]}}), "test.json"
+        )
+
+
 def test_overlapping_key_shapes_raise():
     shape = [
         {"dx": 0, "dy": 0, "width": 2, "height": 1},
@@ -119,11 +173,33 @@ def test_invalid_json_raises(tmp_path):
 
 def test_discover_packaged_layouts(tmp_path):
     found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
-    for expected in ("en", "de", "fr", "hu", "hu-full", "ru", "sv"):
+    for expected in ("en", "de", "fr", "hu", "hu-compact", "hu-full", "ru", "sv"):
         assert expected in found
     assert found["en"]["language"] == "en"
+    assert found["hu-compact"]["variant"] == "compact"
     assert found["hu-full"]["variant"] == "full"
     assert found["en"]["path"].endswith(".json")
+
+
+def test_compact_hungarian_layout_declares_generated_alternatives(tmp_path):
+    found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
+    config = layouts.load_keyboard_layout(found["hu-compact"]["path"])
+
+    visible_keys = {key for row in config["rows"] for key in row}
+    assert "Ö" not in visible_keys
+    assert "Ó" not in visible_keys
+    assert config["alternatives"] == {}
+    assert config["alternative_include"] == (
+        "accents",
+        "digit_shift",
+        "altgr",
+        "altgr_shift",
+        "rare_letters",
+    )
+    assert config["auto_alternatives"] == ("altgr",)
+    assert config["key_map"]["Ö"] == "KEY_0"
+    for digit in "0123456789":
+        assert digit not in config["shifted"]
 
 
 def test_discover_uses_system_dir_and_reports_invalid_files(tmp_path, monkeypatch):

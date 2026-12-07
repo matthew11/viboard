@@ -15,6 +15,15 @@ gesture_visual_feedback_enabled = False
 language = en
 auto_layout = False
 layout_lock = True
+key_repeat_enabled = False
+key_repeat_interval_ms = 250
+hold_priority = repeat
+alternatives_enabled = False
+show_altgr_values = True
+show_shifted_values = non_letters
+modifier_single_action = locked
+modifier_double_action = off
+modifier_long_action = panel
 width = 500
 height = 400
 pos_x = 11
@@ -33,6 +42,15 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.language == "en"
     assert keyboard.auto_layout is False
     assert keyboard.layout_lock is True
+    assert keyboard.key_repeat_enabled is False
+    assert keyboard.key_repeat_interval_ms == 250
+    assert keyboard.hold_priority == "repeat"
+    assert keyboard.alternatives_enabled is False
+    assert keyboard.show_altgr_values is True
+    assert keyboard.show_shifted_values == "non_letters"
+    assert keyboard.modifier_single_action == "locked"
+    assert keyboard.modifier_double_action == "off"
+    assert keyboard.modifier_long_action == "panel"
     assert (keyboard.pos_x, keyboard.pos_y) == (11, 22)
 
 
@@ -69,6 +87,13 @@ def test_malformed_boolean_does_not_crash(make_keyboard):
 def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard = make_keyboard(FULL_CONFIG)
     keyboard.layout_lock = False
+    keyboard.key_repeat_enabled = True
+    keyboard.key_repeat_interval_ms = 50
+    keyboard.hold_priority = "repeat"
+    keyboard.alternatives_enabled = False
+    keyboard.modifier_single_action = "locked"
+    keyboard.modifier_double_action = "off"
+    keyboard.modifier_long_action = "panel"
     keyboard.language = "hu"
     keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
     keyboard.save_settings()
@@ -77,9 +102,87 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     parser.read(isolated_home / "settings.conf")
 
     assert parser.getboolean("DEFAULT", "layout_lock") is False
+    assert parser.getboolean("DEFAULT", "key_repeat_enabled") is True
+    assert parser.getint("DEFAULT", "key_repeat_interval_ms") == 50
+    assert parser.get("DEFAULT", "hold_priority") == "repeat"
+    assert parser.getboolean("DEFAULT", "alternatives_enabled") is False
+    assert parser.getboolean("DEFAULT", "show_altgr_values") is True
+    assert parser.get("DEFAULT", "show_shifted_values") == "non_letters"
+    assert parser.get("DEFAULT", "modifier_single_action") == "locked"
+    assert parser.get("DEFAULT", "modifier_double_action") == "off"
+    assert parser.get("DEFAULT", "modifier_long_action") == "panel"
     assert parser.get("DEFAULT", "language") == "hu"
     assert parser.get("hu", "layout_portrait") == "hu"
     assert parser.get("hu", "layout_landscape") == "hu-full"
+
+
+def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):
+    keyboard = make_keyboard()
+    assert keyboard.key_repeat_enabled is True
+    assert keyboard.key_repeat_interval_ms == 100
+    assert keyboard.hold_priority == "alternatives"
+    assert keyboard.alternatives_enabled is True
+    assert keyboard.show_altgr_values is False
+    assert keyboard.show_shifted_values == "off"
+    assert keyboard.modifier_single_action == "oneshot"
+    assert keyboard.modifier_double_action == "panel"
+    assert keyboard.modifier_long_action == "locked"
+
+
+def test_invalid_shifted_values_mode_falls_back_to_off(make_keyboard):
+    keyboard = make_keyboard(
+        "[DEFAULT]\n"
+        "show_shifted_values = something-else\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert keyboard.show_shifted_values == "off"
+
+
+def test_shifted_values_accepts_hyphenated_non_letters(make_keyboard):
+    keyboard = make_keyboard(
+        "[DEFAULT]\n"
+        "show_shifted_values = non-letters\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert keyboard.show_shifted_values == "non_letters"
+
+
+def test_invalid_hold_priority_falls_back(make_keyboard):
+    keyboard = make_keyboard(
+        "[DEFAULT]\n"
+        "hold_priority = something-else\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert keyboard.hold_priority == "alternatives"
+
+
+def test_invalid_modifier_actions_fall_back_to_defaults(make_keyboard):
+    keyboard = make_keyboard(
+        "[DEFAULT]\n"
+        "modifier_single_action = nope\n"
+        "modifier_double_action = panel-ish\n"
+        "modifier_long_action = somewhere\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert keyboard.modifier_single_action == "oneshot"
+    assert keyboard.modifier_double_action == "panel"
+    assert keyboard.modifier_long_action == "locked"
+
+
+def test_key_repeat_interval_is_clamped(make_keyboard):
+    low = make_keyboard(
+        "[DEFAULT]\nkey_repeat_interval_ms = 5\nlanguage = en\nauto_layout = False\n"
+    )
+    assert low.key_repeat_interval_ms == 20
+
+    high = make_keyboard(
+        "[DEFAULT]\nkey_repeat_interval_ms = 9999\nlanguage = en\nauto_layout = False\n"
+    )
+    assert high.key_repeat_interval_ms == 500
 
 
 def test_invalid_layout_names_are_sanitised(make_keyboard):

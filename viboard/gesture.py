@@ -373,13 +373,11 @@ class GestureTypingController:
     def note_non_gesture_key(self):
         self.auto_space_pending = False
 
-    def handle_key_press(self, widget, event, key_event):
+    def can_start_gesture(self, key_event):
         if key_event_to_gesture_char(key_event) is None:
             return False
         if self.keyboard.has_active_command_modifier():
             return False
-
-        self.begin_gesture(widget, event, key_event)
         return True
 
     def handle_key_motion(self, widget, event):
@@ -437,6 +435,12 @@ class GestureTypingController:
             self.gesture_overlay.queue_draw()
 
     def begin_gesture(self, widget, event, key_event):
+        point = self.get_gesture_point(widget, event)
+        if point is None:
+            return
+        self.begin_gesture_at(widget, key_event, point)
+
+    def begin_gesture_at(self, widget, key_event, start_point):
         self.cancel_gesture_feedback_clear()
         self.refresh_layout_cache()
         self.active_gesture = {
@@ -445,7 +449,7 @@ class GestureTypingController:
             "key_path": [],
             "total_distance": 0.0,
         }
-        self.record_gesture_motion(widget, event, fallback_key_event=key_event)
+        self.record_gesture_point(start_point, fallback_key_event=key_event)
 
     def record_gesture_motion(self, widget, event, fallback_key_event=None):
         if self.active_gesture is None:
@@ -453,6 +457,12 @@ class GestureTypingController:
 
         point = self.get_gesture_point(widget, event)
         if point is None:
+            return
+
+        self.record_gesture_point(point, fallback_key_event=fallback_key_event)
+
+    def record_gesture_point(self, point, fallback_key_event=None):
+        if self.active_gesture is None or point is None:
             return
 
         points = self.active_gesture["points"]
@@ -560,7 +570,7 @@ class GestureTypingController:
         self.gesture_committed_text = committed_text
         self.auto_space_pending = True
         self.keyboard.update_suggestions()
-        self.keyboard.reset_modifiers()
+        self.keyboard.consume_modifiers()
         self.schedule_gesture_feedback_clear()
 
     def should_commit_gesture_from_state(self, gesture_state):

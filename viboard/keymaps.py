@@ -20,8 +20,6 @@ DEFAULT_KEY_MAP = {
     "Alt_R": "KEY_RIGHTALT",
     "Super_L": "KEY_LEFTMETA",
     "Super_R": "KEY_RIGHTMETA",
-    "Super_L_Press": "KEY_LEFTMETA",
-    "Super_R_Press": "KEY_RIGHTMETA",
     "-": "KEY_MINUS",
     "=": "KEY_EQUAL",
     "[": "KEY_LEFTBRACE",

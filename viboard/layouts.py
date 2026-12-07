@@ -8,7 +8,25 @@ SYSTEM_LAYOUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "la
 USER_LAYOUT_DIR = os.path.join(os.path.expanduser("~"), ".config/viboard/languages")
 
 REQUIRED_LAYOUT_FIELDS = ("id", "label", "rows")
-KEY_ATTRIBUTE_FIELDS = ("label", "shifted", "width", "height", "shape", "altgr")
+KEY_ATTRIBUTE_FIELDS = (
+    "label",
+    "shifted",
+    "width",
+    "height",
+    "shape",
+    "altgr",
+    "alternatives",
+)
+
+ALTERNATIVE_INCLUDE_GROUPS = (
+    "accents",
+    "digit_shift",
+    "altgr",
+    "altgr_shift",
+    "rare_letters",
+    "shift",
+)
+AUTO_ALTERNATIVE_SOURCES = ("altgr", "shifted")
 
 
 def get_layout_directories(user_layout_dir=USER_LAYOUT_DIR):
@@ -157,6 +175,7 @@ def _flatten_key_attributes(keys):
     key_heights = {}
     key_shapes = {}
     altgr = {}
+    alternatives = {}
     for key, attributes in keys.items():
         if "label" in attributes:
             labels[key] = attributes["label"]
@@ -170,7 +189,17 @@ def _flatten_key_attributes(keys):
             key_shapes[key] = attributes["shape"]
         if "altgr" in attributes:
             altgr[key] = attributes["altgr"]
-    return labels, shifted, key_widths, key_heights, key_shapes, altgr
+        if "alternatives" in attributes:
+            alternatives[key] = tuple(attributes["alternatives"])
+    return (
+        labels,
+        shifted,
+        key_widths,
+        key_heights,
+        key_shapes,
+        altgr,
+        alternatives,
+    )
 
 
 def _validate_key_shapes(parts, path):
@@ -207,9 +236,15 @@ def load_keyboard_layout(path):
 
     validate_keyboard_layout(layout, path)
     keys = layout.get("keys")
-    labels, shifted, key_widths, key_heights, key_shapes, altgr = _flatten_key_attributes(
-        keys or {}
-    )
+    (
+        labels,
+        shifted,
+        key_widths,
+        key_heights,
+        key_shapes,
+        altgr,
+        alternatives,
+    ) = _flatten_key_attributes(keys or {})
     return {
         "id": layout["id"],
         "label": layout["label"],
@@ -223,7 +258,10 @@ def load_keyboard_layout(path):
         "key_heights": key_heights,
         "key_shapes": key_shapes,
         "altgr": altgr,
-        "key_map": layout.get("key_map", {})
+        "alternatives": alternatives,
+        "key_map": layout.get("key_map", {}),
+        "alternative_include": tuple(layout.get("alternative_include", ())),
+        "auto_alternatives": tuple(layout.get("auto_alternatives", ())),
     }
 
 
@@ -278,6 +316,28 @@ def validate_keyboard_layout(layout, path):
         if not isinstance(layout["variant"], str) or not layout["variant"]:
             raise ValueError("variant must be a non-empty string")
 
+    for field in ("alternative_include", "auto_alternatives"):
+        values = layout.get(field)
+        if values is None:
+            continue
+        if (
+            not isinstance(values, list)
+            or not values
+            or not all(isinstance(value, str) and value for value in values)
+        ):
+            raise ValueError(
+                f"{field} must be a non-empty list of non-empty strings"
+            )
+        if field == "alternative_include":
+            allowed = ALTERNATIVE_INCLUDE_GROUPS
+        else:
+            allowed = AUTO_ALTERNATIVE_SOURCES
+        for value in values:
+            if value not in allowed:
+                raise ValueError(
+                    f"unknown {field} value: {value}"
+                )
+
     keys = layout.get("keys")
     if keys is not None:
         if not isinstance(keys, dict):
@@ -295,6 +355,11 @@ def validate_keyboard_layout(layout, path):
                 raise ValueError(
                     f"keys shifted for {key} must be a non-empty string"
                 )
+            altgr = attributes.get("altgr")
+            if altgr is not None and (not isinstance(altgr, str) or not altgr):
+                raise ValueError(
+                    f"keys altgr for {key} must be a non-empty string"
+                )
             for field in ("width", "height"):
                 value = attributes.get(field)
                 if value is None:
@@ -310,6 +375,18 @@ def validate_keyboard_layout(layout, path):
             shape = attributes.get("shape")
             if shape is not None:
                 _validate_key_shapes(shape, f"keys shape for {key}")
+
+            alternatives = attributes.get("alternatives")
+            if alternatives is not None:
+                if not isinstance(alternatives, list) or not alternatives:
+                    raise ValueError(
+                        f"keys alternatives for {key} must be a non-empty list"
+                    )
+                for alternative in alternatives:
+                    if not isinstance(alternative, str) or not alternative:
+                        raise ValueError(
+                            f"keys alternatives for {key} must be non-empty strings"
+                        )
 
 
 def get_layout_choices(layouts):

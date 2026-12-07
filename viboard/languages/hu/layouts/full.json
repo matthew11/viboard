@@ -145,7 +145,7 @@
       "Alt_L",
       "Space",
       "Alt_R",
-      "Super_R_Press",
+      "Super_R",
       "Ctrl_R",
       "←",
       "↓",
@@ -239,7 +239,7 @@
     "Alt_L": "KEY_LEFTALT",
     "Space": "KEY_SPACE",
     "Alt_R": "KEY_RIGHTALT",
-    "Super_R_Press": "KEY_RIGHTMETA",
+    "Super_R": "KEY_RIGHTMETA",
     "Ctrl_R": "KEY_RIGHTCTRL",
     "←": "KEY_LEFT",
     "↓": "KEY_DOWN",
@@ -487,8 +487,8 @@
       "label": "Super_L",
       "width": 2
     },
-    "Super_R_Press": {
-      "label": "Super_R_Press",
+    "Super_R": {
+      "label": "Super_R",
       "width": 2
     },
     "Alt_L": {

@@ -2,6 +2,19 @@
 
 viboard now uses `uinput` as its only input backend. This document covers common device and permission issues.
 
+## Missing Python module
+
+If viboard shows a non-dismissible warning bar saying `Key output is disabled: python-uinput is not installed`, the Python module is missing. This can happen when `apt autoremove` removes an orphaned dependency, for example after replacing the old `vboard` package.
+
+Reinstall it and mark it manual so it is not removed again:
+
+```bash
+sudo apt install python3-uinput
+sudo apt-mark manual python3-uinput
+```
+
+Then restart viboard.
+
 If `viboard.py` fails with:
 
 ```text

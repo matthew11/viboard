@@ -9,7 +9,7 @@
     ["Tab", "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ő", "Ú", "Enter", "End"],
     ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", "É", "Á", "Ű", "Pageup"],
     ["Shift_L", "Í", "Y", "X", "C", "V", "B", "N", "M", ",", ".", "-", "Shift_R", "↑", "Pagedown"],
-    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R_Press", "Ctrl_R", "←", "↓", "→"]
+    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", "←", "↓", "→"]
   ],
   "key_map": {
     "0": "KEY_GRAVE",
@@ -43,10 +43,10 @@
       "width": 4
     },
     "Super_L": {
-      "label": "⊞⬇",
+      "label": "⊞",
       "width": 2
     },
-    "Super_R_Press": {
+    "Super_R": {
       "label": "⊞",
       "width": 2
     },

@@ -2,6 +2,8 @@ import configparser
 import importlib
 import os
 import sys
+import time
+import unicodedata
 
 from .constants import (
     APP_DISPLAY_NAME,
@@ -30,8 +32,13 @@ from .gtk import (
     Gtk,
     Pango,
 )
-from .input_backends import NullInputBackend, UInputBackend
+from .input_backends import (
+    InputBackendUnavailable,
+    NullInputBackend,
+    UInputBackend,
+)
 from .keymaps import merge_key_map
+from .modifier_options import ModifierOptionsPopover
 from .layouts import (
     discover_language_metadata,
     discover_layouts,
@@ -40,10 +47,67 @@ from .layouts import (
     load_keyboard_layout,
 )
 from .suggestions import HunspellSuggestionEngine
+from .warning_banner import WarningBanner
 
 
 ORIENTATION_PORTRAIT = "portrait"
 ORIENTATION_LANDSCAPE = "landscape"
+
+HOLD_PRIORITY_ALTERNATIVES = "alternatives"
+HOLD_PRIORITY_REPEAT = "repeat"
+HOLD_PRIORITIES = (HOLD_PRIORITY_ALTERNATIVES, HOLD_PRIORITY_REPEAT)
+HOLD_ACTION_ALTERNATIVES = "alternatives"
+HOLD_ACTION_REPEAT = "repeat"
+
+SHIFTED_VALUES_ALL = "all"
+SHIFTED_VALUES_NON_LETTERS = "non_letters"
+SHIFTED_VALUES_OFF = "off"
+SHIFTED_VALUES_MODES = (
+    SHIFTED_VALUES_ALL,
+    SHIFTED_VALUES_NON_LETTERS,
+    SHIFTED_VALUES_OFF,
+)
+SHIFTED_VALUES_LABELS = {
+    SHIFTED_VALUES_ALL: "All",
+    SHIFTED_VALUES_NON_LETTERS: "Only non-letters",
+    SHIFTED_VALUES_OFF: "Off",
+}
+
+MODIFIER_OFF = "off"
+MODIFIER_ONESHOT = "oneshot"
+MODIFIER_LOCKED = "locked"
+MODIFIER_DIRECT = "direct"
+MODIFIER_DIRECT_LOCKED = "direct_locked"
+MODIFIER_STATES = (
+    MODIFIER_OFF,
+    MODIFIER_ONESHOT,
+    MODIFIER_LOCKED,
+    MODIFIER_DIRECT,
+    MODIFIER_DIRECT_LOCKED,
+)
+
+MODIFIER_ACTION_OFF = "off"
+MODIFIER_ACTION_ONESHOT = "oneshot"
+MODIFIER_ACTION_LOCKED = "locked"
+MODIFIER_ACTION_PANEL = "panel"
+MODIFIER_ACTIONS = (
+    MODIFIER_ACTION_OFF,
+    MODIFIER_ACTION_ONESHOT,
+    MODIFIER_ACTION_LOCKED,
+    MODIFIER_ACTION_PANEL,
+)
+MODIFIER_ACTION_LABELS = {
+    MODIFIER_ACTION_OFF: "Off",
+    MODIFIER_ACTION_ONESHOT: "One key",
+    MODIFIER_ACTION_LOCKED: "Locked",
+    MODIFIER_ACTION_PANEL: "Options panel",
+}
+MODIFIER_GESTURE_DEFAULTS = {
+    "single": MODIFIER_ACTION_ONESHOT,
+    "double": MODIFIER_ACTION_PANEL,
+    "long": MODIFIER_ACTION_LOCKED,
+}
+MODIFIER_DOUBLE_CLICK_FALLBACK_MS = 250
 
 
 STATUS_NOTIFIER_ITEM_XML = """
@@ -430,6 +494,14 @@ class StatusNotifierTrayIcon:
                 },
             ),
             (
+                14,
+                {
+                    "label": "Key Repeat",
+                    "toggle-type": "checkmark",
+                    "toggle-state": int(self.window.key_repeat_enabled),
+                },
+            ),
+            (
                 self.MENU_SEPARATOR_ID,
                 {"type": "separator", "enabled": False},
             ),
@@ -538,6 +610,9 @@ class StatusNotifierTrayIcon:
                 not self.window.layout_lock
             ),
             13: lambda: self.window.open_settings_dialog(None),
+            14: lambda: self.window.set_key_repeat_enabled(
+                not self.window.key_repeat_enabled
+            ),
         }
         if item_id in actions:
             GLib.idle_add(actions[item_id])
@@ -631,9 +706,13 @@ class ShrinkableLabel(Gtk.Label):
     MULTILINE_LINE_HEIGHT = 0.8
     FIT_INSET = 0
     FIT_SAFETY = 0.98
-    MIN_FIT_SCALE = 0.25
+    MIN_FIT_SCALE = 0.0
 
     def __init__(self, *args, **kwargs):
+        self._font_scale = float(kwargs.pop("font_scale", 1.0))
+        self._min_fit_scale = float(
+            kwargs.pop("min_fit_scale", self.MIN_FIT_SCALE)
+        )
         super().__init__(*args, **kwargs)
         self._fit_scale = 1.0
         self._fit_key = None
@@ -686,8 +765,16 @@ class ShrinkableLabel(Gtk.Label):
         attrs = self.get_attributes()
         attrs_string = attrs.to_string() if attrs is not None else ""
         text = self.get_text()
+        effective_font_size = font_size * self._font_scale
 
-        key = (font_size, allocation.width, allocation.height, text, attrs_string)
+        key = (
+            font_size,
+            self._font_scale,
+            allocation.width,
+            allocation.height,
+            text,
+            attrs_string,
+        )
         if (
             self._fit_key == key
             and self._fit_font is not None
@@ -696,7 +783,7 @@ class ShrinkableLabel(Gtk.Label):
             return
 
         full_font = current_font.copy()
-        full_font.set_absolute_size(font_size * Pango.SCALE)
+        full_font.set_absolute_size(effective_font_size * Pango.SCALE)
         layout = Pango.Layout.new(context)
         layout.set_font_description(full_font)
         layout.set_text(text, -1)
@@ -709,7 +796,7 @@ class ShrinkableLabel(Gtk.Label):
         available_width = max(1, allocation.width - 2 * self.FIT_INSET)
         available_height = max(1, allocation.height - 2 * self.FIT_INSET)
         self._fit_scale = max(
-            self.MIN_FIT_SCALE,
+            self._min_fit_scale,
             min(
                 1.0,
                 available_width / logical.width,
@@ -719,18 +806,69 @@ class ShrinkableLabel(Gtk.Label):
         )
         target_font = full_font.copy()
         target_font.set_absolute_size(
-            int(round(font_size * self._fit_scale * Pango.SCALE))
+            max(
+                1,
+                int(
+                    round(
+                        effective_font_size * self._fit_scale * Pango.SCALE
+                    )
+                ),
+            )
         )
         if not current_font.equal(target_font):
             self.override_font(target_font)
-        applied_font = self.get_pango_context().get_font_description()
+        # Some GTK versions only expose the new font after the next style
+        # recomputation, so cache the requested font instead of reading the
+        # (possibly stale) context back immediately.
         self._fit_key = key
-        self._fit_font = applied_font.copy() if applied_font is not None else None
+        self._fit_font = target_font.copy()
+
+    def measure_text_size(self):
+        font = self._fit_font
+        if font is None:
+            font = self.get_pango_context().get_font_description()
+        if font is None:
+            return 0, 0
+
+        layout = Pango.Layout.new(self.get_pango_context())
+        layout.set_font_description(font)
+        layout.set_text(self.get_text(), -1)
+        attrs = self.get_attributes()
+        if attrs is not None:
+            layout.set_attributes(attrs)
+        _ink, logical = layout.get_pixel_extents()
+        return max(1, logical.width), max(1, logical.height)
+
+
+class SuggestionHeightSpacer(Gtk.DrawingArea):
+    """Invisible widget that drives the suggestion strip's natural height.
+
+    The minimum height stays tiny so the strip does not raise the window's
+    minimum size; only the natural height grows with the key rows.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._target_height = 1
+
+    def set_target_height(self, height):
+        height = max(1, int(round(height)))
+        if height == self._target_height:
+            return
+        self._target_height = height
+        self.queue_resize()
+
+    def do_get_preferred_width(self):
+        return 0, 0
+
+    def do_get_preferred_height(self):
+        return 1, self._target_height
 
 
 class VirtualKeyboard(Gtk.Window):
     BASE_KEY_HEIGHT = 52
     BASE_KEY_FONT_SIZE = 30
+    SECONDARY_KEY_FONT_SCALE = 0.7
     BASE_WINDOW_WIDTH = 480
     BASE_WINDOW_HEIGHT = 370
     BASE_SUGGESTION_HEIGHT = 34
@@ -738,7 +876,17 @@ class VirtualKeyboard(Gtk.Window):
     BASE_SUGGESTION_SPACING = 4
     BASE_SUGGESTION_MARGIN = 3
     BASE_SUGGESTION_MARGIN_BOTTOM = 1
+    MIN_SUGGESTION_FONT_SIZE = 10
+    # The suggestion strip is kept slightly shorter than a key row.
+    SUGGESTION_KEY_HEIGHT_GAP = 4
     MAX_LAYOUT_SCALE = 2.0
+    KEY_REPEAT_DELAY_MS = 400
+    KEY_REPEAT_DEFAULT_INTERVAL_MS = 100
+    KEY_REPEAT_MIN_INTERVAL_MS = 20
+    KEY_REPEAT_MAX_INTERVAL_MS = 500
+    KEY_REPEAT_INTERVAL_STEP_MS = 10
+    GESTURE_START_MIN_DISTANCE = 8.0
+    GESTURE_START_DISTANCE_FACTOR = 0.2
 
     def __init__(
         self,
@@ -757,7 +905,6 @@ class VirtualKeyboard(Gtk.Window):
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
         self.set_border_width(0)
-        self.set_size_request(480, 370)
         self.set_resizable(True)
         self.set_keep_above(True)
         self.set_skip_taskbar_hint(True)
@@ -810,6 +957,13 @@ class VirtualKeyboard(Gtk.Window):
         self.gesture_visual_feedback_enabled = True
         self.start_minimized = False
         self.layout_lock = False
+        self.key_repeat_enabled = True
+        self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
+        self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
+        self.alternatives_enabled = True
+        self.show_altgr_values = False
+        self.show_shifted_values = SHIFTED_VALUES_OFF
+        self.key_alternatives = {}
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
         self.language = "en"
         self.layout_variant = "default"
@@ -823,9 +977,32 @@ class VirtualKeyboard(Gtk.Window):
         self.detection_label = None
         self.lock_button = None
         self._lock_press_active = False
+        self.key_repeat_button = None
+        self._key_repeat_press_active = False
+        self._repeat_key_event = None
+        self._press_widget = None
+        self._press_key_event = None
+        self._press_anchor = None
+        self._press_state = None
+        self._press_hold_action = None
+        self._press_can_gesture = False
+        self._press_primary_emitted = False
+        self._press_modifier_reset_pending = False
+        self._modifier_press_key = None
+        self._modifier_press_widget = None
+        self._modifier_delay_source = None
+        self._modifier_long_press_triggered = False
+        self._modifier_double_press = False
+        self._modifier_double_key = None
+        self.alternatives_popup = None
+        self.modifier_options_popover = None
+        self.warning_banner = None
         self.layout_selector = None
         self._active_layout_config = None
         self.current_layout_error = None
+        self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
+        self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
+        self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
         self.read_settings()
         self.current_orientation = self.get_screen_orientation()
         self.keyboard_layout = self.resolve_layout_for_orientation(
@@ -841,6 +1018,10 @@ class VirtualKeyboard(Gtk.Window):
             self.gesture_visual_feedback_enabled = False
 
         self.modifiers = {mod_key: False for mod_key in MODIFIER_KEYS}
+        self.modifier_states = {
+            mod_key: MODIFIER_OFF for mod_key in MODIFIER_KEYS
+        }
+        self._modifier_last_single = {}
         self.color_map = dict(COLOR_CHOICES)
         if self.width != 0:
             self.set_default_size(self.width, self.height)
@@ -866,12 +1047,23 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_prediction_item = None
         self.tray_start_minimized_item = None
         self.tray_lock_item = None
+        self.tray_key_repeat_item = None
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.settings_hold_priority_buttons = {}
+        self.settings_hold_off_button = None
+        self.settings_alternatives_check = None
+        self.settings_altgr_values_check = None
+        self.settings_shifted_values_combo = None
+        self.settings_key_repeat_interval = None
+        self.settings_modifier_action_combos = {}
+        self.settings_notebook = None
+        self.settings_layout_lock_check = None
+        self.settings_opacity_scale = None
         self.kwin_rule_button = None
         self.css_provider = Gtk.CssProvider()
         self.css_screen = None
@@ -879,14 +1071,19 @@ class VirtualKeyboard(Gtk.Window):
         self._last_suggestion_scale = None
         self.caps_lock_active = False
         self._syncing_tray_items = False
+        self._syncing_hold_controls = False
+        self._syncing_display_controls = False
         self.layout_character_lookup = {}
         self.altgr_map = {}
+        self.altgr_shift_map = {}
+        self.discovered_shifted_map = {}
         self.key_font_size = self.BASE_KEY_FONT_SIZE
         self._key_font_update_pending = False
         self._opacity_css_pending = False
         self._fit_update_pending = False
         self._fit_retry_count = 0
         self.suggestion_font_size = self.BASE_SUGGESTION_FONT_SIZE
+        self.suggestion_bar_height = 0
         self.gesture_controller = None
         if self.header is not None:
             self.set_titlebar(self.header)
@@ -901,13 +1098,18 @@ class VirtualKeyboard(Gtk.Window):
         else:
             try:
                 self.backend = UInputBackend()
+            except InputBackendUnavailable as exc:
+                self.backend = NullInputBackend(exc.reason, hint=exc.hint)
             except Exception as exc:
                 self.backend = NullInputBackend(
-                    f"Could not initialize uinput backend ({exc}); key output is disabled"
+                    f"Could not initialize uinput backend ({exc})"
                 )
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(content)
+
+        self.warning_banner = WarningBanner()
+        content.pack_start(self.warning_banner, False, False, 0)
 
         self.suggestion_revealer = Gtk.Revealer()
         self.suggestion_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
@@ -965,6 +1167,11 @@ class VirtualKeyboard(Gtk.Window):
         self.keyboard_layout = self.normalize_keyboard_layout(self.keyboard_layout)
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
+
+        # Create the pass-through popup layer before the window is mapped so
+        # GtkOverlay allocates it the full keyboard area. Overlay children added
+        # after mapping only receive their (empty) preferred size.
+        self.ensure_alternatives_popup()
 
         self.rebuild_keyboard_grid()
 
@@ -1075,6 +1282,7 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_prediction_item = None
         self.tray_start_minimized_item = None
         self.tray_lock_item = None
+        self.tray_key_repeat_item = None
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
@@ -1104,6 +1312,12 @@ class VirtualKeyboard(Gtk.Window):
         self.tray_lock_item = Gtk.CheckMenuItem(label="Lock Layout")
         self.tray_lock_item.connect("toggled", self.on_tray_lock_toggled)
         tray_menu.append(self.tray_lock_item)
+
+        self.tray_key_repeat_item = Gtk.CheckMenuItem(label="Key Repeat")
+        self.tray_key_repeat_item.connect(
+            "toggled", self.on_tray_key_repeat_toggled
+        )
+        tray_menu.append(self.tray_key_repeat_item)
 
         tray_menu.append(Gtk.SeparatorMenuItem())
 
@@ -1204,6 +1418,10 @@ class VirtualKeyboard(Gtk.Window):
         if not self._syncing_tray_items:
             self.set_layout_lock(widget.get_active())
 
+    def on_tray_key_repeat_toggled(self, widget):
+        if not self._syncing_tray_items:
+            self.set_key_repeat_enabled(widget.get_active())
+
     def on_tray_layout_toggled(self, widget, layout_key):
         if not self._syncing_tray_items and widget.get_active():
             self.set_keyboard_layout(layout_key)
@@ -1258,6 +1476,8 @@ class VirtualKeyboard(Gtk.Window):
                 self.tray_start_minimized_item.set_active(self.start_minimized)
             if self.tray_lock_item is not None:
                 self.tray_lock_item.set_active(self.layout_lock)
+            if self.tray_key_repeat_item is not None:
+                self.tray_key_repeat_item.set_active(self.key_repeat_enabled)
             for layout_key, item in self.tray_layout_items.items():
                 item.set_active(layout_key == self.keyboard_layout)
         finally:
@@ -1515,8 +1735,11 @@ class VirtualKeyboard(Gtk.Window):
         return config["labels"] if config is not None else {}
 
     def get_active_shifted_map(self):
+        shifted = dict(getattr(self, "discovered_shifted_map", {}))
         config = self.get_layout_config()
-        return config["shifted"] if config is not None else {}
+        if config is not None:
+            shifted.update(config.get("shifted", {}))
+        return shifted
 
     def sync_caps_lock_from_system(self, keymap=None, connect=False):
         try:
@@ -1532,25 +1755,31 @@ class VirtualKeyboard(Gtk.Window):
         except (AttributeError, TypeError, RuntimeError):
             return
 
-    def _discover_altgr_map(self):
-        """Discover AltGr characters for current layout using Gdk Keymap."""
+    def _discover_altgr_maps(self):
+        """Discover AltGr and Shift+AltGr characters using the Gdk keymap."""
         altgr_map = {}
+        altgr_shift_map = {}
+        shifted_map = {}
+        self.altgr_map = altgr_map
+        self.altgr_shift_map = altgr_shift_map
+        self.discovered_shifted_map = shifted_map
+
         try:
             display = Gdk.Display.get_default()
             if not display:
-                return altgr_map
+                return altgr_map, altgr_shift_map
             keymap = Gdk.Keymap.get_for_display(display)
         except Exception:
-            return altgr_map
+            return altgr_map, altgr_shift_map
 
         try:
             import uinput
         except ImportError:
-            return altgr_map
+            return altgr_map, altgr_shift_map
 
         config = self.get_layout_config()
         if config is None:
-            return altgr_map
+            return altgr_map, altgr_shift_map
 
         def evdev_code(sym):
             if isinstance(sym, (list, tuple)):
@@ -1591,15 +1820,32 @@ class VirtualKeyboard(Gtk.Window):
                 )
                 shifted = Gdk.keyval_to_unicode(kv) if ok else None
 
+                if shifted and shifted != primary:
+                    ch = chr(shifted)
+                    if len(ch) == 1 and ch.isprintable():
+                        shifted_map[key_event] = ch
+
                 ok, kv, _, level, _ = keymap.translate_keyboard_state(
                     hw, Gdk.ModifierType.MOD5_MASK, 0
                 )
                 altgr = Gdk.keyval_to_unicode(kv) if ok else None
 
+                ok, kv, _, level, _ = keymap.translate_keyboard_state(
+                    hw,
+                    Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.MOD5_MASK,
+                    0,
+                )
+                altgr_shift = Gdk.keyval_to_unicode(kv) if ok else None
+
                 if altgr and altgr not in (primary, shifted):
                     ch = chr(altgr)
                     if len(ch) == 1 and ch.isprintable():
                         altgr_map[key_event] = ch
+
+                if altgr_shift and altgr_shift not in (primary, shifted, altgr):
+                    ch = chr(altgr_shift)
+                    if len(ch) == 1 and ch.isprintable():
+                        altgr_shift_map[key_event] = ch
             except Exception:
                 continue
 
@@ -1608,10 +1854,12 @@ class VirtualKeyboard(Gtk.Window):
             altgr_map[key_event] = altgr_char
 
         self.altgr_map = altgr_map
-        return altgr_map
+        self.altgr_shift_map = altgr_shift_map
+        self.discovered_shifted_map = shifted_map
+        return altgr_map, altgr_shift_map
 
     def refresh_layout_character_lookup(self):
-        self._discover_altgr_map()
+        self._discover_altgr_maps()
         lookup = {}
         key_labels = self.get_active_key_labels()
         shifted_map = self.get_active_shifted_map()
@@ -1636,13 +1884,215 @@ class VirtualKeyboard(Gtk.Window):
         for key_event, altgr_char in self.altgr_map.items():
             lookup[altgr_char] = (key_event, False, True)
 
+        for key_event, char in self.altgr_shift_map.items():
+            if char not in lookup:
+                lookup[char] = (key_event, True, True)
+
+        # Layouts may define characters in key_map that are not present as
+        # visible keys. This is what makes it possible to keep a compact
+        # layout while still reaching accented characters through long-press
+        # alternatives. Only explicit layout entries are considered here, so
+        # the default A-Z key map cannot leak characters into unrelated
+        # (for example non-Latin) layouts.
+        layout_key_map = (self.get_layout_config() or {}).get("key_map", {})
+        for key_label in layout_key_map:
+            if len(key_label) != 1 or not key_label.isalpha():
+                continue
+            lower = key_label.lower()
+            upper = key_label.upper()
+            if len(lower) == 1 and lower not in lookup:
+                lookup[lower] = (key_label, False, False)
+            if len(upper) == 1 and upper not in lookup:
+                lookup[upper] = (key_label, True, False)
+
         self.layout_character_lookup = lookup
+        self.refresh_key_alternatives()
+
+    def _visible_key_events(self):
+        events = []
+        for row in self.get_active_key_rows():
+            for key_event in row:
+                if key_event in MODIFIER_KEYS or key_event in events:
+                    continue
+                events.append(key_event)
+        return events
+
+    def collect_key_alternatives(self, config):
+        """Collect explicit and generated alternatives for the active layout."""
+        alternatives = {}
+
+        def add(key_event, char):
+            if (
+                key_event is None
+                or not isinstance(char, str)
+                or len(char) != 1
+                or not char.isprintable()
+            ):
+                return
+            alternatives.setdefault(key_event, []).append(char)
+
+        raw = (config or {}).get("alternatives", {})
+        if isinstance(raw, dict):
+            for key_event, chars in raw.items():
+                for char in chars:
+                    add(key_event, char)
+
+        key_events = self._visible_key_events()
+        visible = set(key_events)
+        labels = self.get_active_key_labels()
+        visible_labels = {
+            labels.get(key_event, key_event) for key_event in key_events
+        }
+
+        for group in (config or {}).get("alternative_include", ()):
+            if group == "accents":
+                base_keys = {}
+                for key_event in key_events:
+                    label = labels.get(key_event, key_event)
+                    if len(label) == 1 and label.isalpha():
+                        base_keys.setdefault(label.upper(), key_event)
+
+                for label in (config or {}).get("key_map", {}):
+                    if len(label) != 1 or not label.isalpha():
+                        continue
+                    if label in visible_labels:
+                        continue
+                    decomposed = unicodedata.normalize("NFD", label)
+                    if len(decomposed) <= 1:
+                        continue
+                    base = decomposed[0].upper()
+                    key_event = base_keys.get(base)
+                    if key_event is not None:
+                        add(key_event, label)
+            elif group == "digit_shift":
+                shifted = self.get_active_shifted_map()
+                for key_event in key_events:
+                    label = labels.get(key_event, key_event)
+                    if len(label) == 1 and label.isdigit():
+                        char = shifted.get(key_event)
+                        if char:
+                            add(key_event, char)
+            elif group == "altgr":
+                for key_event, char in self.altgr_map.items():
+                    if key_event in visible and not char.isalpha():
+                        add(key_event, char)
+            elif group == "altgr_shift":
+                for key_event, char in self.altgr_shift_map.items():
+                    if key_event in visible and not char.isalpha():
+                        add(key_event, char)
+            elif group == "rare_letters":
+                for source in (self.altgr_map, self.altgr_shift_map):
+                    for key_event, char in source.items():
+                        if key_event in visible and char.isalpha():
+                            add(key_event, char)
+            elif group == "shift":
+                for key_event, char in self.get_active_shifted_map().items():
+                    if key_event in visible:
+                        add(key_event, char)
+            else:
+                print(f"Warning: Unknown alternative_include group: {group}")
+
+        auto_sources = (config or {}).get("auto_alternatives", ())
+        if "altgr" in auto_sources:
+            for key_event, char in (config or {}).get("altgr", {}).items():
+                add(key_event, char)
+        if "shifted" in auto_sources:
+            for key_event, char in (config or {}).get("shifted", {}).items():
+                add(key_event, char)
+
+        return alternatives
+
+    def refresh_key_alternatives(self):
+        config = self.get_layout_config()
+        raw_alternatives = self.collect_key_alternatives(config)
+
+        resolved = {}
+        skipped = []
+        for key_event, chars in raw_alternatives.items():
+            usable = []
+            seen = set()
+            for char in chars:
+                if (
+                    not isinstance(char, str)
+                    or len(char) != 1
+                    or not char.isprintable()
+                ):
+                    skipped.append(char)
+                    continue
+
+                normalized = char.lower()
+                if normalized in seen:
+                    continue
+                if (
+                    len(key_event) == 1
+                    and key_event.isalpha()
+                    and normalized == key_event.lower()
+                ):
+                    continue
+                if char not in self.layout_character_lookup:
+                    skipped.append(char)
+                    continue
+
+                seen.add(normalized)
+                usable.append(char)
+
+            if usable:
+                resolved[key_event] = tuple(usable)
+
+        self.key_alternatives = resolved
+        if skipped:
+            formatted = ", ".join(repr(char) for char in skipped)
+            print(
+                "Warning: Unreachable alternatives in layout "
+                f"'{self.keyboard_layout}': {formatted}"
+            )
 
     def apply_backend_key_map(self):
         config = self.get_layout_config()
-        if config is None:
+        if config is not None:
+            self.backend.set_key_map(merge_key_map(config))
+        self.update_input_warning()
+
+    def get_input_warning(self):
+        """Return ``(message, detail)`` when the keyboard cannot emit keys."""
+        backend = self.backend
+
+        if not getattr(backend, "available", True):
+            reason = (
+                getattr(backend, "status_message", None)
+                or "the input backend is unavailable"
+            )
+            detail = getattr(backend, "hint", None)
+            return f"Key output is disabled: {reason}", detail
+
+        # A layout error already replaces the grid with its own message; do
+        # not stack a second, less specific warning on top of it.
+        if (
+            self.current_layout_error is None
+            and hasattr(backend, "key_map")
+            and backend.key_map == {}
+        ):
+            return (
+                "Key output is disabled: no key symbols could be resolved "
+                "for this layout.",
+                "Check the layout key names and the uinput installation, "
+                "then restart viboard.",
+            )
+
+        return None
+
+    def update_input_warning(self):
+        banner = getattr(self, "warning_banner", None)
+        if banner is None:
             return
-        self.backend.set_key_map(merge_key_map(config))
+
+        warning = self.get_input_warning()
+        if warning is None:
+            banner.hide_warning()
+            return
+
+        message, detail = warning
+        banner.show_warning(message, detail=detail, dismissible=False)
 
     def rebuild_keyboard_grid(self):
         self.grid.set_row_homogeneous(True)
@@ -1897,6 +2347,7 @@ class VirtualKeyboard(Gtk.Window):
         self.refresh_settings_comboboxes()
 
     def _apply_layout(self, layout_key):
+        self.cancel_press_session()
         normalized_layout = self.normalize_keyboard_layout(layout_key)
         self.keyboard_layout = normalized_layout
         self._active_layout_config = None
@@ -2119,17 +2570,29 @@ class VirtualKeyboard(Gtk.Window):
                 return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
         return Gtk.Label(label="📌")
 
+    def create_key_repeat_icon(self):
+        theme = Gtk.IconTheme.get_default()
+        for name in (
+            "media-playlist-repeat-symbolic",
+            "view-refresh-symbolic",
+            "edit-redo-symbolic",
+        ):
+            if theme is not None and theme.has_icon(name):
+                return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
+        return Gtk.Label(label="↻")
+
     def create_settings(self):
         if self.header is None:
             return
         self.title_label = self.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
         self.header.set_custom_title(self.title_label)
 
+        self.opacity_adjustment = Gtk.Adjustment.new(
+            float(self.opacity), 0.0, 1.0, 0.05, 0.05, 0.0
+        )
         self.opacity_scale = Gtk.Scale(
             orientation=Gtk.Orientation.HORIZONTAL,
-            adjustment=Gtk.Adjustment.new(
-                float(self.opacity), 0.0, 1.0, 0.05, 0.05, 0.0
-            ),
+            adjustment=self.opacity_adjustment,
         )
         self.opacity_scale.set_name("opacity-scale")
         self.opacity_scale.set_digits(2)
@@ -2175,6 +2638,27 @@ class VirtualKeyboard(Gtk.Window):
         self.update_lock_button_appearance()
         self.header.pack_start(self.lock_button)
 
+        self.key_repeat_button = Gtk.Button()
+        self.key_repeat_button.set_name("key-repeat-button")
+        self.key_repeat_button.set_relief(Gtk.ReliefStyle.NONE)
+        self.key_repeat_button.set_valign(Gtk.Align.CENTER)
+        self.key_repeat_button.set_can_focus(False)
+        self.key_repeat_button.set_tooltip_text(
+            "Key repeat (hold a key to repeat)"
+        )
+        self.key_repeat_button.set_image(self.create_key_repeat_icon())
+        self.key_repeat_button.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+        )
+        self.key_repeat_button.connect(
+            "button-press-event", self.on_key_repeat_button_press_event
+        )
+        self.key_repeat_button.connect(
+            "button-release-event", self.on_key_repeat_button_release_event
+        )
+        self.update_key_repeat_button_appearance()
+        self.header.pack_start(self.key_repeat_button)
+
         self.layout_selector = Gtk.ComboBoxText()
         self.layout_selector.set_tooltip_text("Layout for the current orientation")
         self.layout_selector.set_name("layout-selector")
@@ -2200,6 +2684,11 @@ class VirtualKeyboard(Gtk.Window):
         for child in self.header.get_children():
             self.make_shrinkable(child)
 
+    def create_settings_page(self):
+        page = Gtk.Grid(column_spacing=12, row_spacing=10)
+        page.set_border_width(12)
+        return page
+
     def open_settings_dialog(self, widget=None):
         if self.settings_dialog is not None:
             self.settings_dialog.present()
@@ -2215,21 +2704,29 @@ class VirtualKeyboard(Gtk.Window):
         dialog.connect("destroy", self.on_settings_dialog_destroy)
 
         content = dialog.get_content_area()
-        content.set_border_width(12)
-        grid = Gtk.Grid(column_spacing=12, row_spacing=10)
-        content.add(grid)
+        content.set_border_width(0)
+        notebook = Gtk.Notebook()
+        notebook.set_tab_pos(Gtk.PositionType.TOP)
+        notebook.set_scrollable(False)
+        self.settings_notebook = notebook
+
+        general_page = self.create_settings_page()
+        typing_page = self.create_settings_page()
+        layout_page = self.create_settings_page()
+        appearance_page = self.create_settings_page()
+        system_page = self.create_settings_page()
 
         prediction_check = Gtk.CheckButton(label="Text Prediction")
         prediction_check.set_active(self.text_prediction_enabled)
         prediction_check.connect("toggled", self.on_settings_prediction_toggled)
-        grid.attach(prediction_check, 0, 0, 2, 1)
+        general_page.attach(prediction_check, 0, 0, 2, 1)
 
         gesture_check = Gtk.CheckButton(
             label="Touch Typing (requires app restart)"
         )
         gesture_check.set_active(self.gesture_enabled)
         gesture_check.connect("toggled", self.on_settings_gesture_toggled)
-        grid.attach(gesture_check, 0, 1, 2, 1)
+        general_page.attach(gesture_check, 0, 1, 2, 1)
         self.settings_gesture_check = gesture_check
 
         visual_feedback_check = Gtk.CheckButton(label="Visual Feedback")
@@ -2238,7 +2735,7 @@ class VirtualKeyboard(Gtk.Window):
         visual_feedback_check.connect(
             "toggled", self.on_settings_visual_feedback_toggled
         )
-        grid.attach(visual_feedback_check, 0, 2, 2, 1)
+        general_page.attach(visual_feedback_check, 0, 2, 2, 1)
         self.settings_visual_feedback_check = visual_feedback_check
 
         start_minimized_check = Gtk.CheckButton(label="Start Minimized")
@@ -2246,7 +2743,79 @@ class VirtualKeyboard(Gtk.Window):
         start_minimized_check.connect(
             "toggled", self.on_settings_start_minimized_toggled
         )
-        grid.attach(start_minimized_check, 0, 3, 2, 1)
+        general_page.attach(start_minimized_check, 0, 3, 2, 1)
+
+        hold_action_label = Gtk.Label(label="Hold action", xalign=0)
+        hold_action_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4
+        )
+        first_priority_button = None
+        for priority, priority_label in (
+            (HOLD_PRIORITY_ALTERNATIVES, "Alternatives first"),
+            (HOLD_PRIORITY_REPEAT, "Repeat first"),
+        ):
+            if first_priority_button is None:
+                priority_button = Gtk.RadioButton.new_with_label(
+                    None, priority_label
+                )
+                first_priority_button = priority_button
+            else:
+                priority_button = Gtk.RadioButton.new_with_label_from_widget(
+                    first_priority_button, priority_label
+                )
+            priority_button.connect(
+                "toggled", self.on_settings_hold_mode_toggled, priority
+            )
+            hold_action_box.pack_start(priority_button, False, False, 0)
+            self.settings_hold_priority_buttons[priority] = priority_button
+
+        hold_off_button = Gtk.RadioButton.new_with_label_from_widget(
+            first_priority_button, "Repeat off"
+        )
+        hold_off_button.connect(
+            "toggled", self.on_settings_hold_mode_toggled, "off"
+        )
+        hold_action_box.pack_start(hold_off_button, False, False, 0)
+        self.settings_hold_off_button = hold_off_button
+        typing_page.attach(hold_action_label, 0, 0, 1, 1)
+        typing_page.attach(hold_action_box, 1, 0, 1, 1)
+
+        alternatives_check = Gtk.CheckButton(
+            label="Show alternatives on long press"
+        )
+        alternatives_check.set_active(self.alternatives_enabled)
+        alternatives_check.set_tooltip_text(
+            "Open the character alternatives popup for keys that define "
+            "them. Repeat first mode takes priority over this option."
+        )
+        alternatives_check.connect(
+            "toggled", self.on_settings_alternatives_toggled
+        )
+        typing_page.attach(alternatives_check, 0, 1, 2, 1)
+        self.settings_alternatives_check = alternatives_check
+
+        key_repeat_interval_label = Gtk.Label(
+            label="Repeat Interval", xalign=0
+        )
+        key_repeat_interval = Gtk.SpinButton.new_with_range(
+            self.KEY_REPEAT_MIN_INTERVAL_MS,
+            self.KEY_REPEAT_MAX_INTERVAL_MS,
+            self.KEY_REPEAT_INTERVAL_STEP_MS,
+        )
+        key_repeat_interval.set_numeric(True)
+        key_repeat_interval.set_value(self.key_repeat_interval_ms)
+        key_repeat_interval.set_tooltip_text(
+            "Time between repeated key events (milliseconds)"
+        )
+        key_repeat_interval.connect(
+            "value-changed", self.on_settings_key_repeat_interval_changed
+        )
+        self.settings_key_repeat_interval = key_repeat_interval
+        interval_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        interval_box.pack_start(key_repeat_interval, False, False, 0)
+        interval_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
+        typing_page.attach(key_repeat_interval_label, 0, 2, 1, 1)
+        typing_page.attach(interval_box, 1, 2, 1, 1)
 
         language_label = Gtk.Label(label="Language", xalign=0)
         language_combo = Gtk.ComboBoxText()
@@ -2267,26 +2836,37 @@ class VirtualKeyboard(Gtk.Window):
         )
         language_combo.connect("changed", self.on_settings_language_changed)
         self.language_combo = language_combo
-        grid.attach(language_label, 0, 4, 1, 1)
-        grid.attach(language_combo, 1, 4, 1, 1)
+        layout_page.attach(language_label, 0, 0, 1, 1)
+        layout_page.attach(language_combo, 1, 0, 1, 1)
 
         self.detection_label = Gtk.Label(label="", xalign=0)
         self.detection_label.set_tooltip_text("Currently detected system language")
-        grid.attach(self.detection_label, 0, 5, 2, 1)
+        layout_page.attach(self.detection_label, 0, 1, 2, 1)
         detected = self.detect_system_language()
         self.update_detection_label(detected)
 
         portrait_label = Gtk.Label(label="Portrait Layout", xalign=0)
         portrait_combo = self.create_orientation_layout_combo(ORIENTATION_PORTRAIT)
         self.portrait_layout_combo = portrait_combo
-        grid.attach(portrait_label, 0, 6, 1, 1)
-        grid.attach(portrait_combo, 1, 6, 1, 1)
+        layout_page.attach(portrait_label, 0, 2, 1, 1)
+        layout_page.attach(portrait_combo, 1, 2, 1, 1)
 
         landscape_label = Gtk.Label(label="Landscape Layout", xalign=0)
         landscape_combo = self.create_orientation_layout_combo(ORIENTATION_LANDSCAPE)
         self.landscape_layout_combo = landscape_combo
-        grid.attach(landscape_label, 0, 7, 1, 1)
-        grid.attach(landscape_combo, 1, 7, 1, 1)
+        layout_page.attach(landscape_label, 0, 3, 1, 1)
+        layout_page.attach(landscape_combo, 1, 3, 1, 1)
+
+        layout_lock_check = Gtk.CheckButton(label="Lock Layout")
+        layout_lock_check.set_active(self.layout_lock)
+        layout_lock_check.set_tooltip_text(
+            "Keep the current layout when the screen orientation changes."
+        )
+        layout_lock_check.connect(
+            "toggled", self.on_settings_layout_lock_toggled
+        )
+        layout_page.attach(layout_lock_check, 0, 4, 2, 1)
+        self.settings_layout_lock_check = layout_lock_check
 
         theme_label = Gtk.Label(label="Theme", xalign=0)
         color_combo = Gtk.ComboBoxText()
@@ -2300,8 +2880,50 @@ class VirtualKeyboard(Gtk.Window):
         for cell in color_combo.get_cells():
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             cell.set_property("width_chars", 3)
-        grid.attach(theme_label, 0, 8, 1, 1)
-        grid.attach(color_combo, 1, 8, 1, 1)
+        appearance_page.attach(theme_label, 0, 0, 1, 1)
+        appearance_page.attach(color_combo, 1, 0, 1, 1)
+
+        opacity_label = Gtk.Label(label="Opacity", xalign=0)
+        opacity_scale = Gtk.Scale(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            adjustment=self.opacity_adjustment,
+        )
+        opacity_scale.set_digits(2)
+        opacity_scale.set_draw_value(True)
+        opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        opacity_scale.set_tooltip_text("opacity")
+        opacity_scale.set_size_request(120, -1)
+        opacity_scale.connect("value-changed", self.on_opacity_changed)
+        appearance_page.attach(opacity_label, 0, 1, 1, 1)
+        appearance_page.attach(opacity_scale, 1, 1, 1, 1)
+        self.settings_opacity_scale = opacity_scale
+
+        altgr_values_check = Gtk.CheckButton(label="Show Alt Gr values")
+        altgr_values_check.set_active(self.show_altgr_values)
+        altgr_values_check.set_tooltip_text(
+            "Show the Alt Gr character in the lower right corner of each key."
+        )
+        altgr_values_check.connect(
+            "toggled", self.on_settings_altgr_values_toggled
+        )
+        appearance_page.attach(altgr_values_check, 0, 2, 2, 1)
+        self.settings_altgr_values_check = altgr_values_check
+
+        shifted_values_label = Gtk.Label(label="Shifted values", xalign=0)
+        shifted_values_combo = Gtk.ComboBoxText()
+        for mode in SHIFTED_VALUES_MODES:
+            shifted_values_combo.append(mode, SHIFTED_VALUES_LABELS[mode])
+        shifted_values_combo.set_active_id(self.show_shifted_values)
+        shifted_values_combo.set_tooltip_text(
+            "Show the Shift character in the upper right corner of each key. "
+            "Only non-letters hides shifted alphabetic characters."
+        )
+        shifted_values_combo.connect(
+            "changed", self.on_settings_shifted_values_changed
+        )
+        appearance_page.attach(shifted_values_label, 0, 3, 1, 1)
+        appearance_page.attach(shifted_values_combo, 1, 3, 1, 1)
+        self.settings_shifted_values_combo = shifted_values_combo
 
         kwin_label = Gtk.Label(label="Window Rules", xalign=0)
         kwin_button = Gtk.Button(label="Install / Repair KWin Rule")
@@ -2312,10 +2934,39 @@ class VirtualKeyboard(Gtk.Window):
         kwin_button.set_sensitive(is_kde_environment())
         kwin_button.connect("clicked", self.on_settings_install_kwin_rule_clicked)
         self.kwin_rule_button = kwin_button
-        grid.attach(kwin_label, 0, 9, 1, 1)
-        grid.attach(kwin_button, 1, 9, 1, 1)
+        system_page.attach(kwin_label, 0, 0, 1, 1)
+        system_page.attach(kwin_button, 1, 0, 1, 1)
+
+        modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
+        typing_page.attach(modifier_section, 0, 3, 2, 1)
+        for row, (gesture, label) in enumerate(
+            (
+                ("single", "Single click"),
+                ("double", "Double click"),
+                ("long", "Long press"),
+            ),
+            start=4,
+        ):
+            combo = self.create_modifier_action_combo(gesture)
+            typing_page.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
+            typing_page.attach(combo, 1, row, 1, 1)
+            self.settings_modifier_action_combos[gesture] = combo
+
+        notebook.append_page(general_page, Gtk.Label(label="General"))
+        notebook.append_page(typing_page, Gtk.Label(label="Typing"))
+        notebook.append_page(layout_page, Gtk.Label(label="Layout"))
+        notebook.append_page(
+            appearance_page, Gtk.Label(label="Appearance")
+        )
+        notebook.append_page(system_page, Gtk.Label(label="System"))
+        content.add(notebook)
+        dialog.set_default_size(420, 420)
 
         self.settings_dialog = dialog
+        self.sync_hold_controls()
+        self.sync_modifier_action_controls()
+        self.sync_layout_lock_controls()
+        self.sync_display_controls()
         dialog.show_all()
 
     def on_settings_dialog_response(self, dialog, response_id):
@@ -2325,6 +2976,16 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.settings_hold_priority_buttons = {}
+        self.settings_hold_off_button = None
+        self.settings_alternatives_check = None
+        self.settings_altgr_values_check = None
+        self.settings_shifted_values_combo = None
+        self.settings_key_repeat_interval = None
+        self.settings_modifier_action_combos = {}
+        self.settings_notebook = None
+        self.settings_layout_lock_check = None
+        self.settings_opacity_scale = None
         self.kwin_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
@@ -2365,6 +3026,77 @@ class VirtualKeyboard(Gtk.Window):
 
     def on_settings_start_minimized_toggled(self, widget):
         self.set_start_minimized(widget.get_active())
+
+    def on_settings_layout_lock_toggled(self, widget):
+        self.set_layout_lock(widget.get_active())
+
+    def on_settings_hold_mode_toggled(self, widget, mode):
+        if self._syncing_hold_controls or not widget.get_active():
+            return
+        self.set_hold_mode(mode)
+
+    def on_settings_alternatives_toggled(self, widget):
+        if self._syncing_hold_controls:
+            return
+        self.set_alternatives_enabled(widget.get_active())
+
+    def on_settings_altgr_values_toggled(self, widget):
+        if self._syncing_display_controls:
+            return
+        self.set_show_altgr_values(widget.get_active())
+
+    def on_settings_shifted_values_changed(self, widget):
+        if self._syncing_display_controls:
+            return
+        mode = widget.get_active_id()
+        if mode is not None:
+            self.set_show_shifted_values(mode)
+
+    def on_settings_key_repeat_interval_changed(self, widget):
+        self.set_key_repeat_interval(widget.get_value())
+
+    def modifier_action_attribute(self, gesture):
+        return {
+            "single": "modifier_single_action",
+            "double": "modifier_double_action",
+            "long": "modifier_long_action",
+        }[gesture]
+
+    def get_modifier_action(self, gesture):
+        return getattr(self, self.modifier_action_attribute(gesture))
+
+    def set_modifier_action(self, gesture, action, sync_controls=True):
+        if action not in MODIFIER_ACTIONS:
+            return
+        attribute = self.modifier_action_attribute(gesture)
+        if getattr(self, attribute) == action:
+            return
+
+        setattr(self, attribute, action)
+        for modifier in self.modifiers:
+            self._update_modifier_button(modifier)
+        if sync_controls:
+            self.sync_modifier_action_controls()
+        self.save_settings()
+
+    def create_modifier_action_combo(self, gesture):
+        combo = Gtk.ComboBoxText()
+        for action in MODIFIER_ACTIONS:
+            combo.append(action, MODIFIER_ACTION_LABELS[action])
+        combo.set_active_id(self.get_modifier_action(gesture))
+        combo.connect("changed", self.on_modifier_action_changed, gesture)
+        return combo
+
+    def on_modifier_action_changed(self, combo, gesture):
+        action = combo.get_active_id()
+        if action is not None:
+            self.set_modifier_action(gesture, action)
+
+    def sync_modifier_action_controls(self):
+        for gesture, combo in self.settings_modifier_action_combos.items():
+            action = self.get_modifier_action(gesture)
+            if combo.get_active_id() != action:
+                combo.set_active_id(action)
 
     def create_orientation_layout_combo(self, orientation):
         combo = Gtk.ComboBoxText()
@@ -2462,6 +3194,10 @@ class VirtualKeyboard(Gtk.Window):
         self.on_tray_quit(widget)
 
     def create_suggestion_buttons(self):
+        self.suggestion_height_spacer = SuggestionHeightSpacer()
+        self.suggestion_bar.pack_start(
+            self.suggestion_height_spacer, False, False, 0
+        )
         for _ in range(SUGGESTION_LIMIT):
             button = Gtk.Button()
             button.set_name("suggestion-button")
@@ -2487,6 +3223,7 @@ class VirtualKeyboard(Gtk.Window):
         else:
             self.suggestion_revealer.hide()
         self._last_suggestion_scale = None
+        self.suggestion_bar_height = 0
         self.update_suggestion_bar_scale()
 
     def set_text_prediction_enabled(self, enabled):
@@ -2568,6 +3305,222 @@ class VirtualKeyboard(Gtk.Window):
 
     def sync_layout_lock_controls(self):
         self.update_lock_button_appearance()
+        if self.settings_layout_lock_check is not None:
+            if self.settings_layout_lock_check.get_active() != self.layout_lock:
+                self.settings_layout_lock_check.set_active(self.layout_lock)
+        self.sync_tray_items()
+
+    def on_key_repeat_button_press_event(self, widget, event):
+        if event.button != 1:
+            return False
+        self._key_repeat_press_active = True
+        widget.unset_state_flags(Gtk.StateFlags.FOCUSED)
+        return False
+
+    def on_key_repeat_button_release_event(self, widget, event):
+        if event.button != 1:
+            return False
+        if self._key_repeat_press_active:
+            self._key_repeat_press_active = False
+            allocation = widget.get_allocation()
+            inside = allocation.width <= 1 or (
+                0 <= event.x <= allocation.width
+                and 0 <= event.y <= allocation.height
+            )
+            if inside:
+                self.set_key_repeat_enabled(not self.key_repeat_enabled)
+        return False
+
+    def update_key_repeat_button_appearance(self):
+        if self.key_repeat_button is None:
+            return
+        style = self.key_repeat_button.get_style_context()
+        if self.key_repeat_enabled:
+            style.add_class("checked")
+        else:
+            style.remove_class("checked")
+        self.key_repeat_button.reset_style()
+        self.key_repeat_button.queue_draw()
+
+    def set_key_repeat_enabled(self, enabled, sync_controls=True):
+        enabled = bool(enabled)
+        if enabled == self.key_repeat_enabled:
+            return
+
+        self.key_repeat_enabled = enabled
+        if not enabled:
+            self.stop_key_repeat()
+        if sync_controls:
+            self.sync_hold_controls()
+        self.save_settings()
+
+    def get_hold_mode(self):
+        if not self.key_repeat_enabled:
+            return "off"
+        return self.hold_priority
+
+    def set_hold_mode(self, mode, sync_controls=True):
+        mode = str(mode)
+        if mode == "off":
+            self.set_key_repeat_enabled(False, sync_controls=sync_controls)
+            return
+        if mode not in HOLD_PRIORITIES:
+            return
+        if mode == self.hold_priority and self.key_repeat_enabled:
+            return
+
+        self.hold_priority = mode
+        self.key_repeat_enabled = True
+        if sync_controls:
+            self.sync_hold_controls()
+        self.save_settings()
+
+    def set_alternatives_enabled(self, enabled, sync_controls=True):
+        enabled = bool(enabled)
+        if enabled == self.alternatives_enabled:
+            return
+
+        self.alternatives_enabled = enabled
+        if sync_controls:
+            self.sync_hold_controls()
+        self.save_settings()
+
+    def set_show_altgr_values(self, enabled, sync_controls=True):
+        enabled = bool(enabled)
+        if enabled == self.show_altgr_values:
+            return
+
+        self.show_altgr_values = enabled
+        if sync_controls:
+            self.sync_display_controls()
+        self.update_key_labels()
+        self.save_settings()
+
+    def set_show_shifted_values(self, mode, sync_controls=True):
+        mode = self.normalize_shifted_values_mode(mode)
+        if mode == self.show_shifted_values:
+            return
+
+        self.show_shifted_values = mode
+        if sync_controls:
+            self.sync_display_controls()
+        self.update_key_labels()
+        self.save_settings()
+
+    def normalize_shifted_values_mode(self, mode):
+        value = str(mode).strip().lower().replace("-", "_")
+        return value if value in SHIFTED_VALUES_MODES else SHIFTED_VALUES_OFF
+
+    def sync_display_controls(self):
+        self._syncing_display_controls = True
+        try:
+            if self.settings_altgr_values_check is not None:
+                if (
+                    self.settings_altgr_values_check.get_active()
+                    != self.show_altgr_values
+                ):
+                    self.settings_altgr_values_check.set_active(
+                        self.show_altgr_values
+                    )
+            if self.settings_shifted_values_combo is not None:
+                if (
+                    self.settings_shifted_values_combo.get_active_id()
+                    != self.show_shifted_values
+                ):
+                    self.settings_shifted_values_combo.set_active_id(
+                        self.show_shifted_values
+                    )
+        finally:
+            self._syncing_display_controls = False
+
+    def get_key_alternatives(self, key_event):
+        """Return the alternatives defined for a key in the active layout."""
+        return tuple(self.key_alternatives.get(key_event, ()))
+
+    def get_key_alternatives_for_display(self, key_event):
+        """Return alternatives with the same case as the key currently shows."""
+        chars = self.get_key_alternatives(key_event)
+        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
+        uppercase_active = shift_active != self.caps_lock_active
+
+        display = []
+        for char in chars:
+            if char.isalpha():
+                adjusted = char.upper() if uppercase_active else char.lower()
+                if len(adjusted) == 1 and adjusted in self.layout_character_lookup:
+                    char = adjusted
+            display.append(char)
+        return tuple(display)
+
+    def has_key_alternatives(self, key_event):
+        return bool(self.get_key_alternatives(key_event))
+
+    def get_hold_action(self, key_event):
+        if (
+            self.alternatives_enabled
+            and self.has_key_alternatives(key_event)
+            and (
+                not self.key_repeat_enabled
+                or self.hold_priority == HOLD_PRIORITY_ALTERNATIVES
+            )
+        ):
+            return HOLD_ACTION_ALTERNATIVES
+        if self.key_repeat_enabled:
+            return HOLD_ACTION_REPEAT
+        return None
+
+    def set_key_repeat_interval(self, interval_ms, sync_controls=True):
+        interval_ms = max(
+            self.KEY_REPEAT_MIN_INTERVAL_MS,
+            min(
+                self.KEY_REPEAT_MAX_INTERVAL_MS,
+                int(round(float(interval_ms))),
+            ),
+        )
+        if interval_ms == self.key_repeat_interval_ms:
+            return
+
+        self.key_repeat_interval_ms = interval_ms
+        if hasattr(self, "repeat_source") and self._repeat_key_event is not None:
+            GLib.source_remove(self.repeat_source)
+            del self.repeat_source
+            self.repeat_source = GLib.timeout_add(
+                self.key_repeat_interval_ms,
+                self.repeat_key,
+                self._repeat_key_event,
+            )
+        if sync_controls:
+            self.sync_hold_controls()
+        self.save_settings()
+
+    def sync_hold_controls(self):
+        self._syncing_hold_controls = True
+        try:
+            self.update_key_repeat_button_appearance()
+            hold_mode = self.get_hold_mode()
+            if hold_mode == "off":
+                target = self.settings_hold_off_button
+            else:
+                target = self.settings_hold_priority_buttons.get(hold_mode)
+            if target is not None and not target.get_active():
+                target.set_active(True)
+            if self.settings_alternatives_check is not None:
+                if (
+                    self.settings_alternatives_check.get_active()
+                    != self.alternatives_enabled
+                ):
+                    self.settings_alternatives_check.set_active(
+                        self.alternatives_enabled
+                    )
+            if self.settings_key_repeat_interval is not None:
+                if int(self.settings_key_repeat_interval.get_value()) != (
+                    self.key_repeat_interval_ms
+                ):
+                    self.settings_key_repeat_interval.set_value(
+                        self.key_repeat_interval_ms
+                    )
+        finally:
+            self._syncing_hold_controls = False
         self.sync_tray_items()
 
     def preload_suggestions(self):
@@ -2614,6 +3567,11 @@ class VirtualKeyboard(Gtk.Window):
         self.update_suggestion_bar_scale()
         self.schedule_fit_labels()
         self.refresh_orientation()
+        if (
+            self.alternatives_popup is not None
+            and self.alternatives_popup.grid.get_visible()
+        ):
+            self.alternatives_popup.refresh()
 
     def get_layout_scale(self):
         if getattr(self, "current_layout_error", None) is not None:
@@ -2690,30 +3648,209 @@ class VirtualKeyboard(Gtk.Window):
                 continue
             if isinstance(child, ShrinkableLabel):
                 child.fit_text(self.key_font_size)
-            elif isinstance(child, Gtk.Container):
-                for grandchild in child.get_children():
-                    if isinstance(grandchild, ShrinkableLabel):
-                        grandchild.fit_text(self.key_font_size)
+                continue
+            if not isinstance(child, Gtk.Container):
+                continue
+
+            labels = [
+                label
+                for label in child.get_children()
+                if isinstance(label, ShrinkableLabel)
+            ]
+            primary = next(
+                (label for label in labels if label._font_scale == 1.0),
+                None,
+            )
+            primary_font_size = self.key_font_size
+            if primary is not None:
+                primary.fit_text(primary_font_size)
+                primary_font_size *= primary._fit_scale
+            for label in labels:
+                if label is primary:
+                    continue
+                label.fit_text(primary_font_size)
+
+            self.shrink_key_labels_to_fit(child, labels)
+
+    def shrink_key_labels_to_fit(self, container, labels):
+        """Shrink all key labels until their visible boxes do not overlap."""
+        if len(labels) < 2:
+            return
+
+        allocation = container.get_allocation()
+        width, height = allocation.width, allocation.height
+        if width <= 1 or height <= 1:
+            return
+
+        roles = {
+            label: getattr(label, "_key_label_role", None) for label in labels
+        }
+        primary = next(
+            (label for label, role in roles.items() if role == "primary"),
+            None,
+        )
+        if primary is None:
+            return
+        if not any(role in ("shifted", "altgr") for role in roles.values()):
+            return
+
+        sizes = {label: label.measure_text_size() for label in labels}
+        has_shifted = any(role == "shifted" for role in roles.values())
+        pad = 0.5
+
+        def boxes(scale):
+            result = {}
+            for label, (text_width, text_height) in sizes.items():
+                box_width = text_width * scale
+                box_height = text_height * scale
+                role = roles[label]
+                if role == "primary":
+                    x = label.get_margin_start()
+                    if has_shifted:
+                        y = (height - box_height) / 2.0
+                    else:
+                        y = label.get_margin_top()
+                else:
+                    x = width - label.get_margin_end() - box_width
+                    if role == "shifted":
+                        y = label.get_margin_top()
+                    else:
+                        y = height - label.get_margin_bottom() - box_height
+                result[label] = (x, y, box_width, box_height)
+            return result
+
+        def fits(scale):
+            values = list(boxes(scale).values())
+            for x, y, box_width, box_height in values:
+                if (
+                    x < -0.01
+                    or y < -0.01
+                    or x + box_width > width + 0.01
+                    or y + box_height > height + 0.01
+                ):
+                    return False
+            for index, first in enumerate(values):
+                for second in values[index + 1 :]:
+                    ax, ay, aw, ah = first
+                    bx, by, bw, bh = second
+                    if (
+                        ax < bx + bw + pad
+                        and ax + aw + pad > bx
+                        and ay < by + bh + pad
+                        and ay + ah + pad > by
+                    ):
+                        return False
+            return True
+
+        if fits(1.0):
+            return
+
+        low, high = 0.0, 1.0
+        for _ in range(24):
+            middle = (low + high) / 2.0
+            if fits(middle):
+                low = middle
+            else:
+                high = middle
+
+        scale = low
+        if scale >= 0.999:
+            return
+
+        for label in labels:
+            font = getattr(label, "_fit_font", None)
+            if font is None:
+                continue
+            new_font = font.copy()
+            new_size = max(1, int(round(font.get_size() * scale)))
+            if font.get_size_is_absolute():
+                new_font.set_absolute_size(new_size)
+            else:
+                new_font.set_size(new_size)
+            label.override_font(new_font)
+            label._fit_font = new_font
+            label._fit_scale *= scale
+
+    def get_key_row_height(self):
+        """Return the current height of a single key row."""
+        heights = [
+            button.get_allocation().height
+            for button in self.key_buttons.values()
+            if button.get_allocation().height > 1
+        ]
+        if heights:
+            return min(heights)
+
+        grid = getattr(self, "grid", None)
+        if grid is not None:
+            rows = len(self.get_active_key_rows())
+            allocation = grid.get_allocation()
+            if rows > 0 and allocation.height > 1:
+                return allocation.height / rows
+
+        return self.BASE_KEY_HEIGHT
 
     def update_suggestion_bar_scale(self):
         if not self.text_prediction_enabled:
             return False
 
         scale = self.get_layout_scale()
-        suggestion_font_size = max(10, int(round(self.BASE_SUGGESTION_FONT_SIZE * scale)))
         spacing = max(1, int(round(self.BASE_SUGGESTION_SPACING * scale)))
         margin = max(1, int(round(self.BASE_SUGGESTION_MARGIN * scale)))
         margin_bottom = max(0, int(round(self.BASE_SUGGESTION_MARGIN_BOTTOM * scale)))
+
+        key_height = self.get_key_row_height()
+        field_height = max(1.0, key_height - self.SUGGESTION_KEY_HEIGHT_GAP)
+        bar_height = max(
+            1,
+            int(round(field_height - margin - margin_bottom)),
+        )
+
+        # Grow the font with the strip, but keep it at or below the key label
+        # size so the suggestions never overpower the keyboard itself.
+        fitted_font_size = max(
+            self.MIN_SUGGESTION_FONT_SIZE,
+            int(
+                round(
+                    self.BASE_SUGGESTION_FONT_SIZE
+                    * bar_height
+                    / self.BASE_SUGGESTION_HEIGHT
+                )
+            ),
+        )
+        max_font_size = min(
+            self.key_font_size,
+            int(
+                round(
+                    self.BASE_SUGGESTION_FONT_SIZE * self.MAX_LAYOUT_SCALE
+                )
+            ),
+        )
+        suggestion_font_size = min(fitted_font_size, max_font_size)
+
         scale_values = (
             suggestion_font_size,
             spacing,
             margin,
             margin_bottom,
         )
-
-        if scale_values == self._last_suggestion_scale:
+        style_changed = scale_values != self._last_suggestion_scale
+        height_changed = (
+            self.suggestion_bar_height == 0
+            or abs(bar_height - self.suggestion_bar_height) >= 2
+        )
+        if not style_changed and not height_changed:
             return False
 
+        self.suggestion_bar_height = bar_height
+        spacer = getattr(self, "suggestion_height_spacer", None)
+        if spacer is not None:
+            spacer.set_target_height(bar_height)
+            # GtkRevealer does not always invalidate its parent's size cache
+            # when the child's natural size changes. Queue the refresh after
+            # the current allocation cycle instead of changing sizes from
+            # within it.
+            GLib.idle_add(self.refresh_suggestion_strip_layout)
         self._last_suggestion_scale = scale_values
         self.suggestion_font_size = suggestion_font_size
         self.suggestion_bar.set_spacing(spacing)
@@ -2722,8 +3859,14 @@ class VirtualKeyboard(Gtk.Window):
         self.suggestion_bar.set_margin_top(margin)
         self.suggestion_bar.set_margin_bottom(margin_bottom)
 
-        if not self._key_font_update_pending:
+        if style_changed and not self._key_font_update_pending:
             self.apply_css()
+        return False
+
+    def refresh_suggestion_strip_layout(self):
+        content = self.get_child()
+        if content is not None:
+            content.queue_resize()
         return False
 
     def on_map_keep_above(self, widget, event):
@@ -2929,11 +4072,22 @@ class VirtualKeyboard(Gtk.Window):
         lock_key_background = "transparent"
         lock_key_image = "none"
         lock_key_color = self.text_color
-        # Resting (unlocked) look. Pinning it here keeps the button's hover and
-        # press states from borrowing the theme's header-button highlight, which
-        # in some themes looks just like the checked (key-coloured) state.
+        # The resting (unlocked) look is deliberately flat: only the icon is
+        # visible, so an inactive toggle cannot be mistaken for the filled
+        # checked state. The high-specificity selector also keeps the theme's
+        # header-button hover highlight from imitating the checked state.
         lock_base_background = "transparent"
         lock_base_border = "1px solid transparent"
+
+        popup_background = "rgb(20, 24, 32)"
+        popup_border = "1px solid rgba(255, 255, 255, 0.18)"
+        popup_cell_background = "rgb(48, 58, 76)"
+        popup_cell_border = "1px solid transparent"
+        popup_cell_text = "rgba(244, 247, 251, 1.0)"
+        popup_hover_background = "rgb(64, 76, 98)"
+        popup_current_border = "1px solid #00CACB"
+        popup_selected_background = "rgb(0, 202, 203)"
+        popup_selected_text = "rgb(20, 24, 32)"
 
         if self.style_variant == "onboard":
             lock_key_border = f"1px solid {rgba((12, 20, 32), 1.0)}"
@@ -2943,8 +4097,6 @@ class VirtualKeyboard(Gtk.Window):
                 f"{rgba((75, 86, 109), 1.0)}, {rgba((42, 51, 69), 1.0)})"
             )
             lock_key_color = rgba((244, 247, 251), 1.0)
-            lock_base_background = rgba((38, 49, 66), 1.0)
-            lock_base_border = f"1px solid {rgba((13, 21, 33), 1.0)}"
             css = f"""
             #viboard-main {{
                 background-color: {rgba((18, 24, 33), 1.0)};
@@ -3195,6 +4347,15 @@ class VirtualKeyboard(Gtk.Window):
             lock_key_background = rgba(key_rgb, 1.0)
             lock_key_image = "none"
             lock_key_color = f"rgb({rgb_css(text_rgb)})"
+            popup_background = f"rgb({rgb_css(adjust_rgb(window_rgb, 8))})"
+            popup_border = rgba(adjust_rgb(hover_rgb, 24), 0.55)
+            popup_cell_background = f"rgb({rgb_css(key_rgb)})"
+            popup_cell_border = "1px solid transparent"
+            popup_cell_text = f"rgb({rgb_css(text_rgb)})"
+            popup_hover_background = f"rgb({rgb_css(hover_rgb)})"
+            popup_current_border = f"1px solid {accent}"
+            popup_selected_background = f"rgb({rgb_css(pressed_rgb)})"
+            popup_selected_text = f"rgb({rgb_css(text_rgb)})"
             css = f"""
             #viboard-main {{
                 background-color: {rgba(window_rgb, 1.0)};
@@ -3374,9 +4535,18 @@ class VirtualKeyboard(Gtk.Window):
             """
         else:
             lock_key_border = f"1px solid {self.text_color}"
-            lock_key_background = "transparent"
+            lock_key_background = f"alpha({self.text_color}, 0.16)"
             lock_key_image = "none"
             lock_key_color = self.text_color
+            popup_background = f"rgb({self.bg_color})"
+            popup_border = f"1px solid {self.text_color}"
+            popup_cell_background = "transparent"
+            popup_cell_border = f"1px solid {self.text_color}"
+            popup_cell_text = self.text_color
+            popup_hover_background = f"alpha({self.text_color}, 0.16)"
+            popup_current_border = "1px solid #00CACB"
+            popup_selected_background = f"alpha({self.text_color}, 0.25)"
+            popup_selected_text = self.text_color
             css = f"""
             #viboard-main {{
                 background-color: rgba({self.bg_color}, {self.opacity});
@@ -3543,7 +4713,41 @@ class VirtualKeyboard(Gtk.Window):
         """
 
         css += f"""
-            #viboard-main #layout-lock-button {{
+            #viboard-main #warning-banner {{
+                background-color: rgba(255, 193, 7, 0.96);
+                border-bottom: 1px solid rgba(120, 80, 0, 0.55);
+                padding: 4px 8px;
+            }}
+
+            #viboard-main #warning-banner label {{
+                color: rgba(32, 26, 8, 1.0);
+            }}
+
+            #viboard-main #warning-banner .warning-banner-detail {{
+                font-size: 90%;
+                color: rgba(56, 44, 10, 0.9);
+            }}
+
+            #viboard-main #warning-banner-close {{
+                border: 0px;
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                color: rgba(32, 26, 8, 1.0);
+                min-width: 20px;
+                min-height: 20px;
+                padding: 2px;
+            }}
+
+            #viboard-main #warning-banner-close:hover {{
+                background-color: rgba(32, 26, 8, 0.12);
+                border-radius: 4px;
+            }}
+        """
+
+        css += f"""
+            #viboard-main #layout-lock-button,
+            #viboard-main #key-repeat-button {{
                 min-width: 20px;
                 min-height: 20px;
                 padding: 3px;
@@ -3555,7 +4759,8 @@ class VirtualKeyboard(Gtk.Window):
                 outline: none;
             }}
 
-            #viboard-main #layout-lock-button.checked {{
+            #viboard-main #layout-lock-button.checked,
+            #viboard-main #key-repeat-button.checked {{
                 border: {lock_key_border};
                 background-color: {lock_key_background};
                 background-image: {lock_key_image};
@@ -3564,6 +4769,18 @@ class VirtualKeyboard(Gtk.Window):
         """
 
         css += """
+            #viboard-main #grid button.locked-modifier {
+                box-shadow: inset 0 0 0 2px #00CACB;
+            }
+
+            #viboard-main #grid button.direct-modifier {
+                border: 2px dashed #00CACB;
+            }
+
+            #viboard-main #grid button.direct-modifier label {
+                color: #00CACB;
+            }
+
             #viboard-main #grid button.join-top {
                 border-top-width: 0px;
                 margin-top: 0px;
@@ -3591,6 +4808,81 @@ class VirtualKeyboard(Gtk.Window):
                 border-top-right-radius: 0px;
                 border-bottom-right-radius: 0px;
             }
+
+        """
+
+        css += f"""
+            #viboard-main #alternatives-popup {{
+                background-color: {popup_background};
+                border: {popup_border};
+                border-radius: 10px;
+                padding: 4px;
+            }}
+
+            #viboard-main #alternatives-popup .alternatives-cell {{
+                border-radius: 8px;
+                border: {popup_cell_border};
+                background-color: {popup_cell_background};
+            }}
+
+            #viboard-main #alternatives-popup .alternatives-cell label {{
+                color: {popup_cell_text};
+                font-weight: 500;
+            }}
+
+            #viboard-main #alternatives-popup .alternatives-cell.current {{
+                border: {popup_current_border};
+            }}
+
+            #viboard-main #alternatives-popup .alternatives-cell.selected {{
+                background-color: {popup_selected_background};
+            }}
+
+            #viboard-main #alternatives-popup .alternatives-cell.selected label,
+            #viboard-main #alternatives-popup .alternatives-cell.selected image {{
+                color: {popup_selected_text};
+            }}
+        """
+
+        css += f"""
+            popover#modifier-options-popover-window,
+            popover#modifier-options-popover-window > background {{
+                background-color: {popup_background};
+                border: {popup_border};
+                border-radius: 10px;
+            }}
+
+            #modifier-options-popover {{
+                padding: 6px;
+            }}
+
+            #modifier-options-popover button.modifier-option {{
+                background-color: {popup_cell_background};
+                border: {popup_cell_border};
+                border-radius: 8px;
+                padding: 6px 10px;
+                color: {popup_cell_text};
+            }}
+
+            #modifier-options-popover button.modifier-option:hover {{
+                background-color: {popup_hover_background};
+            }}
+
+            #modifier-options-popover button.modifier-option.current {{
+                border: {popup_current_border};
+                background-color: {popup_selected_background};
+                color: {popup_selected_text};
+            }}
+
+            #modifier-options-popover button.modifier-option label,
+            #modifier-options-popover button.modifier-option image {{
+                color: {popup_cell_text};
+            }}
+
+            #modifier-options-popover button.modifier-option.current label,
+            #modifier-options-popover button.modifier-option.current image {{
+                color: {popup_selected_text};
+            }}
         """
 
         try:
@@ -3610,6 +4902,13 @@ class VirtualKeyboard(Gtk.Window):
             self.css_screen = screen
 
     def on_destroy(self, widget):
+        self.cancel_press_session()
+        if self.modifier_options_popover is not None:
+            self.modifier_options_popover.destroy()
+            self.modifier_options_popover = None
+        if self.alternatives_popup is not None:
+            self.alternatives_popup.destroy()
+            self.alternatives_popup = None
         self.remove_css_provider()
 
     def remove_css_provider(self):
@@ -3619,12 +4918,54 @@ class VirtualKeyboard(Gtk.Window):
             )
         self._css_provider_registered = False
 
-    def _create_button_label(self, label_def: str):
-        label = ShrinkableLabel()
-        label.set_label_text(label_def)
-        self.make_shrinkable(label)
-        label.show()
-        return label
+    def _create_button_label(self, label_def: str, shifted=None, altgr=None):
+        if not shifted and not altgr:
+            label = ShrinkableLabel()
+            label.set_label_text(label_def)
+            self.make_shrinkable(label)
+            label.show()
+            return label
+
+        overlay = Gtk.Overlay()
+        primary = ShrinkableLabel()
+        primary.set_label_text(label_def)
+        primary.set_xalign(0.0)
+        primary.set_margin_start(4)
+        primary._key_label_role = "primary"
+        if not shifted:
+            primary.set_yalign(0.0)
+            primary.set_margin_top(1)
+        overlay.add(primary)
+
+        def add_secondary(text, valign, role):
+            label = ShrinkableLabel(
+                font_scale=self.SECONDARY_KEY_FONT_SCALE,
+                min_fit_scale=0.0,
+            )
+            label.set_label_text(text)
+            label.set_xalign(1.0)
+            label.set_yalign(0.0 if valign == Gtk.Align.START else 1.0)
+            label.set_margin_end(4)
+            label._key_label_role = role
+            if valign == Gtk.Align.START:
+                label.set_margin_top(1)
+            else:
+                label.set_margin_bottom(1)
+            overlay.add_overlay(label)
+            # The labels are only visual hints; without pass-through they would
+            # cover the key and swallow pointer events in their area.
+            if hasattr(overlay, "set_overlay_pass_through"):
+                overlay.set_overlay_pass_through(label, True)
+            return label
+
+        if shifted:
+            add_secondary(shifted, Gtk.Align.START, "shifted")
+        if altgr:
+            add_secondary(altgr, Gtk.Align.END, "altgr")
+
+        self.make_shrinkable(overlay)
+        overlay.show_all()
+        return overlay
 
     def get_key_metrics(self, key_event):
         widths = {**KEY_WIDTHS, **self.get_layout_config().get("key_widths", {})}
@@ -3711,8 +5052,11 @@ class VirtualKeyboard(Gtk.Window):
             key_event = placement["key"]
             button = Gtk.Button()
             button.set_can_focus(False)
-            label = self.get_button_label(key_event) if placement["primary"] else " "
-            button.add(self._create_button_label(label))
+            if placement["primary"]:
+                label_spec = self.get_key_label_spec(key_event)
+            else:
+                label_spec = (" ", None, None)
+            button.add(self._create_button_label(*label_spec))
             self.make_shrinkable(button)
             button.add_events(
                 Gdk.EventMask.BUTTON_PRESS_MASK
@@ -3722,12 +5066,14 @@ class VirtualKeyboard(Gtk.Window):
             button.connect("button-press-event", self.on_key_button_press_event, key_event)
             button.connect("motion-notify-event", self.on_key_button_motion_event, key_event)
             button.connect("button-release-event", self.on_key_button_release_event, key_event)
+            button.connect("clicked", self.on_key_button_clicked, key_event)
             self.key_parts.setdefault(key_event, []).append(button)
             if placement["primary"]:
                 self.key_buttons[key_event] = button
-                self.key_label_cache[key_event] = label
+                self.key_label_cache[key_event] = label_spec
             if key_event in self.modifiers and placement["primary"]:
                 self.modifier_buttons[key_event] = button
+                self._update_modifier_button(key_event)
             style_context = button.get_style_context()
             for edge, joined in placement["joins"].items():
                 if joined:
@@ -3754,8 +5100,11 @@ class VirtualKeyboard(Gtk.Window):
         key_label = key_labels.get(key_event, key_event)
         altgr_active = self.modifiers["Alt_R"]
 
-        if altgr_active and key_event in self.altgr_map:
-            return self.altgr_map[key_event]
+        if altgr_active:
+            if shift_active and key_event in self.altgr_shift_map:
+                return self.altgr_shift_map[key_event]
+            if key_event in self.altgr_map:
+                return self.altgr_map[key_event]
 
         if len(key_label) == 1 and key_label.isalpha():
             uppercase_active = shift_active != self.caps_lock_active
@@ -3766,35 +5115,139 @@ class VirtualKeyboard(Gtk.Window):
 
         return key_label
 
+    def get_key_label_spec(self, key_event):
+        """Return the primary, shifted and AltGr labels for a key."""
+        primary = self.get_button_label(key_event)
+        if key_event in MODIFIER_KEYS or key_event == "CapsLock":
+            return primary, None, None
+
+        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
+        altgr_active = self.modifiers["Alt_R"]
+        if shift_active or altgr_active:
+            # With a character modifier held down the key only shows the
+            # character it will actually emit.
+            return primary, None, None
+
+        return (
+            primary,
+            self.get_button_shifted_label(key_event, primary),
+            self.get_button_altgr_label(key_event, primary),
+        )
+
+    def get_button_shifted_label(self, key_event, primary):
+        mode = self.show_shifted_values
+        if mode == SHIFTED_VALUES_OFF:
+            return None
+
+        shifted = self.get_active_shifted_map().get(key_event)
+        if not shifted or shifted == primary:
+            return None
+        if mode == SHIFTED_VALUES_NON_LETTERS and shifted.isalpha():
+            return None
+        return shifted
+
+    def get_button_altgr_label(self, key_event, primary):
+        if not self.show_altgr_values:
+            return None
+
+        altgr = self.altgr_map.get(key_event)
+        if not altgr or altgr == primary:
+            return None
+        return altgr
+
     def update_key_labels(self):
         changed = False
         for key_event, button in self.key_buttons.items():
-            label = self.get_button_label(key_event)
-            if self.key_label_cache.get(key_event) == label:
+            label_spec = self.get_key_label_spec(key_event)
+            if self.key_label_cache.get(key_event) == label_spec:
                 continue
-            self.key_label_cache[key_event] = label
+            self.key_label_cache[key_event] = label_spec
             child = button.get_child()
             if child is not None:
                 button.remove(child)
-            button.add(self._create_button_label(label))
+            button.add(self._create_button_label(*label_spec))
             button.queue_resize()
             changed = True
         if changed:
             self.grid.queue_resize()
 
     def update_modifier(self, key_event, value):
-        self.modifiers[key_event] = value
-        button = self.modifier_buttons[key_event]
-        style_context = button.get_style_context()
-        modifier_class = (
-            "active-command-modifier"
-            if key_event.startswith(("Shift", "Ctrl", "Alt", "Super"))
-            else "active-modifier"
+        self.set_modifier_state(
+            key_event, MODIFIER_ONESHOT if value else MODIFIER_OFF
         )
-        style_context.remove_class("active-modifier")
-        style_context.remove_class("active-command-modifier")
-        if value:
+
+    def set_modifier_state(self, key_event, state, update_labels=True):
+        if key_event not in self.modifier_states or state not in MODIFIER_STATES:
+            return
+
+        self.modifier_states[key_event] = state
+        self.modifiers[key_event] = state in (
+            MODIFIER_ONESHOT,
+            MODIFIER_LOCKED,
+        )
+        self._update_modifier_button(key_event)
+        if update_labels:
+            self.update_key_labels()
+
+    def _update_modifier_button(self, key_event):
+        button = self.modifier_buttons.get(key_event)
+        if button is None:
+            return
+
+        state = self.modifier_states[key_event]
+        style_context = button.get_style_context()
+        for css_class in (
+            "active-modifier",
+            "active-command-modifier",
+            "locked-modifier",
+            "direct-modifier",
+        ):
+            style_context.remove_class(css_class)
+
+        if state in (MODIFIER_ONESHOT, MODIFIER_LOCKED):
+            modifier_class = (
+                "active-command-modifier"
+                if key_event.startswith(("Shift", "Ctrl", "Alt", "Super"))
+                else "active-modifier"
+            )
             style_context.add_class(modifier_class)
+            if state == MODIFIER_LOCKED:
+                style_context.add_class("locked-modifier")
+        elif state == MODIFIER_DIRECT_LOCKED:
+            style_context.add_class("direct-modifier")
+
+        button.set_tooltip_text(self.get_modifier_tooltip(key_event))
+
+    def get_modifier_tooltip(self, key_event):
+        state = self.modifier_states.get(key_event, MODIFIER_OFF)
+        single = MODIFIER_ACTION_LABELS[self.modifier_single_action].lower()
+        double = MODIFIER_ACTION_LABELS[self.modifier_double_action].lower()
+        long = MODIFIER_ACTION_LABELS[self.modifier_long_action].lower()
+
+        if state == MODIFIER_DIRECT_LOCKED:
+            if self.modifier_single_action == MODIFIER_ACTION_OFF:
+                tap_hint = "tap: off"
+            elif self.modifier_single_action == MODIFIER_ACTION_PANEL:
+                tap_hint = "tap: options panel"
+            else:
+                tap_hint = "tap: send the key"
+            return f"Direct emit. {tap_hint}; double: {double}; hold: {long}."
+
+        prefix = "Locked. " if state == MODIFIER_LOCKED else ""
+        return f"{prefix}Tap: {single}; double: {double}; hold: {long}."
+
+    def consume_modifiers(self):
+        changed = False
+        for mod_key, state in self.modifier_states.items():
+            if state != MODIFIER_ONESHOT:
+                continue
+            self.modifier_states[mod_key] = MODIFIER_OFF
+            self.modifiers[mod_key] = False
+            self._update_modifier_button(mod_key)
+            changed = True
+
+        if changed:
+            self.update_key_labels()
 
     def set_caps_lock_active(self, active, update_system=True):
         active = bool(active)
@@ -3823,11 +5276,18 @@ class VirtualKeyboard(Gtk.Window):
         self.update_suggestions()
 
     def on_key_button_press_event(self, widget, event, key_event):
-        if event.type in (Gdk.EventType._2BUTTON_PRESS, Gdk.EventType._3BUTTON_PRESS):
+        if event.type in (
+            Gdk.EventType._2BUTTON_PRESS,
+            Gdk.EventType._3BUTTON_PRESS,
+        ):
+            if (
+                event.type == Gdk.EventType._2BUTTON_PRESS
+                and key_event in self.modifiers
+            ):
+                self.start_modifier_press(widget, event, key_event)
             return True
 
-
-        self.stop_key_repeat()
+        self.cancel_press_session()
         self.clear_suggestion_override(update=False)
 
         if event.button == 3:
@@ -3835,38 +5295,377 @@ class VirtualKeyboard(Gtk.Window):
                 self.emit_shifted_key(key_event)
             return True
 
-
         if event.button != 1:
             return False
 
         if key_event == "CapsLock":
             self.toggle_caps_lock()
-            self.reset_modifiers()
+            self.consume_modifiers()
             return False
 
         if key_event in self.modifiers:
-            self.update_modifier(key_event, not self.modifiers[key_event])
-
-            if self.modifiers["Shift_L"] and self.modifiers["Shift_R"]:
-                self.update_modifier("Shift_L", False)
-                self.update_modifier("Shift_R", False)
-
-            self.update_key_labels()
+            self.start_modifier_press(widget, event, key_event)
             return False
 
-        if self.gesture_controller is not None and self.gesture_controller.handle_key_press(
-            widget,
-            event,
-            key_event,
+        self.start_press_session(widget, event, key_event)
+        return False
+
+    def start_modifier_press(self, widget, event, key_event):
+        if self._modifier_double_press and self._modifier_double_key == key_event:
+            # Some backends may send both a normal press and a _2BUTTON_PRESS
+            # for the same physical click; only handle the second press once.
+            return
+
+        self.cancel_press_session()
+        self.clear_suggestion_override(update=False)
+
+        self._modifier_press_key = key_event
+        self._modifier_press_widget = widget
+        self._modifier_long_press_triggered = False
+
+        if self.is_modifier_double_click(key_event, event):
+            self._modifier_double_press = True
+            self._modifier_double_key = key_event
+            self.cancel_modifier_delay()
+            self.restore_modifier_before_single(key_event)
+            return
+
+        self._modifier_double_press = False
+        self._modifier_double_key = None
+        self._modifier_last_single.pop(key_event, None)
+
+        self._modifier_delay_source = GLib.timeout_add(
+            self.KEY_REPEAT_DELAY_MS, self.on_modifier_long_press, key_event
+        )
+
+    def is_modifier_double_click(self, key_event, event):
+        if event.type == Gdk.EventType._2BUTTON_PRESS:
+            return True
+        record = self._modifier_last_single.get(key_event)
+        if record is None:
+            return False
+        timestamp, _state = record
+        elapsed_ms = (time.monotonic() - timestamp) * 1000.0
+        return elapsed_ms <= self.get_modifier_double_click_ms()
+
+    def get_modifier_double_click_ms(self):
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            try:
+                return int(settings.get_property("gtk-double-click-time"))
+            except (TypeError, ValueError):
+                pass
+        return MODIFIER_DOUBLE_CLICK_FALLBACK_MS
+
+    def restore_modifier_before_single(self, key_event):
+        record = self._modifier_last_single.pop(key_event, None)
+        if record is None:
+            return
+        _timestamp, state = record
+        self.set_modifier_state(key_event, state)
+
+    def on_modifier_long_press(self, key_event):
+        self._modifier_delay_source = None
+        if (
+            self._modifier_press_key != key_event
+            or self._modifier_double_press
         ):
             return False
 
-        self.emit_key(key_event)
-        self.delay_source = GLib.timeout_add(400, self.start_repeat, key_event)
+        self._modifier_long_press_triggered = True
+        action = self.modifier_long_action
+        if action != MODIFIER_ACTION_PANEL:
+            self.apply_modifier_action(key_event, action)
+        return False
+
+    def ensure_modifier_options_popover(self):
+        if self.modifier_options_popover is None:
+            self.modifier_options_popover = ModifierOptionsPopover(
+                self.apply_modifier_choice
+            )
+        return self.modifier_options_popover
+
+    def show_modifier_options(self, key_event):
+        if self._modifier_press_widget is None:
+            return
+
+        popover = self.ensure_modifier_options_popover()
+        popover.show(
+            key_event,
+            self._modifier_press_widget,
+            [
+                ("Off", MODIFIER_OFF, "action-unavailable-symbolic", False),
+                ("1 key", MODIFIER_ONESHOT, "input-keyboard-symbolic", False),
+                ("Locked", MODIFIER_LOCKED, "changes-prevent-symbolic", False),
+                ("Emit once", MODIFIER_DIRECT, "document-send-symbolic", True),
+                (
+                    "Emit locked",
+                    MODIFIER_DIRECT_LOCKED,
+                    "document-send-symbolic",
+                    True,
+                ),
+            ],
+            current_value=self.modifier_states.get(key_event),
+        )
+
+    def finish_modifier_press(self, event):
+        key_event = self._modifier_press_key
+        if key_event is None:
+            return
+
+        self.cancel_modifier_delay()
+
+        if self._modifier_double_press:
+            self._modifier_double_press = False
+            self._modifier_double_key = None
+            action = self.modifier_double_action
+            if action == MODIFIER_ACTION_PANEL:
+                self.show_modifier_options(key_event)
+            else:
+                self.apply_modifier_action(key_event, action)
+            self.cancel_modifier_session()
+            return
+
+        if self._modifier_long_press_triggered:
+            if self.modifier_long_action == MODIFIER_ACTION_PANEL:
+                self.show_modifier_options(key_event)
+            self.cancel_modifier_session()
+            return
+
+        previous_state = self.modifier_states.get(key_event, MODIFIER_OFF)
+        action = self.modifier_single_action
+        if action == MODIFIER_ACTION_PANEL:
+            self.show_modifier_options(key_event)
+        elif (
+            previous_state == MODIFIER_DIRECT_LOCKED
+            and action in (MODIFIER_ACTION_ONESHOT, MODIFIER_ACTION_LOCKED)
+        ):
+            # Direct-locked remains useful: a single tap sends the modifier
+            # key itself instead of silently changing to another mode.
+            self.emit_modifier_direct(key_event)
+        else:
+            self.apply_modifier_action(key_event, action)
+
+        self._modifier_last_single[key_event] = (
+            time.monotonic(),
+            previous_state,
+        )
+        self.cancel_modifier_session()
+
+    def apply_modifier_action(self, key_event, action):
+        if action == MODIFIER_ACTION_PANEL:
+            self.show_modifier_options(key_event)
+            return
+
+        state = self.modifier_states.get(key_event, MODIFIER_OFF)
+        if action == MODIFIER_ACTION_ONESHOT:
+            self.set_modifier_state(
+                key_event,
+                (
+                    MODIFIER_OFF
+                    if state == MODIFIER_ONESHOT
+                    else MODIFIER_ONESHOT
+                ),
+            )
+            return
+        if action == MODIFIER_ACTION_LOCKED:
+            self.set_modifier_state(
+                key_event,
+                (
+                    MODIFIER_OFF
+                    if state == MODIFIER_LOCKED
+                    else MODIFIER_LOCKED
+                ),
+            )
+            return
+        self.set_modifier_state(key_event, MODIFIER_OFF)
+
+    def apply_modifier_choice(self, key_event, choice):
+        if choice not in MODIFIER_STATES:
+            return
+
+        if choice == MODIFIER_DIRECT:
+            self.emit_modifier_direct(key_event)
+            self.set_modifier_state(key_event, MODIFIER_OFF)
+            return
+
+        if choice == MODIFIER_DIRECT_LOCKED:
+            self.set_modifier_state(key_event, MODIFIER_DIRECT_LOCKED)
+            return
+
+        self.set_modifier_state(key_event, choice)
+
+    def emit_modifier_direct(self, key_event):
+        modifiers = {
+            modifier: self.modifiers[modifier] for modifier in MODIFIER_KEYS
+        }
+        modifiers[key_event] = False
+
+        if self.gesture_controller is not None:
+            self.gesture_controller.note_non_gesture_key()
+        self.track_current_word(key_event, modifiers)
+        self.backend.emit_key(key_event, modifiers)
+        self.consume_modifiers()
+
+    def cancel_modifier_delay(self):
+        if self._modifier_delay_source is not None:
+            GLib.source_remove(self._modifier_delay_source)
+            self._modifier_delay_source = None
+
+    def cancel_modifier_session(self):
+        self.cancel_modifier_delay()
+        self._modifier_press_key = None
+        self._modifier_press_widget = None
+        self._modifier_long_press_triggered = False
+        self._modifier_double_press = False
+        self._modifier_double_key = None
+
+    def start_press_session(self, widget, event, key_event):
+        self.cancel_press_session()
+
+        hold_action = self.get_hold_action(key_event)
+        if self.has_active_command_modifier():
+            # Shortcuts must be emitted immediately; neither long-press
+            # alternatives nor key repeat should take over a modified key.
+            hold_action = None
+        can_gesture = self.can_start_gesture(key_event)
+
+        self._press_widget = widget
+        self._press_key_event = key_event
+        self._press_anchor = self.get_overlay_point(widget, event)
+        self._press_state = "pending"
+        self._press_hold_action = hold_action
+        self._press_can_gesture = can_gesture
+        self._press_primary_emitted = False
+        self._press_modifier_reset_pending = False
+
+        # Gesture-capable keys and keys with an alternatives popup must wait:
+        # their primary character is emitted on release, or by the hold action.
+        # A repeat keeps one-shot modifiers alive until the key is released,
+        # because the whole hold is one logical key event.
+        if not can_gesture and hold_action != HOLD_ACTION_ALTERNATIVES:
+            keep_modifiers = hold_action == HOLD_ACTION_REPEAT
+            self.emit_key(key_event, keep_modifiers=keep_modifiers)
+            if keep_modifiers:
+                self._press_modifier_reset_pending = True
+            self._press_primary_emitted = True
+
+        if hold_action == HOLD_ACTION_ALTERNATIVES:
+            self.delay_source = GLib.timeout_add(
+                self.KEY_REPEAT_DELAY_MS,
+                self.show_alternatives_for_press,
+                key_event,
+            )
+        elif hold_action == HOLD_ACTION_REPEAT:
+            self.delay_source = GLib.timeout_add(
+                self.KEY_REPEAT_DELAY_MS, self.start_repeat, key_event
+            )
+
+    def cancel_press_session(self):
+        self.cancel_modifier_session()
+        self.stop_key_repeat()
+        if self.modifier_options_popover is not None:
+            self.modifier_options_popover.hide()
+        if self.alternatives_popup is not None:
+            self.alternatives_popup.hide()
+        if self._press_modifier_reset_pending:
+            self._press_modifier_reset_pending = False
+            self.consume_modifiers()
+        self._press_widget = None
+        self._press_key_event = None
+        self._press_anchor = None
+        self._press_state = None
+        self._press_hold_action = None
+        self._press_can_gesture = False
+        self._press_primary_emitted = False
+
+    def can_start_gesture(self, key_event):
+        return (
+            self.gesture_controller is not None
+            and self.gesture_controller.can_start_gesture(key_event)
+        )
+
+    def get_overlay_point(self, widget, event):
+        translated = widget.translate_coordinates(self.grid_overlay, 0, 0)
+        if translated is None:
+            allocation = widget.get_allocation()
+            translated = (allocation.x, allocation.y)
+        return (translated[0] + event.x, translated[1] + event.y)
+
+    def get_gesture_start_distance(self):
+        if self.gesture_controller is not None:
+            pitch = self.gesture_controller.gesture_key_pitch
+        else:
+            pitch = self.BASE_KEY_HEIGHT
+        return max(
+            self.GESTURE_START_MIN_DISTANCE,
+            pitch * self.GESTURE_START_DISTANCE_FACTOR,
+        )
+
+    def ensure_alternatives_popup(self):
+        if self.alternatives_popup is None:
+            module = importlib.import_module(f"{__package__}.alternatives")
+            self.alternatives_popup = module.AlternativesPopup(
+                self, self.grid_overlay
+            )
+        return self.alternatives_popup
+
+    def show_alternatives_for_press(self, key_event):
+        if hasattr(self, "delay_source"):
+            del self.delay_source
+        if (
+            self._press_state != "pending"
+            or self._press_key_event != key_event
+            or self._press_hold_action != HOLD_ACTION_ALTERNATIVES
+            or self._press_widget is None
+        ):
+            return False
+
+        chars = self.get_key_alternatives_for_display(key_event)
+        if not chars:
+            return False
+
+        self._press_state = "alternatives"
+        popup = self.ensure_alternatives_popup()
+        popup.show(self._press_widget, key_event, chars)
         return False
 
     def on_key_button_motion_event(self, widget, event, key_event):
+        if self._press_widget is not widget or self._press_state is None:
+            return False
+
+        if self._press_state == "alternatives":
+            if self.alternatives_popup is not None:
+                self.alternatives_popup.update_selection(
+                    self.get_overlay_point(widget, event)
+                )
+            return False
+
+        if self._press_state == "swipe":
+            if self.gesture_controller is not None:
+                self.gesture_controller.handle_key_motion(widget, event)
+            return False
+
+        if self._press_state != "pending" or not self._press_can_gesture:
+            return False
+
+        point = self.get_overlay_point(widget, event)
+        anchor = self._press_anchor
+        if anchor is None:
+            return False
+
+        delta_x = point[0] - anchor[0]
+        delta_y = point[1] - anchor[1]
+        threshold = self.get_gesture_start_distance()
+        if delta_x * delta_x + delta_y * delta_y < threshold * threshold:
+            return False
+
+        self._press_state = "swipe"
+        self.stop_key_repeat()
         if self.gesture_controller is not None:
+            self.gesture_controller.begin_gesture_at(
+                widget, self._press_key_event, anchor
+            )
             self.gesture_controller.handle_key_motion(widget, event)
         return False
 
@@ -3884,30 +5683,101 @@ class VirtualKeyboard(Gtk.Window):
 
         GLib.idle_add(self.clear_button_state, widget)
 
-        if self.gesture_controller is not None and self.gesture_controller.handle_key_release(
-            widget,
-            event,
-            key_event,
+        if (
+            self._modifier_press_key is not None
+            and self._modifier_press_key == key_event
+            and self._modifier_press_widget is widget
         ):
+            self.finish_modifier_press(event)
             return False
 
-        self.stop_key_repeat()
+        if self._press_widget is not widget or self._press_state is None:
+            self.stop_key_repeat()
+            return False
+
+        state = self._press_state
+        press_key_event = self._press_key_event
+
+        if state == "alternatives":
+            selected = None
+            if self.alternatives_popup is not None:
+                selected = self.alternatives_popup.get_selected_char()
+            if selected is not None and self.emit_character(selected):
+                pass
+            elif not self._press_primary_emitted:
+                self.emit_key(press_key_event)
+            self.cancel_press_session()
+            return False
+
+        if state == "swipe":
+            handled = False
+            if self.gesture_controller is not None:
+                handled = self.gesture_controller.handle_key_release(
+                    widget, event, press_key_event
+                )
+            if not handled and not self._press_primary_emitted:
+                self.emit_key(press_key_event)
+            self.cancel_press_session()
+            return False
+
+        if state == "repeat":
+            self.cancel_press_session()
+            return False
+
+        if not self._press_primary_emitted:
+            self.emit_key(press_key_event)
+        self.cancel_press_session()
+        return False
+
+    def on_key_button_clicked(self, widget, key_event):
+        """Fallback for backends where the release event is not delivered.
+
+        The normal path finishes the press session in the release handler. If a
+        synthetic/touch backend still reports a completed click, emit the
+        deferred primary character instead of losing the keystroke entirely.
+        """
+        if self._press_widget is not widget or self._press_state != "pending":
+            return False
+        if not self._press_primary_emitted:
+            self.emit_key(key_event)
+        self.cancel_press_session()
         return False
 
     def stop_key_repeat(self):
-        if hasattr(self, "delay_source"):
-            GLib.source_remove(self.delay_source)
-            del self.delay_source
-        if hasattr(self, "repeat_source"):
-            GLib.source_remove(self.repeat_source)
-            del self.repeat_source
+        for attribute in ("delay_source", "repeat_source"):
+            source = getattr(self, attribute, None)
+            if source is not None:
+                GLib.source_remove(source)
+                delattr(self, attribute)
+        self._repeat_key_event = None
 
     def start_repeat(self, key_event):
-        self.repeat_source = GLib.timeout_add(100, self.repeat_key, key_event)
+        if hasattr(self, "delay_source"):
+            del self.delay_source
+
+        if self._press_state is not None:
+            if (
+                self._press_state != "pending"
+                or self._press_key_event != key_event
+                or self._press_hold_action != HOLD_ACTION_REPEAT
+            ):
+                return False
+            self._press_state = "repeat"
+            if not self._press_primary_emitted:
+                self.emit_key(key_event, keep_modifiers=True)
+                self._press_modifier_reset_pending = True
+                self._press_primary_emitted = True
+
+        self._repeat_key_event = key_event
+        self.repeat_source = GLib.timeout_add(
+            self.key_repeat_interval_ms, self.repeat_key, key_event
+        )
         return False
 
     def repeat_key(self, key_event):
-        self.emit_key(key_event)
+        if self._repeat_key_event != key_event:
+            return False
+        self.emit_key(key_event, keep_modifiers=True)
         return True
 
 
@@ -3916,13 +5786,14 @@ class VirtualKeyboard(Gtk.Window):
         modifiers["Shift_L"] = True
         self.emit_key(key_event, modifiers)
 
-    def emit_key(self, key_event, modifiers=None):
+    def emit_key(self, key_event, modifiers=None, keep_modifiers=False):
         active_modifiers = self.modifiers if modifiers is None else modifiers
         if self.gesture_controller is not None:
             self.gesture_controller.note_non_gesture_key()
         self.track_current_word(key_event, active_modifiers)
         self.backend.emit_key(key_event, active_modifiers)
-        self.reset_modifiers()
+        if not keep_modifiers:
+            self.consume_modifiers()
 
     def emit_text(self, text):
         for char in text:
@@ -3931,14 +5802,17 @@ class VirtualKeyboard(Gtk.Window):
                 continue
             self.backend.emit_key(key_event, modifiers)
 
-    def reset_modifiers(self):
-        changed = False
-        for mod_key, active in self.modifiers.items():
-            if active:
-                self.update_modifier(mod_key, False)
-                changed = True
-        if changed:
-            self.update_key_labels()
+    def emit_character(self, char):
+        key_event, modifiers = self.character_to_key_event(char)
+        if key_event is None:
+            return False
+
+        if self.gesture_controller is not None:
+            self.gesture_controller.note_non_gesture_key()
+        self.track_current_word(key_event, modifiers)
+        self.backend.emit_key(key_event, modifiers)
+        self.consume_modifiers()
+        return True
 
     def clear_suggestion_override(self, update=False):
         has_gesture_commit = (
@@ -3994,6 +5868,12 @@ class VirtualKeyboard(Gtk.Window):
         key_labels = self.get_active_key_labels()
         shifted_map = self.get_active_shifted_map()
         key_label = key_labels.get(key_event, key_event)
+
+        if active_modifiers["Alt_R"]:
+            if shift_active and key_event in self.altgr_shift_map:
+                return self.altgr_shift_map[key_event]
+            if key_event in self.altgr_map:
+                return self.altgr_map[key_event]
 
         if len(key_label) == 1 and key_label.isalpha():
             uppercase_active = shift_active != self.caps_lock_active
@@ -4072,9 +5952,7 @@ class VirtualKeyboard(Gtk.Window):
         if not completion:
             return
 
-        for modifier in MODIFIER_KEYS:
-            if self.modifiers[modifier]:
-                self.update_modifier(modifier, False)
+        self.consume_modifiers()
 
         for char in completion:
             key_event, modifiers = self.character_to_key_event(char)
@@ -4098,7 +5976,7 @@ class VirtualKeyboard(Gtk.Window):
                 needs_shift = not needs_shift
             if needs_altgr:
                 modifiers["Alt_R"] = True
-            elif needs_shift:
+            if needs_shift:
                 modifiers["Shift_L"] = True
             return key_event, modifiers
 
@@ -4146,6 +6024,61 @@ class VirtualKeyboard(Gtk.Window):
                     "layout_lock",
                     fallback=False,
                 )
+                self.key_repeat_enabled = self.config.getboolean(
+                    "DEFAULT",
+                    "key_repeat_enabled",
+                    fallback=True,
+                )
+                self.key_repeat_interval_ms = max(
+                    self.KEY_REPEAT_MIN_INTERVAL_MS,
+                    min(
+                        self.KEY_REPEAT_MAX_INTERVAL_MS,
+                        self.config.getint(
+                            "DEFAULT",
+                            "key_repeat_interval_ms",
+                            fallback=self.KEY_REPEAT_DEFAULT_INTERVAL_MS,
+                        ),
+                    ),
+                )
+                hold_priority = self.config.get(
+                    "DEFAULT",
+                    "hold_priority",
+                    fallback=HOLD_PRIORITY_ALTERNATIVES,
+                ).strip().lower()
+                self.hold_priority = (
+                    hold_priority
+                    if hold_priority in HOLD_PRIORITIES
+                    else HOLD_PRIORITY_ALTERNATIVES
+                )
+                self.alternatives_enabled = self.config.getboolean(
+                    "DEFAULT",
+                    "alternatives_enabled",
+                    fallback=True,
+                )
+                self.show_altgr_values = self.config.getboolean(
+                    "DEFAULT",
+                    "show_altgr_values",
+                    fallback=False,
+                )
+                self.show_shifted_values = self.normalize_shifted_values_mode(
+                    self.config.get(
+                        "DEFAULT",
+                        "show_shifted_values",
+                        fallback=SHIFTED_VALUES_OFF,
+                    )
+                )
+                self.modifier_single_action = self.read_modifier_action(
+                    "modifier_single_action",
+                    MODIFIER_GESTURE_DEFAULTS["single"],
+                )
+                self.modifier_double_action = self.read_modifier_action(
+                    "modifier_double_action",
+                    MODIFIER_GESTURE_DEFAULTS["double"],
+                )
+                self.modifier_long_action = self.read_modifier_action(
+                    "modifier_long_action",
+                    MODIFIER_GESTURE_DEFAULTS["long"],
+                )
                 self.language = self.normalize_language(
                     self.config.get("DEFAULT", "language", fallback="en")
                 )
@@ -4168,6 +6101,11 @@ class VirtualKeyboard(Gtk.Window):
 
         except (configparser.Error, ValueError) as exc:
             print(f"Warning: Could not read config file ({exc}). Using default values.")
+
+    def read_modifier_action(self, key, default):
+        value = self.config.get("DEFAULT", key, fallback=default)
+        value = str(value).strip().lower()
+        return value if value in MODIFIER_ACTIONS else default
 
     def read_layout_preferences(self):
         preferences = {}
@@ -4197,6 +6135,15 @@ class VirtualKeyboard(Gtk.Window):
             "text_prediction_enabled": str(self.text_prediction_enabled),
             "start_minimized": str(self.start_minimized),
             "layout_lock": str(self.layout_lock),
+            "key_repeat_enabled": str(self.key_repeat_enabled),
+            "key_repeat_interval_ms": str(self.key_repeat_interval_ms),
+            "hold_priority": self.hold_priority,
+            "alternatives_enabled": str(self.alternatives_enabled),
+            "show_altgr_values": str(self.show_altgr_values),
+            "show_shifted_values": self.show_shifted_values,
+            "modifier_single_action": self.modifier_single_action,
+            "modifier_double_action": self.modifier_double_action,
+            "modifier_long_action": self.modifier_long_action,
             "gesture_enabled": str(self.gesture_enabled),
             "gesture_visual_feedback_enabled": str(
                 self.gesture_visual_feedback_enabled

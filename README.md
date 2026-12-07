@@ -27,8 +27,9 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Customizable appearance**: Change background color and opacity
 - **Persistent settings**: Configuration is saved between sessions
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
+- **Configurable modifier gestures**: Single click, double click and long press can each apply one key, lock, turn off, or open the modifier state picker
 - **Desktop compatibility**: Native Wayland-friendly behavior on KDE Plasma, with GNOME support via Xwayland fallback
-- **Hold for repetitive clicks**: Keep holding the mouse button to trigger repeated clicks
+- **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
 - **Compact interface**: Headerbar with minimal controls to save screen space
@@ -170,12 +171,28 @@ When launched, viboard presents a compact keyboard with a minimal interface. The
 - **Tray icon click** - Hide or show viboard
 - **Tray icon right-click** - Open tray controls when the tray backend supports a separate context menu
 
+## Settings
+
+The Settings dialog is organized into five tabs:
+
+- **General** – text prediction, touch typing, visual feedback and start minimized
+- **Typing** – hold action, repeat interval, character alternatives and modifier gestures
+- **Layout** – language, detected language, orientation layouts and Lock Layout
+- **Appearance** – background theme, opacity, Alt Gr values and shifted values
+- **System** – KDE window rules
+
+The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in the tray menu.
+
+The **Show Alt Gr values** option displays the plain Alt Gr character in the lower right corner of each key. The **Shifted values** option displays the Shift character in the upper right corner and can be set to **All**, **Only non-letters** or **Off**. Without a character modifier held down the keys show these secondary hints; while Shift or Alt Gr is held, only the character that will actually be emitted is shown.
+
 ## Configuration
 viboard saves its settings to `~/.config/viboard/settings.conf`. This configuration file stores:
 - Background color
 - Theme style
 - Text prediction enabled/disabled state
 - Gesture typing enabled/disabled state
+- Hold action mode, key repeat interval, alternatives enabled state, and modifier gesture actions
+- Alt Gr and shifted value display
 - Start minimized enabled/disabled state
 - Keyboard layout
 - Opacity level
@@ -205,9 +222,47 @@ User layouts can be added or overridden in:
 ~/.config/viboard/languages/
 ```
 
-Each layout file defines an `id`, display `label`, `rows`, and optionally a `keys` map. A `keys` entry is a per-key object with attributes: `label`, `shifted`, `width`, `height`, `shape`. Optional top-level `key_map` maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic evdev event names (`KEY_F13`, `BTN_SOUTH`); the backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
+Each layout file defines an `id`, display `label`, `rows`, and optionally a `keys` map. A `keys` entry is a per-key object with attributes: `label`, `shifted`, `width`, `height`, `shape`, `altgr`, `alternatives`. Optional top-level `key_map` maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic evdev event names (`KEY_F13`, `BTN_SOUTH`); the backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
 
-The old separate `labels`, `shifted`, `key_widths`, `key_heights`, `key_shapes` tables have been replaced by flattening them into the `keys` entries. **No legacy support remains**: every packaged layout has been migrated to this schema, and `hu-full.json` has been removed.
+Long-press alternatives are declared per key:
+
+```json
+"keys": {
+  "O": {
+    "alternatives": ["Ó", "Ö", "Ő"]
+  }
+}
+```
+
+An alternative is only usable when the active layout can actually emit it, either through a visible key, a `shifted`/`altgr` definition, or an entry in `key_map`. Unreachable alternatives are skipped with a warning in the console. Keeping the accented characters in `key_map` while removing their visible keys is what allows the packaged `hu` **Compact** layout to stay small but still reach every accented letter. Alternatives follow Shift and CapsLock, so the popup shows the same letter case that will be emitted.
+
+Layouts can also generate alternatives instead of listing them all:
+
+```json
+"alternative_include": [
+  "accents",
+  "digit_shift",
+  "altgr",
+  "altgr_shift",
+  "rare_letters"
+],
+"auto_alternatives": ["altgr"]
+```
+
+The generated groups are:
+
+- **`accents`** – accented letters from the layout `key_map`, attached to the visible key with the same base letter (via Unicode decomposition).
+- **`digit_shift`** – the Shift-level values of the digit keys, taken from the effective shifted map (layout override or the active keymap). This lets the compact layout omit the per-digit `shifted` entries.
+- **`altgr`** – printable, non-alphabetic AltGr (level 3) characters for the visible keys, read from the active `Gdk` keymap.
+- **`altgr_shift`** – printable, non-alphabetic Shift+AltGr (level 4) characters, also from the active keymap. This is how symbols such as `°`, `ˇ` and `˘` become available.
+- **`rare_letters`** – alphabetic AltGr/Shift+AltGr characters (for example `Ä`, `đ`, `ł`, `ß`); optional.
+- **`shift`** – all Shift-level characters; opt-in, because they are already reachable with Shift.
+
+`auto_alternatives` can additionally turn the layout's per-key `altgr`/`shifted` values into alternatives. No separate definition file is required: generation uses the layout JSON and the desktop keymap, and silently falls back to the explicitly declared alternatives when the keymap is unavailable.
+
+The packaged `hu` **Compact** layout uses `accents`, `digit_shift`, `altgr`, `altgr_shift` and `rare_letters`, so its alternatives come from the layout and the active Hungarian keymap. Since generated alternatives give many keys a long-press popup, choose **Repeat first** in Settings if you prefer holding keys to repeat instead.
+
+The old separate `labels`, `shifted`, `key_widths`, `key_heights`, `key_shapes` tables have been replaced by flattening them into the `keys` entries. **No legacy support remains**: every packaged layout has been migrated to this schema. The Hungarian package ships both `compact` and `full` variants.
 
 ## Language Packages & Auto Detection
 Layouts are now organized into **language packages** under a `languages/` directory (system-wide: `/usr/share/viboard/viboard/languages/`, user: `~/.config/viboard/languages/`). Each language has its own folder containing a `layouts/` subdirectory with one or more layout variants:
@@ -220,7 +275,7 @@ languages/
       compact.json
   en/
     layouts/
-      us.json
+      default.json
 ```
 
 Each JSON file contains `language` (ISO 639-1 code) and `variant` (e.g. `"default"`) fields in addition to the standard layout fields (`id`, `label`, `rows`, `keys`, `key_map`).
@@ -251,12 +306,77 @@ layout_landscape = hu-full
 
 The header has a pin button next to the layout selector. When it is enabled the layout is locked and no longer follows screen orientation changes, so rotating the device keeps the current layout. While the lock is active the button is filled with the same colour as the keyboard keys, so it follows the selected theme; clicking it again unlocks the layout and returns to the layout for the current orientation.
 
-The same toggle is available in the tray menu as **Lock Layout**. The state is stored in `~/.config/viboard/settings.conf`:
+The same toggle is available in the tray menu and in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.conf`:
 
 ```ini
 [DEFAULT]
 layout_lock = True
 ```
+
+### Key Repeat
+
+The header has a repeat button next to the layout lock. It is the master switch for holding a key to repeat it. The repeat interval defaults to 100 ms and can be changed in **Settings** with the **Repeat Interval** field (20–500 ms). The interval field stays editable even when key repeat is switched off.
+
+The **Hold action** selector in **Settings** controls what a long press does:
+
+- **Alternatives first** – keys with alternatives open the alternatives popup; other keys repeat.
+- **Repeat first** – every repeatable key repeats, and alternatives are not shown.
+- **Repeat off** – no key repeat. Keys with alternatives still open the popup if alternatives are enabled.
+
+Turning the header repeat button off keeps the selected priority, so switching it back on restores the previous behaviour. The **Show alternatives on long press** checkbox disables character-alternative handling independently of the repeat mode. Modifier gestures are configured separately.
+
+When the alternatives popup opens, keep holding and drag onto a character to select it; releasing emits the selected character. If no character is selected, the key's normal character is emitted. Moving the pointer past the gesture threshold before the hold delay starts gesture typing instead of opening the popup. Once key repeat has started, movement no longer switches to gesture typing, which avoids emitting the same word twice.
+
+The repeat state is also available in the tray menu and the native menu as **Key Repeat**, and the values are stored in `~/.config/viboard/settings.conf`:
+
+```ini
+[DEFAULT]
+key_repeat_enabled = True
+key_repeat_interval_ms = 100
+hold_priority = alternatives
+alternatives_enabled = True
+modifier_single_action = oneshot
+modifier_double_action = panel
+modifier_long_action = locked
+```
+
+### Modifier Keys
+
+Modifier keys (Shift, Ctrl, Alt and Super, on both sides) use the same state model:
+
+- **One key** – the modifier applies to the next key event.
+- **Locked** – the modifier stays active until it is turned off.
+- **Direct** – the modifier key itself is emitted. **Emit once** sends it once and returns to off; **Emit locked** sends it on every tap and stays active.
+
+Three gestures are configurable in **Settings → Modifier keys**:
+
+| Gesture | Default | What it does |
+|---|---|---|
+| Single click | One key | Applies one key, lock, off or the options panel |
+| Double click | Options panel | Restores the state before the first click, then applies its action |
+| Long press | Locked | Applies one key, lock, off or the options panel |
+
+The options panel is a pinned popover. It opens when the gesture finishes (on release) and stays open until you click an option or click elsewhere. It contains:
+
+- **Off**
+- **1 key**
+- **Locked**
+- **Emit once**
+- **Emit locked**
+
+The Off, 1 key and Locked entries use icons; the direct entries use a send icon plus a label. On a theme without those icons, the panel falls back to text. Dismissing the panel without selecting an entry leaves the modifier unchanged.
+
+Applying **Locked** while the modifier is already locked turns it off. Applying **One key** while it is already one-shot also turns it off. This gives a direct way out without opening the panel; a quick double click still triggers the double-click action.
+
+Direct states are only available from the panel, so a normal click never emits the modifier key by accident. In the **Emit locked** state a single click keeps sending the modifier key itself. To leave it, set **Double click** or **Long press** to Off, Locked or Options panel, set **Single click** to Off, or choose Off in the picker.
+
+The double-click picker works even when **Show alternatives on long press** is disabled: that setting only controls the character alternatives for regular keys. A double click restores the state from before the first click, so it does not leave a stray one-key or locked state behind. The panel opens after the second release.
+
+The character-alternative popup for regular keys still uses hold-and-drag; the modifier options popover is click-based and remains open after release.
+
+Key repeat treats the entire hold as one logical event: one-key modifiers stay active across every repeat and are only consumed when the key is released. Locked and direct-locked modifiers stay active after release.
+
+The packaged Hungarian layouts now use a regular `Super_R` modifier instead of the old `Super_R_Press` helper key; the direct states provide the same function for every modifier.
 
 ### Automatic Layout Detection
 viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog (or tray menu). The app will:
@@ -291,7 +411,16 @@ meson test -C builddir
 
 ### Input does not work
 
-If viboard opens but pressing keys does not type anything, the `uinput` backend usually could not open `/dev/uinput`.
+If viboard opens but pressing keys does not type anything, the `uinput` backend usually could not open `/dev/uinput`. When the backend cannot start, viboard shows a non-dismissible warning bar above the keys with the reason and the fix.
+
+If the warning says `python-uinput is not installed`, the Python module was removed. This can happen when `apt autoremove` treats it as an orphaned dependency (for example after replacing the old `vboard` package). Reinstall it and mark it manual so it is not removed again:
+
+```bash
+sudo apt install python3-uinput
+sudo apt-mark manual python3-uinput
+```
+
+Then restart viboard.
 
 1. Check whether `uinput` exists and inspect its permissions:
 
