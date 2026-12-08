@@ -32,6 +32,7 @@ install_data(
     'viboard/alternatives.py',
     'viboard/app.py',
     'viboard/constants.py',
+    'viboard/context.py',
     'viboard/environment.py',
     'viboard/gesture.py',
     'viboard/gtk.py',

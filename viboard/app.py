@@ -66,7 +66,7 @@ class ViboardApplication(Gtk.Application):
         if self.window is None:
             return True
         if getattr(self.window, "auto_layout", False):
-            self.window._detect_and_apply_language()
+            self.window.language_detector._detect_and_apply_language()
         return True
 
     def do_shutdown(self):
@@ -210,14 +210,14 @@ class ViboardApplication(Gtk.Application):
     def on_gnome_input_sources_changed(self, settings, key):
         if self.window is None or not getattr(self.window, "auto_layout", False):
             return
-        self.window._detect_and_apply_language()
+        self.window.language_detector._detect_and_apply_language()
 
     def on_kde_layout_changed(
         self, connection, sender, path, interface, signal, parameters, user_data
     ):
         if self.window is None or not getattr(self.window, "auto_layout", False):
             return
-        self.window._detect_and_apply_language()
+        self.window.language_detector._detect_and_apply_language()
 
     def on_screensaver_active_changed(
         self, connection, sender, path, interface, signal, parameters, user_data
@@ -297,11 +297,13 @@ class ViboardApplication(Gtk.Application):
             keyboard_settings=keyboard_settings,
             panel_backend=self.panel_backend,
         )
-        window.connect("destroy", lambda w: w.save_settings())
+        window.connect(
+            "destroy", lambda w: w.settings_io.save_settings()
+        )
         window.connect("destroy", self.on_window_destroy)
         window.connect("configure-event", window.on_resize)
         if self.panel_backend is None:
-            self.panel_backend = window.panel_backend
+            self.panel_backend = window.panel_mode.panel_backend
         return window
 
     def get_or_create_normal_window(self, backend=None, keyboard_settings=None):
@@ -314,7 +316,7 @@ class ViboardApplication(Gtk.Application):
 
     def ensure_window(self):
         window = self.get_or_create_normal_window()
-        if not window.is_docked:
+        if not window.panel_mode.is_docked:
             if window.width > 0 and window.height > 0:
                 window.resize(window.width, window.height)
             if window.config_pos_x or window.config_pos_y:
@@ -327,13 +329,13 @@ class ViboardApplication(Gtk.Application):
             return
         window = self.get_or_create_normal_window()
         window.show_all()
-        if not window.is_docked:
+        if not window.panel_mode.is_docked:
             window.present()
-        window.request_keep_above()
-        if window.start_minimized and window.tray_icon is not None:
+        window.panel_mode.request_keep_above()
+        if window.start_minimized and window.tray.tray_icon is not None:
             window.hide()
-            window.update_active_tracking(False)
-        window.update_tray_menu()
+            window.panel_mode.update_active_tracking(False)
+        window.tray.update_tray_menu()
 
     def rebuild_normal_window(self):
         """Recreate the normal window so a placement change takes effect.
@@ -350,10 +352,10 @@ class ViboardApplication(Gtk.Application):
         if old is None or old.exiting:
             return
         was_visible = old.get_visible()
-        backend = old.backend
+        backend = old.input.backend
         keyboard_settings = old.keyboard_settings
-        old.save_settings()
-        old.clear_tray_icon()
+        old.settings_io.save_settings()
+        old.tray.clear_tray_icon()
 
         window = self.build_normal_window(
             backend=backend,
@@ -369,13 +371,13 @@ class ViboardApplication(Gtk.Application):
 
         # The old window's destroy handler stopped the tracker shared by the
         # backend; the new window must restart it.
-        window._active_tracking_started = False
-        window.update_active_tracking()
+        window.panel_mode._active_tracking_started = False
+        window.panel_mode.update_active_tracking()
         if was_visible and not self._screen_locked:
             self.show_normal_window()
         else:
             window.hide()
-        window.update_tray_menu()
+        window.tray.update_tray_menu()
 
     def show_lockscreen_overlay(self):
         if not self._screen_locked:
@@ -385,7 +387,7 @@ class ViboardApplication(Gtk.Application):
             self.lockscreen_window = VirtualKeyboard(
                 application=self,
                 role="lockscreen",
-                backend=state_window.backend,
+                backend=state_window.input.backend,
                 plasma_overlay=self.plasma_overlay,
                 on_lockscreen_close=self.on_lockscreen_close,
                 keyboard_settings=state_window.keyboard_settings,
@@ -394,7 +396,7 @@ class ViboardApplication(Gtk.Application):
                 "destroy", self.on_lockscreen_window_destroy
             )
         self.lockscreen_window.refresh_settings_ui()
-        self.lockscreen_window.place_at_bottom_full_width(
+        self.lockscreen_window.panel_mode.place_at_bottom_full_width(
             state_window.lockscreen_height
         )
         self.lockscreen_window.show_all()
@@ -403,13 +405,13 @@ class ViboardApplication(Gtk.Application):
     def hide_lockscreen_overlay(self):
         if self.lockscreen_window is not None:
             self.lockscreen_window.hide()
-            self.lockscreen_window.remove_css_provider()
+            self.lockscreen_window.theme.remove_css_provider()
 
     def on_lockscreen_close(self):
         if self.window is not None:
-            self.window.save_settings()
+            self.window.settings_io.save_settings()
             self.window.exiting = True
-            self.window.clear_tray_icon()
+            self.window.tray.clear_tray_icon()
             self.window.hide()
         lockscreen_window = self.lockscreen_window
         if lockscreen_window is not None:
@@ -508,7 +510,7 @@ class ViboardApplication(Gtk.Application):
             if self.window is None:
                 self.activate()
             else:
-                self.window.toggle_visibility()
+                self.window.tray.toggle_visibility()
             return 0
 
         if not args:

@@ -37,12 +37,12 @@ pos_y = 22
 def test_reads_all_settings(make_keyboard):
     keyboard = make_keyboard(FULL_CONFIG)
     assert keyboard.bg_color == "10,20,30"
-    assert keyboard.opacity == "0.75"
+    assert keyboard.theme.opacity == "0.75"
     assert keyboard.text_color == "black"
     assert keyboard.style_variant == "classic"
     assert keyboard.start_minimized is True
     assert keyboard.tray_icon_enabled is False
-    assert keyboard.text_prediction_enabled is False
+    assert keyboard.suggestions_ui.text_prediction_enabled is False
     assert keyboard.language == "en"
     assert keyboard.auto_layout is False
     assert keyboard.layout_lock is True
@@ -72,7 +72,7 @@ def test_missing_colour_options_keep_defaults_and_load_prefs(make_keyboard):
     )
     keyboard = make_keyboard(config)
     assert keyboard.bg_color == "0,0,0"
-    assert keyboard.opacity == "0.90"
+    assert keyboard.theme.opacity == "0.90"
     assert keyboard.language == "hu"
     assert keyboard.layout_preferences == {
         "hu": {"portrait": "hu", "landscape": "hu-full"}
@@ -87,7 +87,7 @@ def test_malformed_boolean_does_not_crash(make_keyboard):
         "auto_layout = False\n"
     )
     keyboard = make_keyboard(config)  # must not raise
-    assert isinstance(keyboard.gesture_enabled, bool)
+    assert isinstance(keyboard.input.gesture_enabled, bool)
 
 
 def test_save_settings_round_trip(make_keyboard, isolated_home):
@@ -105,7 +105,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard.modifier_long_press_delay_ms = 650
     keyboard.language = "hu"
     keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
-    keyboard.save_settings()
+    keyboard.settings_io.save_settings()
 
     parser = configparser.ConfigParser()
     parser.read(isolated_home / "settings.conf")
@@ -273,25 +273,25 @@ def test_window_local_settings_survive_shared_settings_rebuild(
     from viboard.panel import NoopPanelBackend
 
     normal = make_keyboard()
-    normal.opacity = "0.55"
-    normal.text_prediction_enabled = False
-    normal.gesture_enabled = False
-    normal.gesture_visual_feedback_enabled = False
+    normal.theme.opacity = "0.55"
+    normal.suggestions_ui.text_prediction_enabled = False
+    normal.input.gesture_enabled = False
+    normal.input.gesture_visual_feedback_enabled = False
     normal.width = 500
     normal.height = 400
     normal.pos_x = 11
     normal.pos_y = 22
-    normal.save_settings()
+    normal.settings_io.save_settings()
 
     rebuilt = window.VirtualKeyboard(
         keyboard_settings=normal.keyboard_settings,
         panel_backend=NoopPanelBackend(),
     )
     try:
-        assert rebuilt.opacity == "0.55"
-        assert rebuilt.text_prediction_enabled is False
-        assert rebuilt.gesture_enabled is False
-        assert rebuilt.gesture_visual_feedback_enabled is False
+        assert rebuilt.theme.opacity == "0.55"
+        assert rebuilt.suggestions_ui.text_prediction_enabled is False
+        assert rebuilt.input.gesture_enabled is False
+        assert rebuilt.input.gesture_visual_feedback_enabled is False
         assert rebuilt.width == 500
         assert rebuilt.height == 400
         assert (rebuilt.pos_x, rebuilt.pos_y) == (11, 22)
@@ -339,26 +339,26 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
 
 def test_lockscreen_overrides_do_not_touch_shared_settings(make_keyboard):
     normal = make_keyboard()
-    normal.opacity = "0.55"
-    normal.text_prediction_enabled = True
-    normal.gesture_enabled = True
-    normal.gesture_visual_feedback_enabled = True
+    normal.theme.opacity = "0.55"
+    normal.suggestions_ui.text_prediction_enabled = True
+    normal.input.gesture_enabled = True
+    normal.input.gesture_visual_feedback_enabled = True
 
     lockscreen = make_keyboard(
         role="lockscreen",
         keyboard_settings=normal.keyboard_settings,
     )
 
-    assert lockscreen.opacity == "1.00"
-    assert lockscreen.text_prediction_enabled is False
-    assert lockscreen.gesture_enabled is False
-    assert lockscreen.gesture_visual_feedback_enabled is False
+    assert lockscreen.theme.opacity == "1.00"
+    assert lockscreen.suggestions_ui.text_prediction_enabled is False
+    assert lockscreen.input.gesture_enabled is False
+    assert lockscreen.input.gesture_visual_feedback_enabled is False
 
     # The lock-screen overrides must stay local to that window.
-    assert normal.opacity == "0.55"
-    assert normal.text_prediction_enabled is True
-    assert normal.gesture_enabled is True
-    assert normal.gesture_visual_feedback_enabled is True
+    assert normal.theme.opacity == "0.55"
+    assert normal.suggestions_ui.text_prediction_enabled is True
+    assert normal.input.gesture_enabled is True
+    assert normal.input.gesture_visual_feedback_enabled is True
 
 
 def test_lockscreen_refreshes_layout_after_shared_language_change(make_keyboard):
@@ -369,8 +369,8 @@ def test_lockscreen_refreshes_layout_after_shared_language_change(make_keyboard)
     )
     assert lockscreen.language == "en"
 
-    normal.apply_language("hu")
+    normal.layouts.apply_language("hu")
     lockscreen.refresh_settings_ui()
 
     assert lockscreen.language == "hu"
-    assert lockscreen.keyboard_layout == normal.keyboard_layout
+    assert lockscreen.layouts.keyboard_layout == normal.layouts.keyboard_layout

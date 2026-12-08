@@ -4,7 +4,10 @@ from .constants import DEFAULT_KEYBOARD_LAYOUT
 from .gtk import Gio, GLib
 
 
-class LanguageDetectionMixin:
+from .context import ControllerBase
+
+
+class LanguageDetectionController(ControllerBase):
     """Detect the active system language and map it to a layout language."""
 
 
@@ -24,8 +27,8 @@ class LanguageDetectionMixin:
         return DEFAULT_KEYBOARD_LAYOUT
 
     def get_available_languages(self):
-        languages = set(getattr(self, "language_metadata", {}))
-        for layout_key, metadata in self.keyboard_layouts.items():
+        languages = set(self.host.layouts.language_metadata)
+        for layout_key, metadata in self.host.layouts.keyboard_layouts.items():
             languages.add(metadata.get("language", layout_key))
         return sorted(languages)
 
@@ -39,7 +42,7 @@ class LanguageDetectionMixin:
             return candidate
 
         for language in available:
-            metadata = getattr(self, "language_metadata", {}).get(language, {})
+            metadata = self.host.layouts.language_metadata.get(language, {})
             codes = [
                 str(code).lower()
                 for code in metadata.get("system_codes", [])
@@ -125,10 +128,10 @@ class LanguageDetectionMixin:
         self.update_detection_label(detected)
         target = self.resolve_detected_language(detected)
         if target is None:
-            target = self.normalize_language(self.language)
-        if target != self.language:
-            self.apply_language(target)
-        self.refresh_settings_comboboxes()
+            target = self.normalize_language(self.host.language)
+        if target != self.host.language:
+            self.host.layouts.apply_language(target)
+        self.host.settings_ui.refresh_settings_comboboxes()
 
     def detect_system_language_async(self, callback):
         """Detect the current system language without blocking the main loop.
@@ -237,6 +240,7 @@ class LanguageDetectionMixin:
             pass
         return None
 
+    @staticmethod
     def _map_detected_language(detected):
         if not detected:
             return None
@@ -244,7 +248,7 @@ class LanguageDetectionMixin:
         return layout_map.get(detected, detected)
 
     def update_detection_label(self, detected: str | None):
-        label = getattr(self, "detection_label", None)
+        label = getattr(self.host.settings_ui, "detection_label", None)
         if label is not None:
             if detected:
                 label.set_text(f"Detected: {detected}")

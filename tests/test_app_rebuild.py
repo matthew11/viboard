@@ -11,6 +11,9 @@ class FakeOldWindow:
     def __init__(self, events, app):
         self.events = events
         self.app = app
+        self.settings_io = self
+        self.tray = self
+        self.input = self
 
     def get_visible(self):
         return False
@@ -33,6 +36,8 @@ class FakeNewWindow:
     def __init__(self, events):
         self.events = events
         self._active_tracking_started = True
+        self.panel_mode = self
+        self.tray = self
 
     def update_active_tracking(self):
         self.events.append("track")

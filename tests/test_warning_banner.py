@@ -106,7 +106,7 @@ def test_keyboard_converts_backend_failure_to_a_warning(make_keyboard, monkeypat
 
     keyboard = make_keyboard()
 
-    assert keyboard.backend.available is False
+    assert keyboard.input.backend.available is False
     assert keyboard.warning_banner.is_showing()
     assert "python-uinput" in keyboard.warning_banner.message_label.get_text()
 

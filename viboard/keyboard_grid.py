@@ -11,9 +11,25 @@ from .gtk import Gdk, GLib, Gtk
 from .widgets import ShrinkableLabel
 
 
-class KeyboardGridMixin:
+from .context import ControllerBase
+
+
+class KeyboardGridController(ControllerBase):
     """Builds and sizes the key grid and its labels."""
 
+    def __init__(self, host):
+        super().__init__(host)
+        self.grid = None
+        self.grid_overlay = None
+        self.key_buttons = {}
+        self.key_parts = {}
+        self.key_label_cache = {}
+        self.modifier_buttons = {}
+        self.key_font_size = host.BASE_KEY_FONT_SIZE
+        self._key_font_update_pending = False
+        self._fit_update_pending = False
+        self._fit_retry_count = 0
+        self._sync_label_fit_pending = False
 
     def rebuild_keyboard_grid(self):
         self.grid.set_row_homogeneous(True)
@@ -27,11 +43,11 @@ class KeyboardGridMixin:
         self.key_label_cache = {}
         self.modifier_buttons = {}
 
-        if self.current_layout_error is not None:
+        if self.host.layouts.current_layout_error is not None:
             self.grid.set_row_homogeneous(False)
             self.grid.set_column_homogeneous(False)
 
-            error = self.current_layout_error
+            error = self.host.layouts.current_layout_error
             message = Gtk.Label()
             err_msg = error.get('error', 'Unknown')
             err_path = error.get('path', 'Unknown')
@@ -48,40 +64,40 @@ class KeyboardGridMixin:
         self.create_keys(self.grid)
 
         self.grid.show_all()
-        self.update_suggestion_bar_scale()
+        self.host.suggestions_ui.update_suggestion_bar_scale()
         return True
 
     def on_grid_size_allocate(self, widget, allocation):
-        if self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-            self.gesture_controller.queue_overlay_draw()
+        if self.host.input.gesture_controller is not None:
+            self.host.input.gesture_controller.refresh_layout_cache()
+            self.host.input.gesture_controller.queue_overlay_draw()
         self.update_key_font_scale()
-        self.update_suggestion_bar_scale()
+        self.host.suggestions_ui.update_suggestion_bar_scale()
         self.schedule_fit_labels()
-        self.refresh_orientation()
+        self.host.layouts.refresh_orientation()
         if (
-            self.alternatives_popup is not None
-            and self.alternatives_popup.grid.get_visible()
+            self.host.input.alternatives_popup is not None
+            and self.host.input.alternatives_popup.grid.get_visible()
         ):
-            self.alternatives_popup.refresh()
+            self.host.input.alternatives_popup.refresh()
 
     def get_layout_scale(self):
-        if getattr(self, "current_layout_error", None) is not None:
+        if getattr(self.host.layouts, "current_layout_error", None) is not None:
             return 1.0
 
-        width, height = self.get_size()
+        width, height = self.host.get_size()
         if width <= 1 or height <= 1:
             return 1.0
         scale = max(
             1.0,
-            min(width / self.BASE_WINDOW_WIDTH, height / self.BASE_WINDOW_HEIGHT),
+            min(width / self.host.BASE_WINDOW_WIDTH, height / self.host.BASE_WINDOW_HEIGHT),
         )
         return min(scale, 2.0)
 
     def update_key_font_scale(self):
         font_size = max(
-            self.BASE_KEY_FONT_SIZE,
-            int(round(self.BASE_KEY_FONT_SIZE * self.get_layout_scale())),
+            self.host.BASE_KEY_FONT_SIZE,
+            int(round(self.host.BASE_KEY_FONT_SIZE * self.get_layout_scale())),
         )
         if font_size == self.key_font_size:
             return
@@ -292,7 +308,7 @@ class KeyboardGridMixin:
         if not shifted and not altgr:
             label = ShrinkableLabel()
             label.set_label_text(label_def)
-            self.make_shrinkable(label)
+            self.host.make_shrinkable(label)
             label.show()
             return label
 
@@ -309,7 +325,7 @@ class KeyboardGridMixin:
 
         def add_secondary(text, valign, role):
             label = ShrinkableLabel(
-                font_scale=self.SECONDARY_KEY_FONT_SCALE,
+                font_scale=self.host.SECONDARY_KEY_FONT_SCALE,
                 min_fit_scale=0.0,
             )
             label.set_label_text(text)
@@ -333,13 +349,13 @@ class KeyboardGridMixin:
         if altgr:
             add_secondary(altgr, Gtk.Align.END, "altgr")
 
-        self.make_shrinkable(overlay)
+        self.host.make_shrinkable(overlay)
         overlay.show_all()
         return overlay
 
     def get_key_metrics(self, key_event):
-        widths = {**KEY_WIDTHS, **self.get_layout_config().get("key_widths", {})}
-        heights = self.get_layout_config().get("key_heights", {})
+        widths = {**KEY_WIDTHS, **self.host.layouts.get_layout_config().get("key_widths", {})}
+        heights = self.host.layouts.get_layout_config().get("key_heights", {})
         if key_event.isspace():
             width = widths.get(key_event, max(2, len(key_event)))
         else:
@@ -349,8 +365,8 @@ class KeyboardGridMixin:
     def get_key_placements(self):
         occupied = set()
         placements = []
-        shapes_config = self.get_layout_config().get("key_shapes") or {}
-        for row_index, keys in enumerate(self.get_active_key_rows()):
+        shapes_config = self.host.layouts.get_layout_config().get("key_shapes") or {}
+        for row_index, keys in enumerate(self.host.layouts.get_active_key_rows()):
             col = 0
             for key_event in keys:
                 width, height = self.get_key_metrics(key_event)
@@ -427,23 +443,23 @@ class KeyboardGridMixin:
             else:
                 label_spec = (" ", None, None)
             button.add(self._create_button_label(*label_spec))
-            self.make_shrinkable(button)
+            self.host.make_shrinkable(button)
             button.add_events(
                 Gdk.EventMask.BUTTON_PRESS_MASK
                 | Gdk.EventMask.BUTTON_RELEASE_MASK
                 | Gdk.EventMask.POINTER_MOTION_MASK
             )
-            button.connect("button-press-event", self.on_key_button_press_event, key_event)
-            button.connect("motion-notify-event", self.on_key_button_motion_event, key_event)
-            button.connect("button-release-event", self.on_key_button_release_event, key_event)
-            button.connect("clicked", self.on_key_button_clicked, key_event)
+            button.connect("button-press-event", self.host.input.on_key_button_press_event, key_event)
+            button.connect("motion-notify-event", self.host.input.on_key_button_motion_event, key_event)
+            button.connect("button-release-event", self.host.input.on_key_button_release_event, key_event)
+            button.connect("clicked", self.host.input.on_key_button_clicked, key_event)
             self.key_parts.setdefault(key_event, []).append(button)
             if placement["primary"]:
                 self.key_buttons[key_event] = button
                 self.key_label_cache[key_event] = label_spec
-            if key_event in self.modifiers and placement["primary"]:
+            if key_event in self.host.input.modifiers and placement["primary"]:
                 self.modifier_buttons[key_event] = button
-                self._update_modifier_button(key_event)
+                self.host.input._update_modifier_button(key_event)
             style_context = button.get_style_context()
             for edge, joined in placement["joins"].items():
                 if joined:
@@ -457,7 +473,7 @@ class KeyboardGridMixin:
             )
 
     def get_button_label(self, key_event):
-        key_labels = self.get_active_key_labels()
+        key_labels = self.host.layouts.get_active_key_labels()
 
         if key_event == "CapsLock":
             return key_labels.get("CapsLock", "Caps")
@@ -465,19 +481,19 @@ class KeyboardGridMixin:
         if key_event in MODIFIER_KEYS:
             return key_labels.get(key_event, key_event[:-2])
 
-        shifted_map = self.get_active_shifted_map()
-        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
+        shifted_map = self.host.layouts.get_active_shifted_map()
+        shift_active = self.host.input.modifiers["Shift_L"] or self.host.input.modifiers["Shift_R"]
         key_label = key_labels.get(key_event, key_event)
-        altgr_active = self.modifiers["Alt_R"]
+        altgr_active = self.host.input.modifiers["Alt_R"]
 
         if altgr_active:
-            if shift_active and key_event in self.altgr_shift_map:
-                return self.altgr_shift_map[key_event]
-            if key_event in self.altgr_map:
-                return self.altgr_map[key_event]
+            if shift_active and key_event in self.host.layouts.altgr_shift_map:
+                return self.host.layouts.altgr_shift_map[key_event]
+            if key_event in self.host.layouts.altgr_map:
+                return self.host.layouts.altgr_map[key_event]
 
         if len(key_label) == 1 and key_label.isalpha():
-            uppercase_active = shift_active != self.caps_lock_active
+            uppercase_active = shift_active != self.host.input.caps_lock_active
             return key_label.upper() if uppercase_active else key_label.lower()
 
         if shift_active and key_event in shifted_map:
@@ -491,8 +507,8 @@ class KeyboardGridMixin:
         if key_event in MODIFIER_KEYS or key_event == "CapsLock":
             return primary, None, None
 
-        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
-        altgr_active = self.modifiers["Alt_R"]
+        shift_active = self.host.input.modifiers["Shift_L"] or self.host.input.modifiers["Shift_R"]
+        altgr_active = self.host.input.modifiers["Alt_R"]
         if shift_active or altgr_active:
             # With a character modifier held down the key only shows the
             # character it will actually emit.
@@ -505,11 +521,11 @@ class KeyboardGridMixin:
         )
 
     def get_button_shifted_label(self, key_event, primary):
-        mode = self.show_shifted_values
+        mode = self.host.show_shifted_values
         if mode == SHIFTED_VALUES_OFF:
             return None
 
-        shifted = self.get_active_shifted_map().get(key_event)
+        shifted = self.host.layouts.get_active_shifted_map().get(key_event)
         if not shifted or shifted == primary:
             return None
         if mode == SHIFTED_VALUES_NON_LETTERS and shifted.isalpha():
@@ -517,10 +533,10 @@ class KeyboardGridMixin:
         return shifted
 
     def get_button_altgr_label(self, key_event, primary):
-        if not self.show_altgr_values:
+        if not self.host.show_altgr_values:
             return None
 
-        altgr = self.altgr_map.get(key_event)
+        altgr = self.host.layouts.altgr_map.get(key_event)
         if not altgr or altgr == primary:
             return None
         return altgr
@@ -544,25 +560,25 @@ class KeyboardGridMixin:
 
     def set_show_altgr_values(self, enabled, sync_controls=True):
         enabled = bool(enabled)
-        if enabled == self.show_altgr_values:
+        if enabled == self.host.show_altgr_values:
             return
 
-        self.show_altgr_values = enabled
+        self.host.show_altgr_values = enabled
         if sync_controls:
-            self.sync_display_controls()
+            self.host.settings_ui.sync_display_controls()
         self.update_key_labels()
-        self.save_settings()
+        self.host.settings_io.save_settings()
 
     def set_show_shifted_values(self, mode, sync_controls=True):
         mode = self.normalize_shifted_values_mode(mode)
-        if mode == self.show_shifted_values:
+        if mode == self.host.show_shifted_values:
             return
 
-        self.show_shifted_values = mode
+        self.host.show_shifted_values = mode
         if sync_controls:
-            self.sync_display_controls()
+            self.host.settings_ui.sync_display_controls()
         self.update_key_labels()
-        self.save_settings()
+        self.host.settings_io.save_settings()
 
     def normalize_shifted_values_mode(self, mode):
         value = str(mode).strip().lower().replace("-", "_")

@@ -191,13 +191,13 @@ class StatusNotifierTrayIcon:
         invocation,
     ):
         if method_name == "Activate":
-            GLib.idle_add(self.window.on_tray_activate, None)
+            GLib.idle_add(self.window.tray.on_tray_activate, None)
             invocation.return_value(None)
             return
 
         if method_name == "ContextMenu":
             x, y = parameters.unpack()
-            GLib.idle_add(self.window.popup_tray_menu_at_coordinates, x, y)
+            GLib.idle_add(self.window.tray.popup_tray_menu_at_coordinates, x, y)
             invocation.return_value(None)
             return
 
@@ -226,7 +226,7 @@ class StatusNotifierTrayIcon:
         return self._icon_pixmap
 
     def _build_icon_pixmap(self):
-        pixbuf = self.window.get_app_icon_pixbuf()
+        pixbuf = self.window.tray.get_app_icon_pixbuf()
         if pixbuf is None:
             return []
 
@@ -381,7 +381,7 @@ class StatusNotifierTrayIcon:
                 {
                     "label": "Text Prediction",
                     "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.text_prediction_enabled),
+                    "toggle-state": int(self.window.suggestions_ui.text_prediction_enabled),
                 },
             ),
             (13, {"label": "Settings"}),
@@ -434,7 +434,7 @@ class StatusNotifierTrayIcon:
                 break
         else:
             for index, (layout_key, layout_label) in enumerate(
-                self.window.get_tray_layout_choices()
+                self.window.tray.get_tray_layout_choices()
             ):
                 if self.layout_item_id(index) == item_id:
                     properties.update(
@@ -442,7 +442,7 @@ class StatusNotifierTrayIcon:
                             "label": layout_label,
                             "toggle-type": "radio",
                             "toggle-state": int(
-                                layout_key == self.window.keyboard_layout
+                                layout_key == self.window.layouts.keyboard_layout
                             ),
                         }
                     )
@@ -471,7 +471,7 @@ class StatusNotifierTrayIcon:
             children = [
                 self.menu_layout_item(self.layout_item_id(index))
                 for index, _choice in enumerate(
-                    self.window.get_tray_layout_choices()
+                    self.window.tray.get_tray_layout_choices()
                 )
             ]
             return (parent_id, self.get_menu_properties(parent_id), children)
@@ -498,19 +498,19 @@ class StatusNotifierTrayIcon:
             return
 
         actions = {
-            1: lambda: self.window.on_tray_activate(None),
-            2: lambda: self.window.set_text_prediction_enabled(
-                not self.window.text_prediction_enabled
+            1: lambda: self.window.tray.on_tray_activate(None),
+            2: lambda: self.window.suggestions_ui.set_text_prediction_enabled(
+                not self.window.suggestions_ui.text_prediction_enabled
             ),
-            8: lambda: self.window.on_tray_about(None),
-            9: lambda: self.window.on_tray_quit(None),
-            10: lambda: self.window.on_report_bugs(None),
-            11: lambda: self.window.on_tray_homepage(None),
-            12: lambda: self.window.set_layout_lock(
+            8: lambda: self.window.tray.on_tray_about(None),
+            9: lambda: self.window.tray.on_tray_quit(None),
+            10: lambda: self.window.tray.on_report_bugs(None),
+            11: lambda: self.window.tray.on_tray_homepage(None),
+            12: lambda: self.window.header_ui.set_layout_lock(
                 not self.window.layout_lock
             ),
-            13: lambda: self.window.open_settings_dialog(None),
-            14: lambda: self.window.set_key_repeat_enabled(
+            13: lambda: self.window.settings_ui.open_settings_dialog(None),
+            14: lambda: self.window.header_ui.set_key_repeat_enabled(
                 not self.window.key_repeat_enabled
             ),
         }
@@ -519,10 +519,10 @@ class StatusNotifierTrayIcon:
             return
 
         layout_index = item_id - self.MENU_LAYOUT_ID_OFFSET
-        layout_choices = self.window.get_tray_layout_choices()
+        layout_choices = self.window.tray.get_tray_layout_choices()
         if 0 <= layout_index < len(layout_choices):
             layout_key = layout_choices[layout_index][0]
-            GLib.idle_add(self.window.set_keyboard_layout, layout_key)
+            GLib.idle_add(self.window.layouts.set_keyboard_layout, layout_key)
 
     def emit_menu_updated(self):
         if self.menu_registration_id is None:
@@ -562,14 +562,14 @@ class StatusNotifierTrayIcon:
                 )
             )
         for index, (layout_key, _label) in enumerate(
-            self.window.get_tray_layout_choices()
+            self.window.tray.get_tray_layout_choices()
         ):
             updates.append(
                 (
                     self.layout_item_id(index),
                     {
                         "toggle-state": GLib.Variant(
-                            "i", int(layout_key == self.window.keyboard_layout)
+                            "i", int(layout_key == self.window.layouts.keyboard_layout)
                         )
                     },
                 )

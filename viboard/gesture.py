@@ -308,7 +308,7 @@ class GestureTypingController:
     def __init__(self, keyboard, grid_overlay):
         self.keyboard = keyboard
         self.grid_overlay = grid_overlay
-        self.decoder = GestureDecoder(keyboard.suggestion_engine)
+        self.decoder = GestureDecoder(keyboard.suggestions_ui.suggestion_engine)
         self.active_gesture = None
         self.visible_gesture_points = []
         self.gesture_key_centers = {}
@@ -320,7 +320,7 @@ class GestureTypingController:
         self.gesture_committed_text = ""
         self.auto_space_pending = False
         self.visual_feedback_enabled = bool(
-            keyboard.gesture_visual_feedback_enabled
+            keyboard.input.gesture_visual_feedback_enabled
         )
         self.gesture_overlay = self.build_overlay()
 
@@ -400,7 +400,7 @@ class GestureTypingController:
         gesture_key_rects = {}
         key_sizes = []
 
-        for key_event, button in self.keyboard.key_buttons.items():
+        for key_event, button in self.keyboard.grid_ui.key_buttons.items():
             gesture_char = key_event_to_gesture_char(key_event)
             if gesture_char is None:
                 continue
@@ -565,8 +565,8 @@ class GestureTypingController:
             text_to_emit = f" {committed_text}"
 
         self.keyboard.emit_text(text_to_emit)
-        self.keyboard.current_word = committed_text
-        self.keyboard.suggestion_override = formatted_suggestions
+        self.keyboard.suggestions_ui.current_word = committed_text
+        self.keyboard.suggestions_ui.suggestion_override = formatted_suggestions
         self.gesture_committed_text = committed_text
         self.auto_space_pending = True
         self.keyboard.update_suggestions()
@@ -581,7 +581,7 @@ class GestureTypingController:
         )
 
     def apply_word_case(self, word):
-        if self.keyboard.modifiers["Shift_L"] or self.keyboard.modifiers["Shift_R"]:
+        if self.keyboard.input.modifiers["Shift_L"] or self.keyboard.input.modifiers["Shift_R"]:
             return word[:1].upper() + word[1:]
         return word
 
@@ -593,18 +593,18 @@ class GestureTypingController:
         if suggestion == self.gesture_committed_text:
             return True
 
-        empty_modifiers = {modifier: False for modifier in self.keyboard.modifiers}
+        empty_modifiers = {modifier: False for modifier in self.keyboard.input.modifiers}
         for _ in self.gesture_committed_text:
-            self.keyboard.backend.emit_key("Backspace", empty_modifiers)
+            self.keyboard.input.backend.emit_key("Backspace", empty_modifiers)
 
         self.keyboard.emit_text(suggestion)
-        self.keyboard.current_word = suggestion
+        self.keyboard.suggestions_ui.current_word = suggestion
         self.gesture_committed_text = suggestion
-        if self.keyboard.suggestion_override is not None:
+        if self.keyboard.suggestions_ui.suggestion_override is not None:
             remaining = [
-                word for word in self.keyboard.suggestion_override if word != suggestion
+                word for word in self.keyboard.suggestions_ui.suggestion_override if word != suggestion
             ]
-            self.keyboard.suggestion_override = [suggestion] + remaining
+            self.keyboard.suggestions_ui.suggestion_override = [suggestion] + remaining
         self.keyboard.update_suggestions()
         return True
 

@@ -91,7 +91,7 @@ class AlternativesPopup:
 
         cell_width, cell_height = self._get_cell_size(self.key_widget)
         max_columns = self._get_max_columns(cell_width)
-        font_size = self.keyboard.key_font_size
+        font_size = self.keyboard.grid_ui.key_font_size
         if (
             cell_width == self.cell_width
             and cell_height == self.cell_height
@@ -248,7 +248,7 @@ class AlternativesPopup:
             self.grid.attach(cell, column, row, 1, 1)
             self.cells.append(cell)
 
-        self._font_size = self.keyboard.key_font_size
+        self._font_size = self.keyboard.grid_ui.key_font_size
         self._show_grid()
         # GtkOverlay does not re-run allocation for newly added overlay
         # children until something asks it to; force it so the popup grid and
@@ -387,10 +387,10 @@ class AlternativesPopup:
         self._set_label_font(label, 0.5)
 
     def _option_font_size(self):
-        return max(11, int(round(self.keyboard.key_font_size * 0.5)))
+        return max(11, int(round(self.keyboard.grid_ui.key_font_size * 0.5)))
 
     def _set_label_font(self, label, factor):
-        font_size = max(11, int(round(self.keyboard.key_font_size * factor)))
+        font_size = max(11, int(round(self.keyboard.grid_ui.key_font_size * factor)))
         context = label.get_pango_context()
         font = context.get_font_description()
         font = font.copy() if font is not None else Pango.FontDescription()

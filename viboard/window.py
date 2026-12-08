@@ -4,7 +4,6 @@ import os
 from .constants import (
     APP_DISPLAY_NAME,
     COLOR_CHOICES,
-    DEFAULT_KEYBOARD_LAYOUT,
     HOLD_ACTION_ALTERNATIVES,
     HOLD_ACTION_REPEAT,
     HOLD_PRIORITY_ALTERNATIVES,
@@ -18,12 +17,9 @@ from .constants import (
     MODIFIER_DIRECT_LOCKED,
     MODIFIER_DOUBLE_CLICK_FALLBACK_MS,
     MODIFIER_GESTURE_DEFAULTS,
-    MODIFIER_KEYS,
     MODIFIER_LOCKED,
     MODIFIER_OFF,
     MODIFIER_ONESHOT,
-    MODIFIER_STATES,
-    ORIENTATION_PORTRAIT,
     SHIFTED_VALUES_ALL,
     SHIFTED_VALUES_NON_LETTERS,
     SHIFTED_VALUES_OFF,
@@ -34,30 +30,24 @@ from .input_backends import (
     NullInputBackend,
     UInputBackend,
 )
-from .header_bar import HeaderMixin
+from .header_bar import HeaderController
 from .header_layout import parse_header_layout
-from .keyboard_grid import KeyboardGridMixin
-from .keyboard_input import KeyboardInputMixin
-from .language_detection import LanguageDetectionMixin
-from .layout_controller import LayoutControllerMixin
-from .layouts import (
-    discover_language_metadata,
-    discover_layouts,
-    get_layout_choices,
-)
+from .keyboard_grid import KeyboardGridController
+from .keyboard_input import KeyboardInputController
+from .language_detection import LanguageDetectionController
+from .layout_controller import LayoutController
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
     DOCK_MONITOR_BUILT_IN,
     WINDOW_MODE_FLOATING,
 )
-from .panel_mode import PanelModeMixin
+from .panel_mode import PanelModeController
 from .settings import KeyboardSettings, shared_setting
-from .settings_dialog import SettingsDialogMixin
-from .settings_io import SettingsMixin
-from .suggestion_bar import SuggestionMixin
-from .suggestions import HunspellSuggestionEngine
-from .theme import ThemeMixin
-from .tray import TrayMixin
+from .settings_dialog import SettingsDialogController
+from .settings_io import SettingsIOController
+from .suggestion_bar import SuggestionBarController
+from .theme import ThemeController
+from .tray import TrayController
 from .tray_icon import StatusNotifierTrayIcon
 from .warning_banner import WarningBanner
 from .widgets import ShrinkableLabel
@@ -67,20 +57,7 @@ from .widgets import ShrinkableLabel
 
 
 
-class VirtualKeyboard(
-    TrayMixin,
-    ThemeMixin,
-    SettingsMixin,
-    PanelModeMixin,
-    HeaderMixin,
-    SettingsDialogMixin,
-    SuggestionMixin,
-    LanguageDetectionMixin,
-    LayoutControllerMixin,
-    KeyboardGridMixin,
-    KeyboardInputMixin,
-    Gtk.Window,
-):
+class VirtualKeyboard(Gtk.Window):
     BASE_KEY_HEIGHT = 52
     BASE_KEY_FONT_SIZE = 30
     SECONDARY_KEY_FONT_SCALE = 0.7
@@ -160,15 +137,25 @@ class VirtualKeyboard(
         self.lockscreen_mode = role == "lockscreen"
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
-        self.panel_backend = panel_backend
-        self.is_docked = False
-        self.dock_edge = None
-        self.current_output_name = None
-        self._content_header = False
-        self._active_tracking_started = False
-        self._monitors_signal_id = None
-        self._placement_snapshot = None
-        self._dock_warning_shown = False
+        self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
+        self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.conf")
+
+        # Feature controllers. They own their feature state and use this window
+        # only for shared preferences, geometry and GTK lifecycle access.
+        self.theme = ThemeController(self)
+        self.settings_io = SettingsIOController(self)
+        self.tray = TrayController(self)
+        self.panel_mode = PanelModeController(
+            self, panel_backend=panel_backend
+        )
+        self.header_ui = HeaderController(self)
+        self.settings_ui = SettingsDialogController(self)
+        self.suggestions_ui = SuggestionBarController(self)
+        self.language_detector = LanguageDetectionController(self)
+        self.layouts = LayoutController(self)
+        self.grid_ui = KeyboardGridController(self)
+        self.input = KeyboardInputController(self)
+
         self.set_border_width(0)
         self.set_resizable(True)
         self.set_keep_above(True)
@@ -189,11 +176,9 @@ class VirtualKeyboard(
 
         self.connect("delete-event", self.on_delete_event)
         self.connect("destroy", self.on_destroy)
-        self.connect("map-event", self.on_map_keep_above)
-        self.connect("window-state-event", self.on_window_state_changed)
-        self.connect("configure-event", self.on_configure_event_orientation)
-        self._keep_above_retries = 0
-        self._keep_above_timer_id = None
+        self.connect("map-event", self.panel_mode.on_map_keep_above)
+        self.connect("window-state-event", self.panel_mode.on_window_state_changed)
+        self.connect("configure-event", self.layouts.on_configure_event_orientation)
         self.width = 0
         self.height = 0
         self.pos_x = 0
@@ -202,69 +187,15 @@ class VirtualKeyboard(
         self.config_pos_y = 0
         self.set_position(Gtk.WindowPosition.NONE)
 
-        self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
-        self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.conf")
         self.keyboard_settings = keyboard_settings or KeyboardSettings()
         self.config = self.keyboard_settings.config
-        self.keyboard_layouts = discover_layouts(
-            os.path.join(self.CONFIG_DIR, "languages")
-        )
-        self.language_metadata = discover_language_metadata(
-            os.path.join(self.CONFIG_DIR, "languages")
-        )
-        self.keyboard_layout_choices = get_layout_choices(self.keyboard_layouts)
 
-        # Window-local state.  The lock-screen overrides (opacity, text
-        # prediction and swipe typing) live here so they never modify the
-        # shared user preference.
-        self.opacity = "0.90"
-        self.text_prediction_enabled = True
-        self.gesture_enabled = True
-        self.gesture_visual_feedback_enabled = True
-        self.key_alternatives = {}
-        self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
-        self.layout_variant = "default"
-        self.current_orientation = ORIENTATION_PORTRAIT
-        self._syncing_layout_items = False
-        self.language_combo = None
-        self.portrait_layout_combo = None
-        self.landscape_layout_combo = None
-        self.detection_label = None
-        self.lock_button = None
-        self._lock_press_active = False
-        self.key_repeat_button = None
-        self._key_repeat_press_active = False
-        self._repeat_key_event = None
-        self._press_widget = None
-        self._press_key_event = None
-        self._press_anchor = None
-        self._press_state = None
-        self._press_hold_action = None
-        self._press_can_gesture = False
-        self._press_primary_emitted = False
-        self._press_modifier_reset_pending = False
-        self._modifier_press_key = None
-        self._modifier_press_widget = None
-        self._modifier_delay_source = None
-        self._modifier_long_press_triggered = False
-        self._modifier_double_press = False
-        self._modifier_double_key = None
-        self.alternatives_popup = None
-        # The attribute name predates the move from Gtk.Popover to an in-window
-        # panel. It is set lazily on first use; the panel widget itself is
-        # created before the window is mapped.
-        self.modifier_options_popover = None
-        self._modifier_options_panel = None
         self.warning_banner = None
-        self.layout_selector = None
-        self._active_layout_config = None
-        self.current_layout_error = None
         if keyboard_settings is None:
             self.bg_color = "0,0,0"
             self.text_color = "white"
             self.style_variant = "onboard"
             self.start_minimized = False
-            self.layout_lock = False
             self.tray_icon_enabled = True
             self.key_repeat_enabled = True
             self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
@@ -276,140 +207,61 @@ class VirtualKeyboard(
             self.header_layout = ""
             self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
             self.alternatives_enabled = True
-            self.show_altgr_values = False
-            self.show_shifted_values = SHIFTED_VALUES_OFF
-            self.language = "en"
-            self.auto_layout = True
-            self.layout_preferences = {}
             self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
             self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
             self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
             self.modifier_long_press_delay_ms = (
                 self.MODIFIER_LONG_PRESS_DEFAULT_MS
             )
-            self.read_settings()
+            self.settings_io.read_settings()
         else:
             # A rebuilt or lock-screen window shares the live settings bag but
             # still needs its own local state (opacity, gesture flags, size and
             # position) from the already loaded configuration.
             try:
-                self.read_window_local_settings()
+                self.settings_io.read_window_local_settings()
             except (configparser.Error, ValueError) as exc:
                 print(
                     "Warning: Could not read local window settings "
                     f"({exc}). Using default values."
                 )
-        self._header_layouts = parse_header_layout(
+        self.header_ui._header_layouts = parse_header_layout(
             getattr(self, "header_layout", "")
         )
-        self.current_orientation = self.get_screen_orientation()
-        self.keyboard_layout = self.resolve_layout_for_orientation(
-            self.language, self.current_orientation
+        self.layouts.current_orientation = self.layouts.get_screen_orientation()
+        self.layouts.keyboard_layout = self.layouts.resolve_layout_for_orientation(
+            self.language, self.layouts.current_orientation
         )
-        self.layout_variant = self.keyboard_layouts[self.keyboard_layout].get(
+        self.layouts.layout_variant = self.layouts.keyboard_layouts[self.layouts.keyboard_layout].get(
             "variant", "default"
         )
         if self.lockscreen_mode:
-            self.opacity = "1.00"
-            self.text_prediction_enabled = False
-            self.gesture_enabled = False
-            self.gesture_visual_feedback_enabled = False
+            self.theme.opacity = "1.00"
+            self.suggestions_ui.text_prediction_enabled = False
+            self.input.gesture_enabled = False
+            self.input.gesture_visual_feedback_enabled = False
 
-        self.modifiers = {mod_key: False for mod_key in MODIFIER_KEYS}
-        self.modifier_states = {
-            mod_key: MODIFIER_OFF for mod_key in MODIFIER_KEYS
-        }
-        self._modifier_last_single = {}
         self.color_map = dict(COLOR_CHOICES)
         if self.width != 0:
             self.set_default_size(self.width, self.height)
 
-        if self.lockscreen_mode:
-            self.header = None
-        else:
-            self.header = Gtk.HeaderBar()
-            self.header.set_title(APP_DISPLAY_NAME)
-            self.header.set_show_close_button(True)
-        self.key_buttons = {}
-        self.key_parts = {}
-        self.key_label_cache = {}
-        self.modifier_buttons = {}
-        self.current_word = ""
-        self.suggestion_engine = HunspellSuggestionEngine()
-        self.suggestion_buttons = []
-        self.suggestion_override = None
-        self.color_combobox = None
-        self.tray_icon = None
-        self.tray_menu = None
-        self.tray_toggle_item = None
-        self.tray_prediction_item = None
-        self.tray_start_minimized_item = None
-        self.tray_lock_item = None
-        self.tray_key_repeat_item = None
-        self.tray_layout_item = None
-        self.tray_layout_menu = None
-        self.tray_layout_items = {}
-        self.settings_dialog = None
-        self.settings_gesture_check = None
-        self.settings_visual_feedback_check = None
-        self.settings_tray_icon_check = None
-        self.settings_start_minimized_check = None
-        self.settings_hold_priority_buttons = {}
-        self.settings_key_repeat_check = None
-        self.settings_alternatives_check = None
-        self.settings_altgr_values_check = None
-        self.settings_shifted_values_combo = None
-        self.settings_key_repeat_interval = None
-        self.settings_lockscreen_height = None
-        self.settings_window_mode_combo = None
-        self.settings_dock_height = None
-        self.settings_dock_monitor_combo = None
-        self.settings_modifier_action_combos = {}
-        self.settings_modifier_long_press_delay = None
-        self.settings_notebook = None
-        self.settings_layout_lock_check = None
-        self.settings_opacity_scale = None
-        self.kwin_rule_button = None
-        self.css_provider = Gtk.CssProvider()
-        self.css_screen = None
-        self._css_provider_registered = False
-        self._last_suggestion_scale = None
-        self.caps_lock_active = False
-        self._syncing_tray_items = False
-        self._syncing_tray_icon_controls = False
-        self._syncing_hold_controls = False
-        self._syncing_display_controls = False
-        self.layout_character_lookup = {}
-        self.altgr_map = {}
-        self.altgr_shift_map = {}
-        self.discovered_shifted_map = {}
-        self.key_font_size = self.BASE_KEY_FONT_SIZE
-        self._key_font_update_pending = False
-        self._opacity_css_pending = False
-        self._fit_update_pending = False
-        self._fit_retry_count = 0
-        self._sync_label_fit_pending = False
-        self._suggestion_refresh_pending = False
-        self.suggestion_font_size = self.BASE_SUGGESTION_FONT_SIZE
-        self.suggestion_bar_height = 0
-        self.gesture_controller = None
-        if self.header is not None:
-            self.set_titlebar(self.header)
+        if self.header_ui.header is not None:
+            self.set_titlebar(self.header_ui.header)
         self.set_name("viboard-main")
-        self.set_default_icon_name(self.get_app_icon_name())
+        self.set_default_icon_name(self.tray.get_app_icon_name())
 
         if not self.lockscreen_mode:
-            self.create_settings()
-            self.create_tray_icon()
+            self.header_ui.create_settings()
+            self.tray.create_tray_icon()
         if backend is not None:
-            self.backend = backend
+            self.input.backend = backend
         else:
             try:
-                self.backend = UInputBackend()
+                self.input.backend = UInputBackend()
             except InputBackendUnavailable as exc:
-                self.backend = NullInputBackend(exc.reason, hint=exc.hint)
+                self.input.backend = NullInputBackend(exc.reason, hint=exc.hint)
             except Exception as exc:
-                self.backend = NullInputBackend(
+                self.input.backend = NullInputBackend(
                     f"Could not initialize uinput backend ({exc})"
                 )
 
@@ -419,24 +271,34 @@ class VirtualKeyboard(
         self.warning_banner = WarningBanner()
         content.pack_start(self.warning_banner, False, False, 0)
 
-        self.suggestion_revealer = Gtk.Revealer()
-        self.suggestion_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.suggestion_revealer.set_no_show_all(True)
-        self.suggestion_revealer.set_reveal_child(self.text_prediction_enabled)
+        self.suggestions_ui.suggestion_revealer = Gtk.Revealer()
+        self.suggestions_ui.suggestion_revealer.set_transition_type(
+            Gtk.RevealerTransitionType.SLIDE_DOWN
+        )
+        self.suggestions_ui.suggestion_revealer.set_no_show_all(True)
+        self.suggestions_ui.suggestion_revealer.set_reveal_child(
+            self.suggestions_ui.text_prediction_enabled
+        )
 
-        self.suggestion_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.suggestion_bar.set_name("suggestion-bar")
-        self.suggestion_bar.set_margin_start(3)
-        self.suggestion_bar.set_margin_end(3)
-        self.suggestion_bar.set_margin_top(3)
-        self.suggestion_bar.set_margin_bottom(1)
-        self.suggestion_revealer.add(self.suggestion_bar)
-        self.create_suggestion_buttons()
+        self.suggestions_ui.suggestion_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        self.suggestions_ui.suggestion_bar.set_name("suggestion-bar")
+        self.suggestions_ui.suggestion_bar.set_margin_start(3)
+        self.suggestions_ui.suggestion_bar.set_margin_end(3)
+        self.suggestions_ui.suggestion_bar.set_margin_top(3)
+        self.suggestions_ui.suggestion_bar.set_margin_bottom(1)
+        self.suggestions_ui.suggestion_revealer.add(
+            self.suggestions_ui.suggestion_bar
+        )
+        self.suggestions_ui.create_suggestion_buttons()
 
         grid_overlay = Gtk.Overlay()
-        self.grid_overlay = grid_overlay
-        content.pack_start(self.suggestion_revealer, False, False, 0)
-        self.update_suggestion_bar_visibility()
+        self.grid_ui.grid_overlay = grid_overlay
+        content.pack_start(
+            self.suggestions_ui.suggestion_revealer, False, False, 0
+        )
+        self.suggestions_ui.update_suggestion_bar_visibility()
         if self.lockscreen_mode:
             self.lockscreen_bar = Gtk.Box(
                 orientation=Gtk.Orientation.HORIZONTAL, spacing=4
@@ -464,35 +326,35 @@ class VirtualKeyboard(
         grid.set_margin_start(3)
         grid.set_margin_end(3)
         grid.set_name("grid")
-        grid.connect("size-allocate", self.on_grid_size_allocate)
-        self.grid = grid
+        grid.connect("size-allocate", self.grid_ui.on_grid_size_allocate)
+        self.grid_ui.grid = grid
         grid_overlay.add(grid)
-        self.apply_css()
-        if self.text_prediction_enabled:
-            GLib.idle_add(self.preload_suggestions)
-            GLib.idle_add(self.update_suggestion_bar_scale)
+        self.theme.apply_css()
+        if self.suggestions_ui.text_prediction_enabled:
+            GLib.idle_add(self.suggestions_ui.preload_suggestions)
+            GLib.idle_add(self.suggestions_ui.update_suggestion_bar_scale)
 
-        self.keyboard_layout = self.normalize_keyboard_layout(self.keyboard_layout)
-        self.refresh_layout_character_lookup()
-        self.apply_backend_key_map()
+        self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(self.layouts.keyboard_layout)
+        self.layouts.refresh_layout_character_lookup()
+        self.layouts.apply_backend_key_map()
 
         # Create the overlay popup layers before the window is mapped so
         # GtkOverlay allocates them the full keyboard area. Overlay children
         # added after mapping only receive their (empty) preferred size.
-        self.ensure_alternatives_popup()
-        self.ensure_modifier_options_panel()
+        self.input.ensure_alternatives_popup()
+        self.input.ensure_modifier_options_panel()
 
-        self.rebuild_keyboard_grid()
+        self.grid_ui.rebuild_keyboard_grid()
 
-        if self.gesture_enabled:
-            self.enable_gesture_typing(sync_controls=False, save=False)
+        if self.input.gesture_enabled:
+            self.input.enable_gesture_typing(sync_controls=False, save=False)
 
-        self.sync_caps_lock_from_system(connect=True)
-        self.connect_orientation_monitoring()
-        self.setup_panel_mode()
+        self.input.sync_caps_lock_from_system(connect=True)
+        self.layouts.connect_orientation_monitoring()
+        self.panel_mode.setup_panel_mode()
 
         if self.auto_layout and not self.lockscreen_mode:
-            GLib.idle_add(self._detect_and_apply_language)
+            GLib.idle_add(self.language_detector._detect_and_apply_language)
 
 
 
@@ -580,12 +442,12 @@ class VirtualKeyboard(
             self.on_lockscreen_close_clicked()
             return True
 
-        if self.tray_icon is None:
+        if self.tray.tray_icon is None:
             return False
-        self.save_settings()
+        self.settings_io.save_settings()
         self.hide()
-        self.update_active_tracking(False)
-        self.update_tray_menu()
+        self.panel_mode.update_active_tracking(False)
+        self.tray.update_tray_menu()
         return True
 
 
@@ -666,8 +528,8 @@ class VirtualKeyboard(
             return
 
         self.start_minimized = enabled
-        self.sync_tray_items()
-        self.save_settings()
+        self.tray.sync_tray_items()
+        self.settings_io.save_settings()
 
 
 
@@ -693,7 +555,7 @@ class VirtualKeyboard(
 
 
     def set_lockscreen_height(self, height, sync_controls=True):
-        height = self.clamp_lockscreen_height(height)
+        height = self.settings_io.clamp_lockscreen_height(height)
         if height == self.lockscreen_height:
             return
 
@@ -703,8 +565,8 @@ class VirtualKeyboard(
         if lockscreen_window is not None:
             lockscreen_window.place_at_bottom_full_width(height)
         if sync_controls:
-            self.sync_display_controls()
-        self.save_settings()
+            self.settings_ui.sync_display_controls()
+        self.settings_io.save_settings()
 
     def refresh_settings_ui(self):
         """Re-render widgets that depend on settings changed in another window.
@@ -714,16 +576,16 @@ class VirtualKeyboard(
         key labels are shown.  This is not a data copy: it re-applies the
         already-shared values to this window's own widgets.
         """
-        target = self.resolve_layout_for_orientation(
-            self.language, self.current_orientation
+        target = self.layouts.resolve_layout_for_orientation(
+            self.language, self.layouts.current_orientation
         )
-        if target != self.keyboard_layout:
-            self._apply_layout(target)
+        if target != self.layouts.keyboard_layout:
+            self.layouts._apply_layout(target)
         else:
-            self.update_key_labels()
-        for key_event in self.modifier_buttons:
-            self._update_modifier_button(key_event)
-        self.apply_css()
+            self.grid_ui.update_key_labels()
+        for key_event in self.grid_ui.modifier_buttons:
+            self.input._update_modifier_button(key_event)
+        self.theme.apply_css()
 
 
 
@@ -738,16 +600,16 @@ class VirtualKeyboard(
 
 
     def on_resize(self, widget, event):
-        if not self.is_docked:
+        if not self.panel_mode.is_docked:
             self.width, self.height = self.get_size()
             x, y = self.get_position()
             if x > 0 and y > 0:
                 self.pos_x, self.pos_y = x, y
-        if self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-        self.update_key_font_scale()
-        self.update_suggestion_bar_scale()
-        self.schedule_fit_labels()
+        if self.input.gesture_controller is not None:
+            self.input.gesture_controller.refresh_layout_cache()
+        self.grid_ui.update_key_font_scale()
+        self.suggestions_ui.update_suggestion_bar_scale()
+        self.grid_ui.schedule_fit_labels()
 
 
 
@@ -777,32 +639,27 @@ class VirtualKeyboard(
 
 
     def on_destroy(self, widget):
-        if self._keep_above_timer_id is not None:
-            GLib.source_remove(self._keep_above_timer_id)
-            self._keep_above_timer_id = None
-        self.update_active_tracking(False)
-        if self._monitors_signal_id is not None:
+        if self.panel_mode._keep_above_timer_id is not None:
+            GLib.source_remove(self.panel_mode._keep_above_timer_id)
+            self.panel_mode._keep_above_timer_id = None
+        self.panel_mode.update_active_tracking(False)
+        if self.panel_mode._monitors_signal_id is not None:
             try:
                 screen = self.get_screen()
                 if screen is not None:
-                    screen.disconnect(self._monitors_signal_id)
+                    screen.disconnect(
+                        self.panel_mode._monitors_signal_id
+                    )
             except (AttributeError, TypeError):
                 pass
-            self._monitors_signal_id = None
-        self.cancel_press_session()
-        panel = self.modifier_options_popover or self._modifier_options_panel
+            self.panel_mode._monitors_signal_id = None
+        self.input.cancel_press_session()
+        panel = self.input.modifier_options_popover or self.input._modifier_options_panel
         if panel is not None:
             panel.destroy()
-        self.modifier_options_popover = None
-        self._modifier_options_panel = None
-        if self.alternatives_popup is not None:
-            self.alternatives_popup.destroy()
-            self.alternatives_popup = None
-        self.remove_css_provider()
-
-    def remove_css_provider(self):
-        if self._css_provider_registered and self.css_screen is not None:
-            Gtk.StyleContext.remove_provider_for_screen(
-                self.css_screen, self.css_provider
-            )
-        self._css_provider_registered = False
+        self.input.modifier_options_popover = None
+        self.input._modifier_options_panel = None
+        if self.input.alternatives_popup is not None:
+            self.input.alternatives_popup.destroy()
+            self.input.alternatives_popup = None
+        self.theme.remove_css_provider()

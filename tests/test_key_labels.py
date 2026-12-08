@@ -7,56 +7,56 @@ from helpers import pump
 
 
 def test_altgr_hint_is_hidden_while_a_character_modifier_is_held(keyboard):
-    keyboard.altgr_map = {"Q": "\\"}
-    keyboard.altgr_shift_map = {"Q": "|"}
+    keyboard.layouts.altgr_map = {"Q": "\\"}
+    keyboard.layouts.altgr_shift_map = {"Q": "|"}
     keyboard.show_altgr_values = True
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
 
-    assert keyboard.get_key_label_spec("Q") == ("q", None, "\\")
+    assert keyboard.grid_ui.get_key_label_spec("Q") == ("q", None, "\\")
 
-    keyboard.modifiers["Shift_L"] = True
-    assert keyboard.get_key_label_spec("Q") == ("Q", None, None)
+    keyboard.input.modifiers["Shift_L"] = True
+    assert keyboard.grid_ui.get_key_label_spec("Q") == ("Q", None, None)
 
-    keyboard.modifiers["Alt_R"] = True
-    assert keyboard.get_key_label_spec("Q") == ("|", None, None)
+    keyboard.input.modifiers["Alt_R"] = True
+    assert keyboard.grid_ui.get_key_label_spec("Q") == ("|", None, None)
 
 
 def test_shifted_hint_modes(keyboard):
-    keyboard.discovered_shifted_map = {"1": "!", "A": "A"}
+    keyboard.layouts.discovered_shifted_map = {"1": "!", "A": "A"}
     keyboard.show_altgr_values = False
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
 
-    assert keyboard.get_key_label_spec("1") == ("1", "!", None)
-    assert keyboard.get_key_label_spec("A") == ("a", "A", None)
+    assert keyboard.grid_ui.get_key_label_spec("1") == ("1", "!", None)
+    assert keyboard.grid_ui.get_key_label_spec("A") == ("a", "A", None)
 
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_NON_LETTERS
-    assert keyboard.get_key_label_spec("1") == ("1", "!", None)
-    assert keyboard.get_key_label_spec("A") == ("a", None, None)
+    assert keyboard.grid_ui.get_key_label_spec("1") == ("1", "!", None)
+    assert keyboard.grid_ui.get_key_label_spec("A") == ("a", None, None)
 
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
-    assert keyboard.get_key_label_spec("1") == ("1", None, None)
+    assert keyboard.grid_ui.get_key_label_spec("1") == ("1", None, None)
 
 
 def test_shifted_hint_is_hidden_when_it_matches_the_primary(keyboard):
-    keyboard.discovered_shifted_map = {"1": "!"}
+    keyboard.layouts.discovered_shifted_map = {"1": "!"}
     keyboard.show_altgr_values = False
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
 
-    keyboard.modifiers["Shift_L"] = True
-    assert keyboard.get_button_label("1") == "!"
-    assert keyboard.get_key_label_spec("1") == ("!", None, None)
+    keyboard.input.modifiers["Shift_L"] = True
+    assert keyboard.grid_ui.get_button_label("1") == "!"
+    assert keyboard.grid_ui.get_key_label_spec("1") == ("!", None, None)
 
 
 def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
-    keyboard.altgr_map = {"Q": "\\", "W": "|"}
-    keyboard.discovered_shifted_map = {"Q": "Q"}
+    keyboard.layouts.altgr_map = {"Q": "\\", "W": "|"}
+    keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
 
-    keyboard.update_key_labels()
+    keyboard.grid_ui.update_key_labels()
     pump()
 
-    child = keyboard.key_buttons["Q"].get_child()
+    child = keyboard.grid_ui.key_buttons["Q"].get_child()
     assert isinstance(child, Gtk.Overlay)
 
     labels = {
@@ -75,7 +75,7 @@ def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
     assert child.get_overlay_pass_through(labels["Q"])
     assert child.get_overlay_pass_through(labels["\\"])
 
-    altgr_only_child = keyboard.key_buttons["W"].get_child()
+    altgr_only_child = keyboard.grid_ui.key_buttons["W"].get_child()
     assert isinstance(altgr_only_child, Gtk.Overlay)
     altgr_only_labels = {
         label.get_text(): label
@@ -92,19 +92,19 @@ def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
 
 
 def test_secondary_font_stays_proportional_to_the_primary(keyboard):
-    keyboard.altgr_map = {"Q": "\\"}
+    keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.show_altgr_values = True
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
 
-    keyboard.update_key_labels()
+    keyboard.grid_ui.update_key_labels()
     keyboard.show_all()
     pump()
-    keyboard.fit_label_sizes()
+    keyboard.grid_ui.fit_label_sizes()
     pump()
 
     labels = {
         label.get_text(): label
-        for label in keyboard.key_buttons["Q"].get_child().get_children()
+        for label in keyboard.grid_ui.key_buttons["Q"].get_child().get_children()
     }
     primary = labels["q"]
     secondary = labels["\\"]
@@ -115,32 +115,32 @@ def test_secondary_font_stays_proportional_to_the_primary(keyboard):
     secondary_size = secondary._fit_font.get_size()
     assert secondary_size <= primary_size * 0.75
 
-    keyboard.key_font_size = max(1, keyboard.key_font_size // 2)
-    keyboard.fit_label_sizes()
+    keyboard.grid_ui.key_font_size = max(1, keyboard.grid_ui.key_font_size // 2)
+    keyboard.grid_ui.fit_label_sizes()
 
     assert primary._fit_font.get_size() < primary_size
     assert secondary._fit_font.get_size() <= primary._fit_font.get_size() * 0.75
 
 
 def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
-    keyboard.altgr_map = {"Q": "\\"}
-    keyboard.discovered_shifted_map = {"Q": "Q"}
+    keyboard.layouts.altgr_map = {"Q": "\\"}
+    keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
     keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
 
-    keyboard.update_key_labels()
+    keyboard.grid_ui.update_key_labels()
     keyboard.show_all()
     for _ in range(200):
         Gtk.main_iteration_do(False)
 
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
     for _ in range(50):
         Gtk.main_iteration_do(False)
 
     draw_states = []
 
     def on_draw(_widget, _cr):
-        child = keyboard.key_buttons["Q"].get_child()
+        child = keyboard.grid_ui.key_buttons["Q"].get_child()
         if not isinstance(child, Gtk.Overlay):
             return False
         labels = [
@@ -155,7 +155,7 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
         return False
 
     keyboard.connect("draw", on_draw)
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_OFF)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_OFF)
 
     for _ in range(200):
         Gtk.main_iteration_do(False)
@@ -202,7 +202,7 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
     primary_size = primary._fit_font.get_size()
     secondary_size = secondary._fit_font.get_size()
 
-    keyboard.shrink_key_labels_to_fit(overlay, [primary, secondary])
+    keyboard.grid_ui.shrink_key_labels_to_fit(overlay, [primary, secondary])
 
     assert primary._fit_font.get_size() < primary_size
     assert secondary._fit_font.get_size() < secondary_size

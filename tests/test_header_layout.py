@@ -109,13 +109,13 @@ def test_dump_and_parse_roundtrip():
 
 
 def test_header_layout_can_be_reapplied_without_duplicates(keyboard):
-    keyboard.apply_header_layout()
-    keyboard.apply_header_layout()
+    keyboard.header_ui.apply_header_layout()
+    keyboard.header_ui.apply_header_layout()
 
-    children = keyboard.header.get_children()
-    assert children.count(keyboard.menu_button) == 1
-    assert children.count(keyboard.opacity_control) == 1
-    assert children.count(keyboard.layout_selector) == 1
+    children = keyboard.header_ui.header.get_children()
+    assert children.count(keyboard.header_ui.menu_button) == 1
+    assert children.count(keyboard.header_ui.opacity_control) == 1
+    assert children.count(keyboard.header_ui.layout_selector) == 1
 
 
 def test_disabled_header_removes_the_titlebar(make_keyboard):
@@ -145,5 +145,5 @@ header_layout = {"version":1,"modes":{"floating":{"show_close":false}}}
     keyboard = make_keyboard(config_text=config)
     pump()
 
-    assert keyboard.header is not None
-    assert keyboard.header.get_show_close_button() is False
+    assert keyboard.header_ui.header is not None
+    assert keyboard.header_ui.header.get_show_close_button() is False

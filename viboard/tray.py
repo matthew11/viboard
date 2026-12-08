@@ -21,12 +21,26 @@ from .gtk import (
 from .tray_icon import StatusNotifierTrayIcon
 
 
-class TrayMixin:
-    """Tray icon, menu and visibility behavior.
+from .context import ControllerBase
 
-    The methods are mixed into ``VirtualKeyboard`` so the existing public
-    entry points (used by the application and the tests) keep working.
-    """
+
+class TrayController(ControllerBase):
+    """Tray icon, menu and visibility behavior."""
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.tray_icon = None
+        self.tray_menu = None
+        self.tray_toggle_item = None
+        self.tray_prediction_item = None
+        self.tray_start_minimized_item = None
+        self.tray_lock_item = None
+        self.tray_key_repeat_item = None
+        self.tray_layout_item = None
+        self.tray_layout_menu = None
+        self.tray_layout_items = {}
+        self._syncing_tray_items = False
+        self._syncing_tray_icon_controls = False
 
     def get_app_icon_name(self):
         icon_theme = Gtk.IconTheme.get_default()
@@ -57,7 +71,7 @@ class TrayMixin:
             return None
 
     def create_tray_icon(self):
-        if not self.tray_icon_enabled:
+        if not self.host.tray_icon_enabled:
             return
         icon_name = self.get_app_icon_name()
         if self.create_status_notifier_tray_icon(icon_name):
@@ -91,7 +105,7 @@ class TrayMixin:
 
     def create_status_notifier_tray_icon(self, icon_name):
         try:
-            self.tray_icon = StatusNotifierTrayIcon(self, icon_name)
+            self.tray_icon = StatusNotifierTrayIcon(self.host, icon_name)
             self.tray_menu = self.build_tray_menu()
             print("Using native StatusNotifierItem for system tray.")
             return True
@@ -152,7 +166,7 @@ class TrayMixin:
         tray_menu.append(self.tray_prediction_item)
 
         settings_item = Gtk.MenuItem(label="Settings")
-        settings_item.connect("activate", self.open_settings_dialog)
+        settings_item.connect("activate", self.host.settings_ui.open_settings_dialog)
         tray_menu.append(settings_item)
 
         self.tray_start_minimized_item = Gtk.CheckMenuItem(label="Start Minimized")
@@ -209,22 +223,22 @@ class TrayMixin:
                 self.tray_icon.emit_menu_updated()
             return
 
-        self.tray_toggle_item.set_label("Hide" if self.get_visible() else "Show")
+        self.tray_toggle_item.set_label("Hide" if self.host.get_visible() else "Show")
         if hasattr(self.tray_icon, "emit_menu_updated"):
             self.tray_icon.emit_menu_updated()
 
     def toggle_visibility(self):
-        if self.get_visible():
-            self.hide()
-            self.update_active_tracking(False)
-        elif self.is_docked:
-            self.apply_dock_monitor_policy()
-            self.show_all()
-            self.update_active_tracking()
+        if self.host.get_visible():
+            self.host.hide()
+            self.host.panel_mode.update_active_tracking(False)
+        elif self.host.panel_mode.is_docked:
+            self.host.panel_mode.apply_dock_monitor_policy()
+            self.host.show_all()
+            self.host.panel_mode.update_active_tracking()
         else:
-            self.show_all()
-            self.present()
-            self.request_keep_above()
+            self.host.show_all()
+            self.host.present()
+            self.host.panel_mode.request_keep_above()
         self.update_tray_menu()
 
     def on_tray_activate(self, icon):
@@ -265,23 +279,23 @@ class TrayMixin:
 
     def on_tray_prediction_toggled(self, widget):
         if not self._syncing_tray_items:
-            self.set_text_prediction_enabled(widget.get_active())
+            self.host.suggestions_ui.set_text_prediction_enabled(widget.get_active())
 
     def on_tray_start_minimized_toggled(self, widget):
         if not self._syncing_tray_items:
-            self.set_start_minimized(widget.get_active())
+            self.host.set_start_minimized(widget.get_active())
 
     def on_tray_lock_toggled(self, widget):
         if not self._syncing_tray_items:
-            self.set_layout_lock(widget.get_active())
+            self.host.header_ui.set_layout_lock(widget.get_active())
 
     def on_tray_key_repeat_toggled(self, widget):
         if not self._syncing_tray_items:
-            self.set_key_repeat_enabled(widget.get_active())
+            self.host.header_ui.set_key_repeat_enabled(widget.get_active())
 
     def on_tray_layout_toggled(self, widget, layout_key):
         if not self._syncing_tray_items and widget.get_active():
-            self.set_keyboard_layout(layout_key)
+            self.host.layouts.set_keyboard_layout(layout_key)
 
     def populate_tray_layout_menu(self):
         menu = getattr(self, "tray_layout_menu", None)
@@ -311,7 +325,7 @@ class TrayMixin:
                 item.connect("toggled", self.on_tray_layout_toggled, layout_key)
                 menu.append(item)
                 self.tray_layout_items[layout_key] = item
-                item.set_active(layout_key == self.keyboard_layout)
+                item.set_active(layout_key == self.host.layouts.keyboard_layout)
             menu.show_all()
         finally:
             self._syncing_tray_items = False
@@ -320,7 +334,7 @@ class TrayMixin:
         self._syncing_tray_items = True
         try:
             for layout_key, item in self.tray_layout_items.items():
-                item.set_active(layout_key == self.keyboard_layout)
+                item.set_active(layout_key == self.host.layouts.keyboard_layout)
         finally:
             self._syncing_tray_items = False
 
@@ -328,15 +342,15 @@ class TrayMixin:
         self._syncing_tray_items = True
         try:
             if self.tray_prediction_item is not None:
-                self.tray_prediction_item.set_active(self.text_prediction_enabled)
+                self.tray_prediction_item.set_active(self.host.suggestions_ui.text_prediction_enabled)
             if self.tray_start_minimized_item is not None:
-                self.tray_start_minimized_item.set_active(self.start_minimized)
+                self.tray_start_minimized_item.set_active(self.host.start_minimized)
             if self.tray_lock_item is not None:
-                self.tray_lock_item.set_active(self.layout_lock)
+                self.tray_lock_item.set_active(self.host.layout_lock)
             if self.tray_key_repeat_item is not None:
-                self.tray_key_repeat_item.set_active(self.key_repeat_enabled)
+                self.tray_key_repeat_item.set_active(self.host.key_repeat_enabled)
             for layout_key, item in self.tray_layout_items.items():
-                item.set_active(layout_key == self.keyboard_layout)
+                item.set_active(layout_key == self.host.layouts.keyboard_layout)
         finally:
             self._syncing_tray_items = False
         if hasattr(self.tray_icon, "emit_menu_updated"):
@@ -344,8 +358,8 @@ class TrayMixin:
 
     def get_tray_layout_choices(self):
         """Layout choices shown in the tray, filtered to the active language."""
-        return self.get_layout_choices_for_language(self.language) or list(
-            self.keyboard_layout_choices
+        return self.host.layouts.get_layout_choices_for_language(self.host.language) or list(
+            self.host.layouts.keyboard_layout_choices
         )
 
     def on_tray_about(self, widget):
@@ -380,7 +394,7 @@ class TrayMixin:
 
     def show_todo_dialog(self, title, message):
         dialog = Gtk.MessageDialog(
-            transient_for=self.dialog_parent(),
+            transient_for=self.host.settings_ui.dialog_parent(),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
@@ -405,44 +419,44 @@ class TrayMixin:
         )
 
     def on_tray_quit(self, widget):
-        self.exiting = True
-        self.save_settings()
+        self.host.exiting = True
+        self.host.settings_io.save_settings()
         self.clear_tray_icon()
-        self.destroy()
+        self.host.destroy()
 
     def sync_tray_icon_controls(self):
         self._syncing_tray_icon_controls = True
         try:
-            if self.settings_tray_icon_check is not None:
+            if self.host.settings_ui.settings_tray_icon_check is not None:
                 if (
-                    self.settings_tray_icon_check.get_active()
-                    != self.tray_icon_enabled
+                    self.host.settings_ui.settings_tray_icon_check.get_active()
+                    != self.host.tray_icon_enabled
                 ):
-                    self.settings_tray_icon_check.set_active(
-                        self.tray_icon_enabled
+                    self.host.settings_ui.settings_tray_icon_check.set_active(
+                        self.host.tray_icon_enabled
                     )
-            if self.settings_start_minimized_check is not None:
-                self.settings_start_minimized_check.set_sensitive(
-                    self.tray_icon_enabled
+            if self.host.settings_ui.settings_start_minimized_check is not None:
+                self.host.settings_ui.settings_start_minimized_check.set_sensitive(
+                    self.host.tray_icon_enabled
                 )
         finally:
             self._syncing_tray_icon_controls = False
 
     def set_tray_icon_enabled(self, enabled, sync_controls=True):
-        if self.lockscreen_mode:
+        if self.host.lockscreen_mode:
             return
         enabled = bool(enabled)
-        if enabled == self.tray_icon_enabled:
+        if enabled == self.host.tray_icon_enabled:
             return
 
-        self.tray_icon_enabled = enabled
+        self.host.tray_icon_enabled = enabled
         if enabled:
             self.create_tray_icon()
         else:
             self.clear_tray_icon()
         if sync_controls:
             self.sync_tray_icon_controls()
-        self.save_settings()
+        self.host.settings_io.save_settings()
 
     def on_settings_tray_icon_toggled(self, widget):
         if self._syncing_tray_icon_controls:

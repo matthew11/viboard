@@ -91,7 +91,7 @@ def test_dock_settings_save_round_trip(make_keyboard, isolated_home):
     keyboard.dock_monitor = "last_used"
     keyboard.dock_last_output = "DP-1"
     keyboard.header_layout = '{"version":1,"modes":{}}'
-    keyboard.save_settings()
+    keyboard.settings_io.save_settings()
 
     parser = configparser.ConfigParser()
     parser.read(isolated_home / "settings.conf")
@@ -106,7 +106,7 @@ def test_floating_window_does_not_attach(make_keyboard):
     backend = FakePanelBackend()
     keyboard = make_keyboard(panel_backend=backend)
 
-    assert keyboard.is_docked is False
+    assert keyboard.panel_mode.is_docked is False
     assert backend.attached is None
 
 
@@ -114,11 +114,11 @@ def test_docked_window_attaches_to_bottom(make_keyboard):
     backend = FakePanelBackend()
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
 
-    assert keyboard.is_docked is True
-    assert keyboard.dock_edge == "bottom"
+    assert keyboard.panel_mode.is_docked is True
+    assert keyboard.panel_mode.dock_edge == "bottom"
     assert backend.attached == ("bottom", 260, None)
     assert keyboard.get_size_request() == (-1, 260)
-    assert keyboard.current_output_name == "eDP-1"
+    assert keyboard.panel_mode.current_output_name == "eDP-1"
 
 
 def test_docked_window_attaches_to_top(make_keyboard):
@@ -126,8 +126,8 @@ def test_docked_window_attaches_to_top(make_keyboard):
     config = DOCK_CONFIG.replace("dock_bottom", "dock_top")
     keyboard = make_keyboard(config_text=config, panel_backend=backend)
 
-    assert keyboard.is_docked is True
-    assert keyboard.dock_edge == "top"
+    assert keyboard.panel_mode.is_docked is True
+    assert keyboard.panel_mode.dock_edge == "top"
     assert backend.attached == ("top", 260, None)
 
 
@@ -136,7 +136,7 @@ def test_attach_failure_falls_back_to_floating(make_keyboard):
     backend.attach_result = False
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
 
-    assert keyboard.is_docked is False
+    assert keyboard.panel_mode.is_docked is False
     assert keyboard.warning_banner.is_showing() is True
 
 
@@ -145,7 +145,7 @@ def test_apply_dock_height_updates_request_and_backend(make_keyboard):
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
 
     keyboard.dock_height = 310
-    keyboard.apply_dock_height()
+    keyboard.panel_mode.apply_dock_height()
 
     assert keyboard.get_size_request() == (-1, 310)
     assert backend.height == 310
@@ -159,11 +159,11 @@ def test_apply_dock_monitor_policy_moves_the_panel(make_keyboard):
     backend.monitor_value = "DP-1"
     keyboard.dock_monitor = "active"
 
-    keyboard.apply_dock_monitor_policy()
+    keyboard.panel_mode.apply_dock_monitor_policy()
 
     assert backend.monitor is sentinel
     assert backend.tracking_started is True
-    assert keyboard.current_output_name == "DP-1"
+    assert keyboard.panel_mode.current_output_name == "DP-1"
 
 
 def test_active_output_change_is_ignored_for_same_monitor(make_keyboard):
@@ -172,26 +172,26 @@ def test_active_output_change_is_ignored_for_same_monitor(make_keyboard):
     backend.resolved_monitor = object()
     backend.monitor_value = "DP-1"
     keyboard.dock_monitor = "active"
-    keyboard.apply_dock_monitor_policy()
+    keyboard.panel_mode.apply_dock_monitor_policy()
 
     backend.monitor = None
-    keyboard.on_active_output_changed(object(), "DP-1")
+    keyboard.panel_mode.on_active_output_changed(object(), "DP-1")
     assert backend.monitor is None
 
     new_monitor = object()
-    keyboard.on_active_output_changed(new_monitor, "eDP-1")
+    keyboard.panel_mode.on_active_output_changed(new_monitor, "eDP-1")
     assert backend.monitor is new_monitor
-    assert keyboard.current_output_name == "eDP-1"
+    assert keyboard.panel_mode.current_output_name == "eDP-1"
 
 
 def test_docked_header_is_packed_into_content(make_keyboard):
     backend = FakePanelBackend()
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
 
-    assert keyboard.is_docked is True
-    assert keyboard._content_header is True
-    assert keyboard.header.get_parent() is keyboard.get_child()
-    assert keyboard.header.get_visible() is True
+    assert keyboard.panel_mode.is_docked is True
+    assert keyboard.header_ui._content_header is True
+    assert keyboard.header_ui.header.get_parent() is keyboard.get_child()
+    assert keyboard.header_ui.header.get_visible() is True
 
 
 def test_docked_disabled_header_is_not_packed(make_keyboard):
@@ -201,9 +201,9 @@ def test_docked_disabled_header_is_not_packed(make_keyboard):
     )
     keyboard = make_keyboard(config_text=config, panel_backend=backend)
 
-    assert keyboard.is_docked is True
+    assert keyboard.panel_mode.is_docked is True
     assert keyboard.get_titlebar() is None
-    assert keyboard.header.get_parent() is None
+    assert keyboard.header_ui.header.get_parent() is None
 
 
 def test_docked_settings_dialog_has_no_layer_surface_transient(
@@ -211,24 +211,24 @@ def test_docked_settings_dialog_has_no_layer_surface_transient(
 ):
     backend = FakePanelBackend()
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    assert keyboard.dialog_parent() is None
-    assert keyboard.settings_dialog.get_transient_for() is None
+    assert keyboard.settings_ui.dialog_parent() is None
+    assert keyboard.settings_ui.settings_dialog.get_transient_for() is None
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_floating_settings_dialog_keeps_window_as_transient(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    assert keyboard.dialog_parent() is keyboard
-    assert keyboard.settings_dialog.get_transient_for() is keyboard
+    assert keyboard.settings_ui.dialog_parent() is keyboard
+    assert keyboard.settings_ui.settings_dialog.get_transient_for() is keyboard
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
@@ -237,7 +237,7 @@ def test_docked_resize_does_not_clobber_floating_geometry(
 ):
     keyboard.width = 480
     keyboard.height = 370
-    keyboard.is_docked = True
+    keyboard.panel_mode.is_docked = True
     monkeypatch.setattr(keyboard, "get_size", lambda: (1920, 260))
 
     keyboard.on_resize(None, None)
@@ -249,10 +249,10 @@ def test_docked_resize_does_not_clobber_floating_geometry(
 def test_settings_dock_height_is_always_sensitive(make_keyboard):
     backend = FakePanelBackend()
     keyboard = make_keyboard(panel_backend=backend)
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    spin = keyboard.settings_dock_height
+    spin = keyboard.settings_ui.settings_dock_height
     assert spin is not None
     assert spin.get_sensitive() is True
     assert spin.get_value() == 320
@@ -261,13 +261,13 @@ def test_settings_dock_height_is_always_sensitive(make_keyboard):
     pump()
     assert keyboard.dock_height == 410
 
-    monitor_combo = keyboard.settings_dock_monitor_combo
+    monitor_combo = keyboard.settings_ui.settings_dock_monitor_combo
     assert monitor_combo is not None
     monitor_combo.set_active_id("active")
     pump()
     assert keyboard.dock_monitor == "active"
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
@@ -285,13 +285,13 @@ def test_mode_change_requests_window_rebuild(make_keyboard, monkeypatch):
     application = FakeApplication()
     monkeypatch.setattr(keyboard, "get_application", lambda: application)
 
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
-    keyboard.settings_window_mode_combo.set_active_id("dock_bottom")
+    keyboard.settings_ui.settings_window_mode_combo.set_active_id("dock_bottom")
     pump()
     assert keyboard.window_mode == "dock_bottom"
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
     assert application.rebuilds == 1
 
@@ -312,12 +312,12 @@ def test_height_change_while_floating_does_not_rebuild(
     application = FakeApplication()
     monkeypatch.setattr(keyboard, "get_application", lambda: application)
 
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
-    keyboard.settings_dock_height.set_value(430)
+    keyboard.settings_ui.settings_dock_height.set_value(430)
     pump()
     assert keyboard.dock_height == 430
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
     assert application.rebuilds == 0

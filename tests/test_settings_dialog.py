@@ -4,10 +4,10 @@ from helpers import pump
 
 
 def test_settings_dialog_has_five_tabs(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    notebook = keyboard.settings_notebook
+    notebook = keyboard.settings_ui.settings_notebook
     assert notebook is not None
     assert notebook.get_n_pages() == 5
     labels = [
@@ -16,23 +16,23 @@ def test_settings_dialog_has_five_tabs(keyboard):
     ]
     assert labels == ["General", "Typing", "Layout", "Appearance", "System"]
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
     calls = []
     monkeypatch.setattr(
-        keyboard, "create_tray_icon", lambda: calls.append("create")
+        keyboard.tray, "create_tray_icon", lambda: calls.append("create")
     )
     monkeypatch.setattr(
-        keyboard, "clear_tray_icon", lambda warning=None: calls.append("clear")
+        keyboard.tray, "clear_tray_icon", lambda warning=None: calls.append("clear")
     )
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    tray_check = keyboard.settings_tray_icon_check
-    start_minimized_check = keyboard.settings_start_minimized_check
+    tray_check = keyboard.settings_ui.settings_tray_icon_check
+    start_minimized_check = keyboard.settings_ui.settings_start_minimized_check
     assert tray_check is not None
     assert tray_check.get_active() is True
     assert start_minimized_check is not None
@@ -50,20 +50,20 @@ def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
     assert calls == ["clear", "create"]
     assert start_minimized_check.get_sensitive() is True
 
-    keyboard.set_tray_icon_enabled(False)
+    keyboard.tray.set_tray_icon_enabled(False)
     pump()
     assert tray_check.get_active() is False
     assert calls == ["clear", "create", "clear"]
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_settings_layout_lock_checkbox_syncs_with_tray_state(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    check = keyboard.settings_layout_lock_check
+    check = keyboard.settings_ui.settings_layout_lock_check
     assert check is not None
     assert check.get_active() is False
 
@@ -71,41 +71,41 @@ def test_settings_layout_lock_checkbox_syncs_with_tray_state(keyboard):
     pump()
     assert keyboard.layout_lock is True
 
-    keyboard.set_layout_lock(False)
+    keyboard.header_ui.set_layout_lock(False)
     pump()
     assert check.get_active() is False
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_settings_opacity_scale_shares_the_header_adjustment(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    scale = keyboard.settings_opacity_scale
+    scale = keyboard.settings_ui.settings_opacity_scale
     assert scale is not None
-    assert scale.get_adjustment() is keyboard.opacity_adjustment
+    assert scale.get_adjustment() is keyboard.header_ui.opacity_adjustment
 
     scale.set_value(0.55)
     pump()
 
-    assert keyboard.opacity_scale.get_value() == 0.55
-    assert keyboard.opacity == "0.55"
+    assert keyboard.header_ui.opacity_scale.get_value() == 0.55
+    assert keyboard.theme.opacity == "0.55"
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_settings_dialog_exposes_value_display_controls(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    altgr_check = keyboard.settings_altgr_values_check
+    altgr_check = keyboard.settings_ui.settings_altgr_values_check
     assert altgr_check is not None
     assert altgr_check.get_active() is False
 
-    shifted_combo = keyboard.settings_shifted_values_combo
+    shifted_combo = keyboard.settings_ui.settings_shifted_values_combo
     assert shifted_combo is not None
     assert shifted_combo.get_active_id() == "off"
 
@@ -117,30 +117,30 @@ def test_settings_dialog_exposes_value_display_controls(keyboard):
     pump()
     assert keyboard.show_shifted_values == "non_letters"
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_display_controls_sync_from_keyboard_state(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    keyboard.set_show_altgr_values(True)
-    keyboard.set_show_shifted_values("all")
+    keyboard.grid_ui.set_show_altgr_values(True)
+    keyboard.grid_ui.set_show_shifted_values("all")
     pump()
 
-    assert keyboard.settings_altgr_values_check.get_active() is True
-    assert keyboard.settings_shifted_values_combo.get_active_id() == "all"
+    assert keyboard.settings_ui.settings_altgr_values_check.get_active() is True
+    assert keyboard.settings_ui.settings_shifted_values_combo.get_active_id() == "all"
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_settings_lockscreen_height_control(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    spin = keyboard.settings_lockscreen_height
+    spin = keyboard.settings_ui.settings_lockscreen_height
     assert spin is not None
     assert spin.get_value() == 370
 
@@ -152,5 +152,5 @@ def test_settings_lockscreen_height_control(keyboard):
     pump()
     assert spin.get_value() == 400
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()

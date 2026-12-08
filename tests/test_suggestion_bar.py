@@ -26,12 +26,12 @@ def test_suggestion_strip_is_slightly_shorter_than_a_key_row(make_keyboard):
 
     key_heights = [
         button.get_allocation().height
-        for button in keyboard.key_buttons.values()
+        for button in keyboard.grid_ui.key_buttons.values()
         if button.get_allocation().height > 1
     ]
     assert key_heights
     key_height = min(key_heights)
-    strip_height = keyboard.suggestion_revealer.get_allocation().height
+    strip_height = keyboard.suggestions_ui.suggestion_revealer.get_allocation().height
 
     assert 0 < strip_height < key_height
     assert key_height - strip_height <= 6
@@ -42,5 +42,5 @@ def test_suggestion_strip_does_not_raise_the_window_minimum(make_keyboard):
 
     # The spacer only contributes a natural height, so the strip cannot push
     # the window minimum upwards.
-    assert keyboard.suggestion_height_spacer.get_preferred_height()[0] == 1
-    assert keyboard.suggestion_bar.get_size_request() == (-1, -1)
+    assert keyboard.suggestions_ui.suggestion_height_spacer.get_preferred_height()[0] == 1
+    assert keyboard.suggestions_ui.suggestion_bar.get_size_request() == (-1, -1)

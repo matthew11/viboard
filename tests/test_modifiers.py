@@ -71,26 +71,26 @@ def patch_timers(monkeypatch):
 
 
 def press_modifier(keyboard, key_event="Shift_L", event=None):
-    widget = keyboard.modifier_buttons[key_event]
-    keyboard.on_key_button_press_event(widget, event or FakeEvent(), key_event)
+    widget = keyboard.grid_ui.modifier_buttons[key_event]
+    keyboard.input.on_key_button_press_event(widget, event or FakeEvent(), key_event)
     return widget
 
 
 def release_modifier(keyboard, widget, key_event="Shift_L"):
-    keyboard.on_key_button_release_event(widget, FakeEvent(), key_event)
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), key_event)
 
 
 def tap_modifier(keyboard, key_event="Shift_L", clear_double=True):
     if clear_double:
-        keyboard._modifier_last_single.clear()
+        keyboard.input._modifier_last_single.clear()
     widget = press_modifier(keyboard, key_event)
     release_modifier(keyboard, widget, key_event)
 
 
 def long_press(keyboard, key_event="Shift_L"):
-    keyboard._modifier_last_single.clear()
+    keyboard.input._modifier_last_single.clear()
     widget = press_modifier(keyboard, key_event)
-    keyboard.on_modifier_long_press(key_event)
+    keyboard.input.on_modifier_long_press(key_event)
     return widget
 
 
@@ -103,7 +103,7 @@ def double_press(keyboard, key_event="Shift_L"):
 
 
 def click_modifier_option(keyboard, value):
-    popover = keyboard.modifier_options_popover
+    popover = keyboard.input.modifier_options_popover
     assert popover is not None
     button = popover.buttons[value]
     button.emit("clicked")
@@ -111,79 +111,79 @@ def click_modifier_option(keyboard, value):
 
 
 def test_packaged_hungarian_layout_uses_a_regular_super_modifier(keyboard):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
 
-    assert "Super_R" in keyboard.key_buttons
-    assert "Super_R" in keyboard.modifier_buttons
-    assert "Super_R_Press" not in keyboard.key_buttons
+    assert "Super_R" in keyboard.grid_ui.key_buttons
+    assert "Super_R" in keyboard.grid_ui.modifier_buttons
+    assert "Super_R_Press" not in keyboard.grid_ui.key_buttons
 
 
 def test_single_click_defaults_to_one_shot(keyboard):
     tap_modifier(keyboard)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
-    assert keyboard.modifiers["Shift_L"] is True
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
+    assert keyboard.input.modifiers["Shift_L"] is True
 
 
 def test_single_click_can_lock(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
 
     tap_modifier(keyboard)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_single_click_can_turn_off(keyboard):
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_OFF)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_OFF)
 
     tap_modifier(keyboard)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_single_click_locked_action_toggles_off(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
 
     tap_modifier(keyboard)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
     tap_modifier(keyboard)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_single_click_oneshot_action_toggles_off(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
 
     tap_modifier(keyboard)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
 
     tap_modifier(keyboard)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_modifier_actions_toggle_only_the_matching_state(keyboard):
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
 
-    keyboard.apply_modifier_action(
+    keyboard.input.apply_modifier_action(
         "Shift_L", window_module.MODIFIER_ACTION_LOCKED
     )
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
-    keyboard.apply_modifier_action(
+    keyboard.input.apply_modifier_action(
         "Shift_L", window_module.MODIFIER_ACTION_LOCKED
     )
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
-    keyboard.apply_modifier_action(
+    keyboard.input.apply_modifier_action(
         "Shift_L", window_module.MODIFIER_ACTION_ONESHOT
     )
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
 
-    keyboard.apply_modifier_action(
+    keyboard.input.apply_modifier_action(
         "Shift_L", window_module.MODIFIER_ACTION_ONESHOT
     )
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_long_press_locked_action_toggles_off(keyboard, monkeypatch):
@@ -191,23 +191,23 @@ def test_long_press_locked_action_toggles_off(keyboard, monkeypatch):
 
     widget = long_press(keyboard)
     release_modifier(keyboard, widget)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
     widget = long_press(keyboard)
     release_modifier(keyboard, widget)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_single_click_can_open_the_panel(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     pump()
 
     widget = press_modifier(keyboard)
-    assert keyboard.modifier_options_popover is None
+    assert keyboard.input.modifier_options_popover is None
 
     release_modifier(keyboard, widget)
 
-    popover = keyboard.modifier_options_popover
+    popover = keyboard.input.modifier_options_popover
     assert popover is not None
     assert set(popover.buttons) == {
         window_module.MODIFIER_OFF,
@@ -216,16 +216,16 @@ def test_single_click_can_open_the_panel(keyboard):
         window_module.MODIFIER_DIRECT,
         window_module.MODIFIER_DIRECT_LOCKED,
     }
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
     click_modifier_option(keyboard, window_module.MODIFIER_LOCKED)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_modifier_long_press_uses_the_configured_delay(keyboard, monkeypatch):
     scheduled = patch_timers(monkeypatch)
-    keyboard.set_modifier_long_press_delay(750)
+    keyboard.input.set_modifier_long_press_delay(750)
 
     widget = press_modifier(keyboard)
 
@@ -240,30 +240,30 @@ def test_long_press_defaults_to_lock(keyboard, monkeypatch):
     widget = long_press(keyboard)
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_long_press_can_open_the_panel_before_release(keyboard, monkeypatch):
-    keyboard.set_modifier_action("long", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_action("long", window_module.MODIFIER_ACTION_PANEL)
     patch_timers(monkeypatch)
     pump()
 
     widget = long_press(keyboard)
     # The pinned panel opens when the hold threshold is reached, without
     # waiting for the finger to be lifted.
-    popover = keyboard.modifier_options_popover
+    popover = keyboard.input.modifier_options_popover
     assert popover is not None
     assert popover.is_showing()
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
     release_modifier(keyboard, widget)
 
     # Releasing must keep the panel open and must not rebuild it.
-    assert keyboard.modifier_options_popover is popover
+    assert keyboard.input.modifier_options_popover is popover
     assert popover.is_showing()
     click_modifier_option(keyboard, window_module.MODIFIER_LOCKED)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_double_click_defaults_to_panel_and_restores_the_single_state(
@@ -271,79 +271,79 @@ def test_double_click_defaults_to_panel_and_restores_the_single_state(
 ):
     pump()
     tap_modifier(keyboard)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
 
     widget = double_press(keyboard)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
-    assert keyboard.modifier_options_popover is None
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_options_popover is None
 
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_options_popover is not None
+    assert keyboard.input.modifier_options_popover is not None
     click_modifier_option(keyboard, window_module.MODIFIER_LOCKED)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_double_click_can_lock(keyboard):
-    keyboard.set_modifier_action("double", window_module.MODIFIER_ACTION_LOCKED)
+    keyboard.input.set_modifier_action("double", window_module.MODIFIER_ACTION_LOCKED)
     tap_modifier(keyboard)
 
     widget = double_press(keyboard)
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_double_click_can_turn_off(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
-    keyboard.set_modifier_action("double", window_module.MODIFIER_ACTION_OFF)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
+    keyboard.input.set_modifier_action("double", window_module.MODIFIER_ACTION_OFF)
     tap_modifier(keyboard)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
     widget = double_press(keyboard)
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_double_click_panel_works_when_character_alternatives_are_disabled(
     keyboard,
 ):
-    keyboard.set_alternatives_enabled(False)
+    keyboard.input.set_alternatives_enabled(False)
     pump()
     tap_modifier(keyboard)
 
     widget = double_press(keyboard)
     release_modifier(keyboard, widget)
 
-    popover = keyboard.modifier_options_popover
+    popover = keyboard.input.modifier_options_popover
     assert popover is not None
     assert set(popover.buttons)
     click_modifier_option(keyboard, window_module.MODIFIER_OFF)
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_double_click_detection_falls_back_to_timestamps(keyboard):
     import time
 
-    keyboard.set_modifier_action("double", window_module.MODIFIER_ACTION_LOCKED)
+    keyboard.input.set_modifier_action("double", window_module.MODIFIER_ACTION_LOCKED)
     tap_modifier(keyboard)
-    keyboard._modifier_last_single["Shift_L"] = (time.monotonic(), "off")
+    keyboard.input._modifier_last_single["Shift_L"] = (time.monotonic(), "off")
 
     widget = press_modifier(keyboard)
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_panel_selection_emit_once_sends_the_modifier_and_returns_off(
     keyboard,
 ):
     backend = RecordingBackend()
-    keyboard.backend = backend
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.backend = backend
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     pump()
 
     widget = press_modifier(keyboard)
@@ -352,13 +352,13 @@ def test_panel_selection_emit_once_sends_the_modifier_and_returns_off(
 
     assert backend.events[-1][0] == "Shift_L"
     assert backend.events[-1][1]["Shift_L"] is False
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_panel_selection_emit_locked_persists_and_emits_on_tap(keyboard):
     backend = RecordingBackend()
-    keyboard.backend = backend
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.backend = backend
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     pump()
 
     widget = press_modifier(keyboard)
@@ -366,25 +366,25 @@ def test_panel_selection_emit_locked_persists_and_emits_on_tap(keyboard):
     click_modifier_option(keyboard, window_module.MODIFIER_DIRECT_LOCKED)
 
     assert (
-        keyboard.modifier_states["Shift_L"]
+        keyboard.input.modifier_states["Shift_L"]
         == window_module.MODIFIER_DIRECT_LOCKED
     )
-    assert keyboard.modifiers["Shift_L"] is False
+    assert keyboard.input.modifiers["Shift_L"] is False
 
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
     tap_modifier(keyboard)
 
     assert backend.events[-1][0] == "Shift_L"
     assert (
-        keyboard.modifier_states["Shift_L"]
+        keyboard.input.modifier_states["Shift_L"]
         == window_module.MODIFIER_DIRECT_LOCKED
     )
 
 
 def test_direct_locked_single_click_emits_and_stays(keyboard):
     backend = RecordingBackend()
-    keyboard.backend = backend
-    keyboard.set_modifier_state(
+    keyboard.input.backend = backend
+    keyboard.input.set_modifier_state(
         "Shift_L", window_module.MODIFIER_DIRECT_LOCKED
     )
 
@@ -392,34 +392,34 @@ def test_direct_locked_single_click_emits_and_stays(keyboard):
 
     assert backend.events[-1][0] == "Shift_L"
     assert (
-        keyboard.modifier_states["Shift_L"]
+        keyboard.input.modifier_states["Shift_L"]
         == window_module.MODIFIER_DIRECT_LOCKED
     )
 
 
 def test_direct_locked_single_click_off_turns_it_off(keyboard):
-    keyboard.set_modifier_state(
+    keyboard.input.set_modifier_state(
         "Shift_L", window_module.MODIFIER_DIRECT_LOCKED
     )
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_OFF)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_OFF)
 
     tap_modifier(keyboard)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_panel_without_a_selection_keeps_the_current_state(keyboard):
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
 
     widget = press_modifier(keyboard)
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def modifier_option_icon_names(keyboard):
-    popover = keyboard.modifier_options_popover
+    popover = keyboard.input.modifier_options_popover
     assert popover is not None
     names = []
     for button in popover.buttons.values():
@@ -434,7 +434,7 @@ def modifier_option_icon_names(keyboard):
 
 
 def test_modifier_panel_uses_icons(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     pump()
 
     widget = press_modifier(keyboard)
@@ -448,19 +448,19 @@ def test_modifier_panel_uses_icons(keyboard):
 
 
 def test_modifier_visual_states(keyboard):
-    button = keyboard.modifier_buttons["Shift_L"]
+    button = keyboard.grid_ui.modifier_buttons["Shift_L"]
     style = button.get_style_context()
 
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
     assert style.has_class("active-command-modifier")
     assert not style.has_class("locked-modifier")
     assert not style.has_class("direct-modifier")
 
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
     assert style.has_class("active-command-modifier")
     assert style.has_class("locked-modifier")
 
-    keyboard.set_modifier_state(
+    keyboard.input.set_modifier_state(
         "Shift_L", window_module.MODIFIER_DIRECT_LOCKED
     )
     assert not style.has_class("active-command-modifier")
@@ -468,141 +468,141 @@ def test_modifier_visual_states(keyboard):
 
 
 def test_oneshot_modifier_is_consumed_by_the_next_key(keyboard):
-    keyboard.backend = RecordingBackend()
-    keyboard.update_modifier("Shift_L", True)
+    keyboard.input.backend = RecordingBackend()
+    keyboard.input.update_modifier("Shift_L", True)
 
-    keyboard.emit_key("A")
+    keyboard.input.emit_key("A")
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
-    assert keyboard.modifiers["Shift_L"] is False
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifiers["Shift_L"] is False
 
 
 def test_locked_modifier_survives_key_emissions(keyboard):
-    keyboard.backend = RecordingBackend()
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.backend = RecordingBackend()
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
 
-    keyboard.emit_key("A")
-    keyboard.emit_key("B")
+    keyboard.input.emit_key("A")
+    keyboard.input.emit_key("B")
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
-    assert keyboard.modifiers["Shift_L"] is True
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifiers["Shift_L"] is True
 
 
 def test_repeat_keeps_a_oneshot_modifier_until_release(
     keyboard, monkeypatch
 ):
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.update_modifier("Shift_L", True)
+    keyboard.input.update_modifier("Shift_L", True)
 
-    widget = keyboard.key_buttons["A"]
-    keyboard.on_key_button_press_event(widget, FakeEvent(), "A")
+    widget = keyboard.grid_ui.key_buttons["A"]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(), "A")
     assert backend.events[0][1]["Shift_L"] is True
 
-    keyboard.start_repeat("A")
-    keyboard.repeat_key("A")
+    keyboard.input.start_repeat("A")
+    keyboard.input.repeat_key("A")
     assert backend.events[1][1]["Shift_L"] is True
-    assert keyboard.modifiers["Shift_L"] is True
+    assert keyboard.input.modifiers["Shift_L"] is True
 
-    keyboard.on_key_button_release_event(widget, FakeEvent(), "A")
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), "A")
 
-    assert keyboard.modifiers["Shift_L"] is False
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifiers["Shift_L"] is False
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_repeat_keeps_a_locked_modifier_after_release(keyboard, monkeypatch):
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
 
-    widget = keyboard.key_buttons["A"]
-    keyboard.on_key_button_press_event(widget, FakeEvent(), "A")
-    keyboard.start_repeat("A")
-    keyboard.repeat_key("A")
-    keyboard.on_key_button_release_event(widget, FakeEvent(), "A")
+    widget = keyboard.grid_ui.key_buttons["A"]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(), "A")
+    keyboard.input.start_repeat("A")
+    keyboard.input.repeat_key("A")
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), "A")
 
-    assert keyboard.modifiers["Shift_L"] is True
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifiers["Shift_L"] is True
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_quick_tap_consumes_a_oneshot_modifier_on_release(
     keyboard, monkeypatch
 ):
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.update_modifier("Shift_L", True)
+    keyboard.input.update_modifier("Shift_L", True)
 
-    widget = keyboard.key_buttons["A"]
-    keyboard.on_key_button_press_event(widget, FakeEvent(), "A")
-    keyboard.on_key_button_release_event(widget, FakeEvent(), "A")
+    widget = keyboard.grid_ui.key_buttons["A"]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(), "A")
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), "A")
 
     assert backend.events[0][1]["Shift_L"] is True
-    assert keyboard.modifiers["Shift_L"] is False
+    assert keyboard.input.modifiers["Shift_L"] is False
 
 
 def test_deferred_repeat_emission_keeps_a_oneshot_modifier(
     keyboard, monkeypatch
 ):
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.gesture_controller = FakeGestureController()
-    keyboard.update_modifier("Shift_L", True)
+    keyboard.input.gesture_controller = FakeGestureController()
+    keyboard.input.update_modifier("Shift_L", True)
 
-    widget = keyboard.key_buttons["A"]
-    keyboard.on_key_button_press_event(widget, FakeEvent(), "A")
+    widget = keyboard.grid_ui.key_buttons["A"]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(), "A")
     assert backend.events == []
 
-    keyboard.start_repeat("A")
+    keyboard.input.start_repeat("A")
     assert backend.events[0][1]["Shift_L"] is True
 
-    keyboard.repeat_key("A")
+    keyboard.input.repeat_key("A")
     assert backend.events[1][1]["Shift_L"] is True
 
-    keyboard.on_key_button_release_event(widget, FakeEvent(), "A")
-    assert keyboard.modifiers["Shift_L"] is False
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), "A")
+    assert keyboard.input.modifiers["Shift_L"] is False
 
 
 def test_oneshot_command_modifier_is_consumed_by_a_shortcut(keyboard):
     backend = RecordingBackend()
-    keyboard.backend = backend
-    keyboard.update_modifier("Ctrl_L", True)
+    keyboard.input.backend = backend
+    keyboard.input.update_modifier("Ctrl_L", True)
 
-    widget = keyboard.key_buttons["A"]
-    keyboard.on_key_button_press_event(widget, FakeEvent(), "A")
-    keyboard.on_key_button_release_event(widget, FakeEvent(), "A")
+    widget = keyboard.grid_ui.key_buttons["A"]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(), "A")
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), "A")
 
     assert backend.events[-1][1]["Ctrl_L"] is True
-    assert keyboard.modifier_states["Ctrl_L"] == window_module.MODIFIER_OFF
-    assert keyboard.modifiers["Ctrl_L"] is False
+    assert keyboard.input.modifier_states["Ctrl_L"] == window_module.MODIFIER_OFF
+    assert keyboard.input.modifiers["Ctrl_L"] is False
 
 
 def test_locked_command_modifier_survives_a_shortcut(keyboard):
     backend = RecordingBackend()
-    keyboard.backend = backend
-    keyboard.set_modifier_state("Ctrl_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.backend = backend
+    keyboard.input.set_modifier_state("Ctrl_L", window_module.MODIFIER_LOCKED)
 
-    widget = keyboard.key_buttons["A"]
-    keyboard.on_key_button_press_event(widget, FakeEvent(), "A")
-    keyboard.on_key_button_release_event(widget, FakeEvent(), "A")
+    widget = keyboard.grid_ui.key_buttons["A"]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(), "A")
+    keyboard.input.on_key_button_release_event(widget, FakeEvent(), "A")
 
     assert backend.events[-1][1]["Ctrl_L"] is True
-    assert keyboard.modifier_states["Ctrl_L"] == window_module.MODIFIER_LOCKED
-    assert keyboard.modifiers["Ctrl_L"] is True
+    assert keyboard.input.modifier_states["Ctrl_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifiers["Ctrl_L"] is True
 
 
 def test_settings_dialog_exposes_modifier_gesture_actions(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
-    keyboard.set_modifier_action("double", window_module.MODIFIER_ACTION_PANEL)
-    keyboard.set_modifier_action("long", window_module.MODIFIER_ACTION_LOCKED)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
+    keyboard.input.set_modifier_action("double", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_action("long", window_module.MODIFIER_ACTION_LOCKED)
 
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    combos = keyboard.settings_modifier_action_combos
+    combos = keyboard.settings_ui.settings_modifier_action_combos
     assert set(combos) == {"single", "double", "long"}
     assert combos["single"].get_active_id() == "oneshot"
     assert combos["double"].get_active_id() == "panel"
@@ -612,50 +612,50 @@ def test_settings_dialog_exposes_modifier_gesture_actions(keyboard):
     pump()
     assert keyboard.modifier_single_action == "locked"
 
-    delay = keyboard.settings_modifier_long_press_delay
+    delay = keyboard.settings_ui.settings_modifier_long_press_delay
     assert delay is not None
     assert delay.get_value() == 400
     delay.set_value(650)
     pump()
     assert keyboard.modifier_long_press_delay_ms == 650
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_modifier_action_combos_include_off(keyboard):
-    keyboard.open_settings_dialog()
+    keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    for gesture, combo in keyboard.settings_modifier_action_combos.items():
+    for gesture, combo in keyboard.settings_ui.settings_modifier_action_combos.items():
         assert combo.set_active_id("off") is True
-        assert keyboard.get_modifier_action(gesture) == "off"
+        assert keyboard.input.get_modifier_action(gesture) == "off"
 
-    keyboard.settings_dialog.destroy()
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()
 
 
 def test_modifier_panel_is_rendered_inside_the_keyboard(keyboard):
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     keyboard.show_all()
     pump()
 
     # The overlay widgets are prepared before the window is mapped, but the
     # public attribute stays None until the picker is actually opened.
-    assert keyboard._modifier_options_panel is not None
-    assert keyboard.modifier_options_popover is None
+    assert keyboard.input._modifier_options_panel is not None
+    assert keyboard.input.modifier_options_popover is None
     # Window.show_all() must not reveal the empty picker or its layer.
-    assert not keyboard._modifier_options_panel.panel.get_visible()
+    assert not keyboard.input._modifier_options_panel.panel.get_visible()
 
     widget = press_modifier(keyboard)
     release_modifier(keyboard, widget)
 
-    panel = keyboard.modifier_options_popover
+    panel = keyboard.input.modifier_options_popover
     assert isinstance(panel, ModifierOptionsPanel)
     assert not isinstance(panel, Gtk.Popover)
     assert panel.is_showing()
     assert panel.panel.get_visible()
-    assert panel.layer in keyboard.grid_overlay.get_children()
+    assert panel.layer in keyboard.grid_ui.grid_overlay.get_children()
     assert panel.panel in panel.layer.get_children()
     # No extra GdkWindow/subsurface may be created on the lock screen.
     assert not panel.layer.get_has_window()
@@ -665,13 +665,13 @@ def test_modifier_panel_is_rendered_inside_the_keyboard(keyboard):
 def test_modifier_panel_closes_on_outside_click_without_changing_the_state(
     keyboard,
 ):
-    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     pump()
 
     widget = press_modifier(keyboard)
     release_modifier(keyboard, widget)
-    panel = keyboard.modifier_options_popover
+    panel = keyboard.input.modifier_options_popover
     assert panel.is_showing()
 
     outside = FakeEvent(button=1, x=1000, y=1000)
@@ -681,18 +681,18 @@ def test_modifier_panel_closes_on_outside_click_without_changing_the_state(
     pump()
 
     assert not panel.is_showing()
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
 def test_lockscreen_modifier_panel_opens_and_selects(make_keyboard):
     keyboard = make_keyboard(role="lockscreen")
-    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
     pump()
 
     widget = press_modifier(keyboard)
     release_modifier(keyboard, widget)
 
-    panel = keyboard.modifier_options_popover
+    panel = keyboard.input.modifier_options_popover
     assert isinstance(panel, ModifierOptionsPanel)
     assert set(panel.buttons) == {
         window_module.MODIFIER_OFF,
@@ -710,5 +710,5 @@ def test_lockscreen_modifier_panel_opens_and_selects(make_keyboard):
     panel.buttons[window_module.MODIFIER_LOCKED].emit("clicked")
     pump()
 
-    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
     assert not panel.is_showing()

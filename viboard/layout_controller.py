@@ -1,16 +1,48 @@
 """Layout selection, orientation handling and key-map helpers."""
 
+import os
 import unicodedata
 
-from .constants import MODIFIER_KEYS, ORIENTATION_LANDSCAPE, ORIENTATION_PORTRAIT
+from .constants import (
+    DEFAULT_KEYBOARD_LAYOUT,
+    MODIFIER_KEYS,
+    ORIENTATION_LANDSCAPE,
+    ORIENTATION_PORTRAIT,
+)
 from .gtk import Gdk, GLib, Gtk
 from .keymaps import merge_key_map
-from .layouts import get_default_layout_key, load_keyboard_layout
+from .layouts import (
+    discover_language_metadata,
+    discover_layouts,
+    get_default_layout_key,
+    get_layout_choices,
+    load_keyboard_layout,
+)
 
 
-class LayoutControllerMixin:
+from .context import ControllerBase
+
+
+class LayoutController(ControllerBase):
     """Layout resolution, orientation, AltGr maps and alternatives."""
 
+    def __init__(self, host):
+        super().__init__(host)
+        layout_dir = os.path.join(host.CONFIG_DIR, "languages")
+        self.keyboard_layouts = discover_layouts(layout_dir)
+        self.language_metadata = discover_language_metadata(layout_dir)
+        self.keyboard_layout_choices = get_layout_choices(self.keyboard_layouts)
+        self.key_alternatives = {}
+        self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
+        self.layout_variant = "default"
+        self.current_orientation = ORIENTATION_PORTRAIT
+        self._syncing_layout_items = False
+        self._active_layout_config = None
+        self.current_layout_error = None
+        self.layout_character_lookup = {}
+        self.altgr_map = {}
+        self.altgr_shift_map = {}
+        self.discovered_shifted_map = {}
 
     def normalize_keyboard_layout(self, layout_key):
         if layout_key in self.keyboard_layouts:
@@ -44,7 +76,7 @@ class LayoutControllerMixin:
         ]
 
     def get_preferred_layout(self, language, orientation):
-        preference = self.layout_preferences.get(language, {}).get(orientation)
+        preference = self.host.layout_preferences.get(language, {}).get(orientation)
         if preference in self.keyboard_layouts:
             metadata = self.keyboard_layouts[preference]
             if metadata.get("language", preference) == language:
@@ -60,7 +92,7 @@ class LayoutControllerMixin:
         return None
 
     def resolve_layout_for_orientation(self, language, orientation):
-        language = self.normalize_language(language)
+        language = self.host.language_detector.normalize_language(language)
         other_orientation = (
             ORIENTATION_LANDSCAPE
             if orientation == ORIENTATION_PORTRAIT
@@ -91,21 +123,21 @@ class LayoutControllerMixin:
         return get_default_layout_key(self.keyboard_layouts)
 
     def apply_language(self, language):
-        language = self.normalize_language(language)
-        self.language = language
+        language = self.host.language_detector.normalize_language(language)
+        self.host.language = language
         target = self.resolve_layout_for_orientation(language, self.current_orientation)
         if target != self.keyboard_layout:
             self._apply_layout(target)
         else:
-            self.save_settings()
-        self.refresh_settings_comboboxes()
+            self.host.settings_io.save_settings()
+        self.host.settings_ui.refresh_settings_comboboxes()
         self.refresh_header_layout_selector()
 
     def get_screen_orientation(self):
         display = Gdk.Display.get_default()
         monitor = None
         if display is not None:
-            window = self.get_window()
+            window = self.host.get_window()
             if window is not None:
                 try:
                     monitor = display.get_monitor_at_window(window)
@@ -132,7 +164,7 @@ class LayoutControllerMixin:
                     else ORIENTATION_PORTRAIT
                 )
 
-        width, height = self.get_size()
+        width, height = self.host.get_size()
         if width > 1 and height > 1:
             return (
                 ORIENTATION_LANDSCAPE
@@ -173,19 +205,19 @@ class LayoutControllerMixin:
             return False
 
         self.current_orientation = orientation
-        if self.layout_lock:
+        if self.host.layout_lock:
             return False
         self.apply_orientation_layout()
         return False
 
     def apply_orientation_layout(self):
         target = self.resolve_layout_for_orientation(
-            self.language, self.current_orientation
+            self.host.language, self.current_orientation
         )
         if target != self.keyboard_layout:
             self._apply_layout(target)
         self.refresh_header_layout_selector()
-        self.refresh_settings_comboboxes()
+        self.host.settings_ui.refresh_settings_comboboxes()
 
     def get_layout_config(self):
         if getattr(self, "_active_layout_config", None) is None:
@@ -511,8 +543,8 @@ class LayoutControllerMixin:
     def apply_backend_key_map(self):
         config = self.get_layout_config()
         if config is not None:
-            self.backend.set_key_map(merge_key_map(config))
-        self.update_input_warning()
+            self.host.input.backend.set_key_map(merge_key_map(config))
+        self.host.input.update_input_warning()
 
     def get_key_alternatives(self, key_event):
         """Return the alternatives defined for a key in the active layout."""
@@ -521,8 +553,8 @@ class LayoutControllerMixin:
     def get_key_alternatives_for_display(self, key_event):
         """Return alternatives with the same case as the key currently shows."""
         chars = self.get_key_alternatives(key_event)
-        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
-        uppercase_active = shift_active != self.caps_lock_active
+        shift_active = self.host.input.modifiers["Shift_L"] or self.host.input.modifiers["Shift_R"]
+        uppercase_active = shift_active != self.host.input.caps_lock_active
 
         display = []
         for char in chars:
@@ -538,61 +570,61 @@ class LayoutControllerMixin:
 
     def set_keyboard_layout(self, layout_key):
         if layout_key == "auto":
-            if not self.auto_layout:
-                self.auto_layout = True
-                self._detect_and_apply_language()
-                self.save_settings()
+            if not self.host.auto_layout:
+                self.host.auto_layout = True
+                self.host.language_detector._detect_and_apply_language()
+                self.host.settings_io.save_settings()
             return
 
         normalized_layout = self.normalize_keyboard_layout(layout_key)
         metadata = self.keyboard_layouts[normalized_layout]
         language = metadata.get("language", normalized_layout)
-        self.language = language
-        self.layout_preferences.setdefault(language, {})[
+        self.host.language = language
+        self.host.layout_preferences.setdefault(language, {})[
             self.current_orientation
         ] = normalized_layout
         self._apply_layout(normalized_layout)
-        self.refresh_settings_comboboxes()
+        self.host.settings_ui.refresh_settings_comboboxes()
 
     def _apply_layout(self, layout_key):
-        self.cancel_press_session()
+        self.host.input.cancel_press_session()
         normalized_layout = self.normalize_keyboard_layout(layout_key)
         self.keyboard_layout = normalized_layout
         self._active_layout_config = None
         metadata = self.keyboard_layouts[normalized_layout]
-        self.language = metadata.get("language", normalized_layout)
+        self.host.language = metadata.get("language", normalized_layout)
         self.layout_variant = metadata.get("variant", "default")
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
-        self.clear_suggestion_override(update=False)
-        self.current_word = ""
-        rebuilt = self.rebuild_keyboard_grid()
+        self.host.suggestions_ui.clear_suggestion_override(update=False)
+        self.host.suggestions_ui.current_word = ""
+        rebuilt = self.host.grid_ui.rebuild_keyboard_grid()
         if rebuilt:
             self.current_layout_error = None
-        self.current_word = ""
-        self.update_suggestions()
-        self.sync_tray_items()
-        self.save_settings()
+        self.host.suggestions_ui.current_word = ""
+        self.host.suggestions_ui.update_suggestions()
+        self.host.tray.sync_tray_items()
+        self.host.settings_io.save_settings()
         self.refresh_header_layout_selector()
-        if rebuilt and self.gesture_controller is not None:
-            self.gesture_controller.refresh_layout_cache()
-            self.gesture_controller.queue_overlay_draw()
+        if rebuilt and self.host.input.gesture_controller is not None:
+            self.host.input.gesture_controller.refresh_layout_cache()
+            self.host.input.gesture_controller.queue_overlay_draw()
 
     def refresh_header_layout_selector(self):
-        self.populate_tray_layout_menu()
-        if getattr(self, "layout_selector", None) is None:
+        self.host.tray.populate_tray_layout_menu()
+        if getattr(self.host.header_ui, "layout_selector", None) is None:
             return
         self._syncing_layout_items = True
         try:
-            if self.layout_selector.get_model() is None:
-                self.layout_selector.set_model(Gtk.ListStore(str, str))
-            self.layout_selector.remove_all()
-            choices = self.get_layout_choices_for_language(self.language)
+            if self.host.header_ui.layout_selector.get_model() is None:
+                self.host.header_ui.layout_selector.set_model(Gtk.ListStore(str, str))
+            self.host.header_ui.layout_selector.remove_all()
+            choices = self.get_layout_choices_for_language(self.host.language)
             if not choices:
                 choices = self.keyboard_layout_choices
             for layout_key, layout_name in choices:
-                self.layout_selector.append(layout_key, layout_name)
-            self.layout_selector.set_active_id(self.keyboard_layout)
+                self.host.header_ui.layout_selector.append(layout_key, layout_name)
+            self.host.header_ui.layout_selector.set_active_id(self.keyboard_layout)
         finally:
             self._syncing_layout_items = False
 

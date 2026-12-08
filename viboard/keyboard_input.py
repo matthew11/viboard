@@ -27,9 +27,42 @@ from .gtk import Gdk, GLib, Gtk
 from .modifier_options import ModifierOptionsPanel
 
 
-class KeyboardInputMixin:
+from .context import ControllerBase
+
+
+class KeyboardInputController(ControllerBase):
     """Press sessions, modifiers, repeat and key emission."""
 
+    def __init__(self, host):
+        super().__init__(host)
+        self.backend = None
+        self.modifiers = {mod_key: False for mod_key in MODIFIER_KEYS}
+        self.modifier_states = {
+            mod_key: MODIFIER_OFF for mod_key in MODIFIER_KEYS
+        }
+        self.caps_lock_active = False
+        self.gesture_controller = None
+        self.gesture_enabled = True
+        self.gesture_visual_feedback_enabled = True
+        self.alternatives_popup = None
+        self.modifier_options_popover = None
+        self._modifier_options_panel = None
+        self._repeat_key_event = None
+        self._press_widget = None
+        self._press_key_event = None
+        self._press_anchor = None
+        self._press_state = None
+        self._press_hold_action = None
+        self._press_can_gesture = False
+        self._press_primary_emitted = False
+        self._press_modifier_reset_pending = False
+        self._modifier_press_key = None
+        self._modifier_press_widget = None
+        self._modifier_delay_source = None
+        self._modifier_long_press_triggered = False
+        self._modifier_double_press = False
+        self._modifier_double_key = None
+        self._modifier_last_single = {}
 
     def sync_caps_lock_from_system(self, keymap=None, connect=False):
         try:
@@ -60,7 +93,7 @@ class KeyboardInputMixin:
         # A layout error already replaces the grid with its own message; do
         # not stack a second, less specific warning on top of it.
         if (
-            self.current_layout_error is None
+            self.host.layouts.current_layout_error is None
             and hasattr(backend, "key_map")
             and backend.key_map == {}
         ):
@@ -74,7 +107,7 @@ class KeyboardInputMixin:
         return None
 
     def update_input_warning(self):
-        banner = getattr(self, "warning_banner", None)
+        banner = getattr(self.host, "warning_banner", None)
         if banner is None:
             return
 
@@ -93,17 +126,17 @@ class KeyboardInputMixin:
                 self.gesture_visual_feedback_enabled
             )
         if sync_controls:
-            self.sync_visual_feedback_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_visual_feedback_controls()
+        self.host.settings_io.save_settings()
 
     def enable_gesture_typing(self, sync_controls=True, save=True):
-        if self.lockscreen_mode:
+        if self.host.lockscreen_mode:
             return
         if self.gesture_controller is None:
             gesture_module = importlib.import_module(f"{__package__}.gesture")
             self.gesture_controller = gesture_module.GestureTypingController(
-                self,
-                self.grid_overlay,
+                self.host,
+                self.host.grid_ui.grid_overlay,
             )
             self.gesture_controller.refresh_layout_cache()
             self.gesture_controller.queue_overlay_draw()
@@ -113,10 +146,10 @@ class KeyboardInputMixin:
 
         self.gesture_enabled = True
         if sync_controls:
-            self.sync_gesture_controls()
-            self.sync_visual_feedback_controls()
+            self.host.settings_ui.sync_gesture_controls()
+            self.host.settings_ui.sync_visual_feedback_controls()
         if save:
-            self.save_settings()
+            self.host.settings_io.save_settings()
 
     def disable_gesture_typing(self, sync_controls=True, save=True):
         had_gesture_commit = (
@@ -129,15 +162,15 @@ class KeyboardInputMixin:
 
         self.gesture_enabled = False
         if had_gesture_commit:
-            self.suggestion_override = None
-            self.update_suggestions()
+            self.host.suggestions_ui.suggestion_override = None
+            self.host.suggestions_ui.update_suggestions()
 
         sys.modules.pop(f"{__package__}.gesture", None)
         if sync_controls:
-            self.sync_gesture_controls()
-            self.sync_visual_feedback_controls()
+            self.host.settings_ui.sync_gesture_controls()
+            self.host.settings_ui.sync_visual_feedback_controls()
         if save:
-            self.save_settings()
+            self.host.settings_io.save_settings()
 
     def modifier_action_attribute(self, gesture):
         return {
@@ -147,91 +180,91 @@ class KeyboardInputMixin:
         }[gesture]
 
     def get_modifier_action(self, gesture):
-        return getattr(self, self.modifier_action_attribute(gesture))
+        return getattr(self.host, self.modifier_action_attribute(gesture))
 
     def set_modifier_action(self, gesture, action, sync_controls=True):
         if action not in MODIFIER_ACTIONS:
             return
         attribute = self.modifier_action_attribute(gesture)
-        if getattr(self, attribute) == action:
+        if getattr(self.host, attribute) == action:
             return
 
-        setattr(self, attribute, action)
+        setattr(self.host, attribute, action)
         for modifier in self.modifiers:
             self._update_modifier_button(modifier)
         if sync_controls:
-            self.sync_modifier_action_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_modifier_action_controls()
+        self.host.settings_io.save_settings()
 
     def clamp_modifier_long_press_delay(self, delay_ms):
         return max(
-            self.MODIFIER_LONG_PRESS_MIN_MS,
+            self.host.MODIFIER_LONG_PRESS_MIN_MS,
             min(
-                self.MODIFIER_LONG_PRESS_MAX_MS,
+                self.host.MODIFIER_LONG_PRESS_MAX_MS,
                 int(round(float(delay_ms))),
             ),
         )
 
     def set_modifier_long_press_delay(self, delay_ms, sync_controls=True):
         delay_ms = self.clamp_modifier_long_press_delay(delay_ms)
-        if delay_ms == self.modifier_long_press_delay_ms:
+        if delay_ms == self.host.modifier_long_press_delay_ms:
             return
 
-        self.modifier_long_press_delay_ms = delay_ms
+        self.host.modifier_long_press_delay_ms = delay_ms
         if sync_controls:
-            self.sync_modifier_action_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_modifier_action_controls()
+        self.host.settings_io.save_settings()
 
     def get_hold_mode(self):
-        return self.hold_priority
+        return self.host.hold_priority
 
     def set_alternatives_enabled(self, enabled, sync_controls=True):
         enabled = bool(enabled)
-        if enabled == self.alternatives_enabled:
+        if enabled == self.host.alternatives_enabled:
             return
 
-        self.alternatives_enabled = enabled
+        self.host.alternatives_enabled = enabled
         if sync_controls:
-            self.sync_hold_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_hold_controls()
+        self.host.settings_io.save_settings()
 
     def get_hold_action(self, key_event):
         if (
-            self.alternatives_enabled
-            and self.has_key_alternatives(key_event)
+            self.host.alternatives_enabled
+            and self.host.layouts.has_key_alternatives(key_event)
             and (
-                not self.key_repeat_enabled
-                or self.hold_priority == HOLD_PRIORITY_ALTERNATIVES
+                not self.host.key_repeat_enabled
+                or self.host.hold_priority == HOLD_PRIORITY_ALTERNATIVES
             )
         ):
             return HOLD_ACTION_ALTERNATIVES
-        if self.key_repeat_enabled:
+        if self.host.key_repeat_enabled:
             return HOLD_ACTION_REPEAT
         return None
 
     def set_key_repeat_interval(self, interval_ms, sync_controls=True):
         interval_ms = max(
-            self.KEY_REPEAT_MIN_INTERVAL_MS,
+            self.host.KEY_REPEAT_MIN_INTERVAL_MS,
             min(
-                self.KEY_REPEAT_MAX_INTERVAL_MS,
+                self.host.KEY_REPEAT_MAX_INTERVAL_MS,
                 int(round(float(interval_ms))),
             ),
         )
-        if interval_ms == self.key_repeat_interval_ms:
+        if interval_ms == self.host.key_repeat_interval_ms:
             return
 
-        self.key_repeat_interval_ms = interval_ms
+        self.host.key_repeat_interval_ms = interval_ms
         if hasattr(self, "repeat_source") and self._repeat_key_event is not None:
             GLib.source_remove(self.repeat_source)
             del self.repeat_source
             self.repeat_source = GLib.timeout_add(
-                self.key_repeat_interval_ms,
+                self.host.key_repeat_interval_ms,
                 self.repeat_key,
                 self._repeat_key_event,
             )
         if sync_controls:
-            self.sync_hold_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_hold_controls()
+        self.host.settings_io.save_settings()
 
     def update_modifier(self, key_event, value):
         self.set_modifier_state(
@@ -249,10 +282,10 @@ class KeyboardInputMixin:
         )
         self._update_modifier_button(key_event)
         if update_labels:
-            self.update_key_labels()
+            self.host.grid_ui.update_key_labels()
 
     def _update_modifier_button(self, key_event):
-        button = self.modifier_buttons.get(key_event)
+        button = self.host.grid_ui.modifier_buttons.get(key_event)
         if button is None:
             return
 
@@ -282,14 +315,14 @@ class KeyboardInputMixin:
 
     def get_modifier_tooltip(self, key_event):
         state = self.modifier_states.get(key_event, MODIFIER_OFF)
-        single = MODIFIER_ACTION_LABELS[self.modifier_single_action].lower()
-        double = MODIFIER_ACTION_LABELS[self.modifier_double_action].lower()
-        long = MODIFIER_ACTION_LABELS[self.modifier_long_action].lower()
+        single = MODIFIER_ACTION_LABELS[self.host.modifier_single_action].lower()
+        double = MODIFIER_ACTION_LABELS[self.host.modifier_double_action].lower()
+        long = MODIFIER_ACTION_LABELS[self.host.modifier_long_action].lower()
 
         if state == MODIFIER_DIRECT_LOCKED:
-            if self.modifier_single_action == MODIFIER_ACTION_OFF:
+            if self.host.modifier_single_action == MODIFIER_ACTION_OFF:
                 tap_hint = "tap: off"
-            elif self.modifier_single_action == MODIFIER_ACTION_PANEL:
+            elif self.host.modifier_single_action == MODIFIER_ACTION_PANEL:
                 tap_hint = "tap: options panel"
             else:
                 tap_hint = "tap: send the key"
@@ -309,7 +342,7 @@ class KeyboardInputMixin:
             changed = True
 
         if changed:
-            self.update_key_labels()
+            self.host.grid_ui.update_key_labels()
 
     def set_caps_lock_active(self, active, update_system=True):
         active = bool(active)
@@ -323,19 +356,19 @@ class KeyboardInputMixin:
             return
 
         self.caps_lock_active = active
-        button = self.key_buttons.get("CapsLock")
+        button = self.host.grid_ui.key_buttons.get("CapsLock")
         if button is not None:
             style_context = button.get_style_context()
             style_context.remove_class("active-modifier")
             style_context.remove_class("active-command-modifier")
             if active:
                 style_context.add_class("active-command-modifier")
-        self.update_key_labels()
+        self.host.grid_ui.update_key_labels()
 
     def toggle_caps_lock(self):
         self.set_caps_lock_active(not self.caps_lock_active)
-        self.current_word = ""
-        self.update_suggestions()
+        self.host.suggestions_ui.current_word = ""
+        self.host.suggestions_ui.update_suggestions()
 
     def on_key_button_press_event(self, widget, event, key_event):
         if event.type in (
@@ -350,7 +383,7 @@ class KeyboardInputMixin:
             return True
 
         self.cancel_press_session()
-        self.clear_suggestion_override(update=False)
+        self.host.suggestions_ui.clear_suggestion_override(update=False)
 
         if event.button == 3:
             if key_event not in self.modifiers:
@@ -379,7 +412,7 @@ class KeyboardInputMixin:
             return
 
         self.cancel_press_session()
-        self.clear_suggestion_override(update=False)
+        self.host.suggestions_ui.clear_suggestion_override(update=False)
 
         self._modifier_press_key = key_event
         self._modifier_press_widget = widget
@@ -397,7 +430,7 @@ class KeyboardInputMixin:
         self._modifier_last_single.pop(key_event, None)
 
         self._modifier_delay_source = GLib.timeout_add(
-            self.modifier_long_press_delay_ms,
+            self.host.modifier_long_press_delay_ms,
             self.on_modifier_long_press,
             key_event,
         )
@@ -440,15 +473,15 @@ class KeyboardInputMixin:
         # Panel actions open as soon as the hold threshold is reached, just
         # like the state-changing actions. The panel is pinned, so it survives
         # the release.
-        self.apply_modifier_action(key_event, self.modifier_long_action)
+        self.apply_modifier_action(key_event, self.host.modifier_long_action)
         return False
 
     def ensure_modifier_options_panel(self):
         if self._modifier_options_panel is None:
             self._modifier_options_panel = ModifierOptionsPanel(
                 self.apply_modifier_choice,
-                self.grid_overlay,
-                tooltips=not self.lockscreen_mode,
+                self.host.grid_ui.grid_overlay,
+                tooltips=not self.host.lockscreen_mode,
             )
         return self._modifier_options_panel
 
@@ -490,7 +523,7 @@ class KeyboardInputMixin:
         if self._modifier_double_press:
             self._modifier_double_press = False
             self._modifier_double_key = None
-            action = self.modifier_double_action
+            action = self.host.modifier_double_action
             if action == MODIFIER_ACTION_PANEL:
                 self.show_modifier_options(key_event)
             else:
@@ -506,7 +539,7 @@ class KeyboardInputMixin:
             return
 
         previous_state = self.modifier_states.get(key_event, MODIFIER_OFF)
-        action = self.modifier_single_action
+        action = self.host.modifier_single_action
         if action == MODIFIER_ACTION_PANEL:
             self.show_modifier_options(key_event)
         elif (
@@ -576,7 +609,7 @@ class KeyboardInputMixin:
 
         if self.gesture_controller is not None:
             self.gesture_controller.note_non_gesture_key()
-        self.track_current_word(key_event, modifiers)
+        self.host.suggestions_ui.track_current_word(key_event, modifiers)
         self.backend.emit_key(key_event, modifiers)
         self.consume_modifiers()
 
@@ -597,7 +630,7 @@ class KeyboardInputMixin:
         self.cancel_press_session()
 
         hold_action = self.get_hold_action(key_event)
-        if self.has_active_command_modifier():
+        if self.host.suggestions_ui.has_active_command_modifier():
             # Shortcuts must be emitted immediately; neither long-press
             # alternatives nor key repeat should take over a modified key.
             hold_action = None
@@ -625,13 +658,13 @@ class KeyboardInputMixin:
 
         if hold_action == HOLD_ACTION_ALTERNATIVES:
             self.delay_source = GLib.timeout_add(
-                self.KEY_REPEAT_DELAY_MS,
+                self.host.KEY_REPEAT_DELAY_MS,
                 self.show_alternatives_for_press,
                 key_event,
             )
         elif hold_action == HOLD_ACTION_REPEAT:
             self.delay_source = GLib.timeout_add(
-                self.KEY_REPEAT_DELAY_MS, self.start_repeat, key_event
+                self.host.KEY_REPEAT_DELAY_MS, self.start_repeat, key_event
             )
 
     def cancel_press_session(self):
@@ -659,7 +692,7 @@ class KeyboardInputMixin:
         )
 
     def get_overlay_point(self, widget, event):
-        translated = widget.translate_coordinates(self.grid_overlay, 0, 0)
+        translated = widget.translate_coordinates(self.host.grid_ui.grid_overlay, 0, 0)
         if translated is None:
             allocation = widget.get_allocation()
             translated = (allocation.x, allocation.y)
@@ -669,17 +702,17 @@ class KeyboardInputMixin:
         if self.gesture_controller is not None:
             pitch = self.gesture_controller.gesture_key_pitch
         else:
-            pitch = self.BASE_KEY_HEIGHT
+            pitch = self.host.BASE_KEY_HEIGHT
         return max(
-            self.GESTURE_START_MIN_DISTANCE,
-            pitch * self.GESTURE_START_DISTANCE_FACTOR,
+            self.host.GESTURE_START_MIN_DISTANCE,
+            pitch * self.host.GESTURE_START_DISTANCE_FACTOR,
         )
 
     def ensure_alternatives_popup(self):
         if self.alternatives_popup is None:
             module = importlib.import_module(f"{__package__}.alternatives")
             self.alternatives_popup = module.AlternativesPopup(
-                self, self.grid_overlay
+                self.host, self.host.grid_ui.grid_overlay
             )
         return self.alternatives_popup
 
@@ -694,7 +727,7 @@ class KeyboardInputMixin:
         ):
             return False
 
-        chars = self.get_key_alternatives_for_display(key_event)
+        chars = self.host.layouts.get_key_alternatives_for_display(key_event)
         if not chars:
             return False
 
@@ -843,7 +876,7 @@ class KeyboardInputMixin:
 
         self._repeat_key_event = key_event
         self.repeat_source = GLib.timeout_add(
-            self.key_repeat_interval_ms, self.repeat_key, key_event
+            self.host.key_repeat_interval_ms, self.repeat_key, key_event
         )
         return False
 
@@ -862,7 +895,7 @@ class KeyboardInputMixin:
         active_modifiers = self.modifiers if modifiers is None else modifiers
         if self.gesture_controller is not None:
             self.gesture_controller.note_non_gesture_key()
-        self.track_current_word(key_event, active_modifiers)
+        self.host.suggestions_ui.track_current_word(key_event, active_modifiers)
         self.backend.emit_key(key_event, active_modifiers)
         if not keep_modifiers:
             self.consume_modifiers()
@@ -881,7 +914,7 @@ class KeyboardInputMixin:
 
         if self.gesture_controller is not None:
             self.gesture_controller.note_non_gesture_key()
-        self.track_current_word(key_event, modifiers)
+        self.host.suggestions_ui.track_current_word(key_event, modifiers)
         self.backend.emit_key(key_event, modifiers)
         self.consume_modifiers()
         return True
@@ -892,7 +925,7 @@ class KeyboardInputMixin:
         if char == " ":
             return "Space", modifiers
 
-        key_event_with_shift = self.layout_character_lookup.get(char)
+        key_event_with_shift = self.host.layouts.layout_character_lookup.get(char)
         if key_event_with_shift is not None:
             key_event, needs_shift, needs_altgr = key_event_with_shift
             if self.caps_lock_active and char.isalpha():

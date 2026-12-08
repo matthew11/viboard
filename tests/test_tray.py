@@ -24,7 +24,7 @@ def make_notifier(keyboard):
 
 
 def test_gtk_menu_structure(keyboard):
-    menu = keyboard.build_tray_menu()
+    menu = keyboard.tray.build_tray_menu()
     labels = gtk_menu_labels(menu)
 
     assert "Settings" in labels
@@ -36,8 +36,8 @@ def test_gtk_menu_structure(keyboard):
 
 
 def test_gtk_menu_layout_submenu_is_language_filtered(keyboard):
-    keyboard.apply_language("en")
-    menu = keyboard.build_tray_menu()
+    keyboard.layouts.apply_language("en")
+    menu = keyboard.tray.build_tray_menu()
     layout_item = next(
         child
         for child in menu.get_children()
@@ -47,8 +47,8 @@ def test_gtk_menu_layout_submenu_is_language_filtered(keyboard):
     assert "English (US)" in submenu_labels
     assert "Hungarian" not in submenu_labels
 
-    keyboard.apply_language("hu")
-    keyboard.refresh_header_layout_selector()
+    keyboard.layouts.apply_language("hu")
+    keyboard.layouts.refresh_header_layout_selector()
     assert "Hungarian" in gtk_menu_labels(layout_item.get_submenu())
 
 
@@ -65,7 +65,7 @@ def test_native_menu_rows(keyboard):
 
 def test_get_layout_honours_parent_id(keyboard):
     notifier = make_notifier(keyboard)
-    keyboard.apply_language("hu")
+    keyboard.layouts.apply_language("hu")
 
     root = notifier.get_menu_layout(0)
     assert root[0] == 0
@@ -90,7 +90,7 @@ def test_toggle_state_updates_include_layout_and_lock(keyboard):
     assert 14 in updates
     layout_ids = [
         notifier.layout_item_id(index)
-        for index in range(len(keyboard.get_tray_layout_choices()))
+        for index in range(len(keyboard.tray.get_tray_layout_choices()))
     ]
     assert set(layout_ids) <= set(updates)
 
@@ -99,7 +99,7 @@ def test_settings_event_opens_dialog(keyboard, monkeypatch):
     notifier = make_notifier(keyboard)
     opened = []
     monkeypatch.setattr(
-        keyboard, "open_settings_dialog", lambda widget=None: opened.append(True)
+        keyboard.settings_ui, "open_settings_dialog", lambda widget=None: opened.append(True)
     )
 
     notifier.handle_menu_event(13, "clicked")
@@ -119,18 +119,18 @@ def test_key_repeat_event_toggles_state(keyboard):
 
 
 def test_close_quits_when_tray_icon_is_disabled(keyboard):
-    keyboard.tray_icon = None
+    keyboard.tray.tray_icon = None
 
     assert keyboard.on_delete_event(keyboard, None) is False
 
 
 def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):
-    keyboard.tray_icon = object()
+    keyboard.tray.tray_icon = object()
     calls = []
-    monkeypatch.setattr(keyboard, "save_settings", lambda: calls.append("save"))
+    monkeypatch.setattr(keyboard.settings_io, "save_settings", lambda: calls.append("save"))
     monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
     monkeypatch.setattr(
-        keyboard, "update_tray_menu", lambda: calls.append("update")
+        keyboard.tray, "update_tray_menu", lambda: calls.append("update")
     )
 
     assert keyboard.on_delete_event(keyboard, None) is True
@@ -140,14 +140,14 @@ def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):
 def test_layout_event_switches_layout(keyboard):
     notifier = make_notifier(keyboard)
     keyboard.language = "hu"
-    keyboard.current_orientation = keyboard.get_screen_orientation()
-    choices = keyboard.get_tray_layout_choices()
+    keyboard.layouts.current_orientation = keyboard.layouts.get_screen_orientation()
+    choices = keyboard.tray.get_tray_layout_choices()
     target_index = next(
-        index for index, (key, _label) in enumerate(choices) if key != keyboard.keyboard_layout
+        index for index, (key, _label) in enumerate(choices) if key != keyboard.layouts.keyboard_layout
     )
     target_key = choices[target_index][0]
 
     notifier.handle_menu_event(notifier.layout_item_id(target_index), "clicked")
     pump()
 
-    assert keyboard.keyboard_layout == target_key
+    assert keyboard.layouts.keyboard_layout == target_key

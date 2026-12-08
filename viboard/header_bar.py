@@ -5,18 +5,42 @@ from .gtk import Gdk, Gtk
 from .header_layout import layout_for_mode
 
 
-class HeaderMixin:
+from .context import ControllerBase
+
+
+class HeaderController(ControllerBase):
     """Builds the header bar and handles its own buttons."""
 
+    def __init__(self, host):
+        super().__init__(host)
+        self.header = None
+        if not host.lockscreen_mode:
+            self.header = Gtk.HeaderBar()
+            self.header.set_title(APP_DISPLAY_NAME)
+            self.header.set_show_close_button(True)
+        self.title_label = None
+        self.opacity_adjustment = None
+        self.opacity_scale = None
+        self.opacity_icon = None
+        self.opacity_control = None
+        self.lock_button = None
+        self.key_repeat_button = None
+        self.layout_selector = None
+        self.menu_button = None
+        self._lock_press_active = False
+        self._key_repeat_press_active = False
+        self._content_header = False
+        self._syncing_layout_items = False
+        self._header_layouts = None
 
     def create_settings(self):
         if self.header is None:
             return
-        self.title_label = self.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
+        self.title_label = self.host.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
         self.header.set_custom_title(self.title_label)
 
         self.opacity_adjustment = Gtk.Adjustment.new(
-            float(self.opacity), 0.0, 1.0, 0.05, 0.05, 0.0
+            float(self.host.theme.opacity), 0.0, 1.0, 0.05, 0.05, 0.0
         )
         self.opacity_scale = Gtk.Scale(
             orientation=Gtk.Orientation.HORIZONTAL,
@@ -28,7 +52,7 @@ class HeaderMixin:
         self.opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.opacity_scale.set_tooltip_text("opacity")
         self.opacity_scale.set_size_request(70, 18)
-        self.opacity_scale.connect("value-changed", self.on_opacity_changed)
+        self.opacity_scale.connect("value-changed", self.host.theme.on_opacity_changed)
 
         self.opacity_icon = Gtk.Label(label="◐")
         self.opacity_icon.set_name("opacity-icon")
@@ -88,18 +112,18 @@ class HeaderMixin:
         self.layout_selector = Gtk.ComboBoxText()
         self.layout_selector.set_tooltip_text("Layout for the current orientation")
         self.layout_selector.set_name("layout-selector")
-        for layout_key, layout_name in self.get_layout_choices_for_language(
-            self.language
+        for layout_key, layout_name in self.host.layouts.get_layout_choices_for_language(
+            self.host.language
         ):
             self.layout_selector.append(layout_key, layout_name)
         if not self.layout_selector.get_model() or len(
             self.layout_selector.get_model()
         ) == 0:
             # Fallback: show all layouts if none match current language.
-            for layout_key, layout_name in self.keyboard_layout_choices:
+            for layout_key, layout_name in self.host.layouts.keyboard_layout_choices:
                 self.layout_selector.append(layout_key, layout_name)
         # Set active based on current layout
-        self.layout_selector.set_active_id(self.keyboard_layout)
+        self.layout_selector.set_active_id(self.host.layouts.keyboard_layout)
         self.layout_selector.connect("changed", self.on_header_layout_changed)
 
         self.menu_button = self.create_hamburger_menu()
@@ -153,13 +177,13 @@ class HeaderMixin:
             return
         for child in list(self.header.get_children()):
             self.header.remove(child)
-        layout = layout_for_mode(self._header_layouts, self.window_mode)
+        layout = layout_for_mode(self._header_layouts, self.host.window_mode)
         if not layout.get("enabled", True):
             self._content_header = False
             parent = self.header.get_parent()
             if parent is not None and parent is not self:
                 parent.remove(self.header)
-            self.set_titlebar(None)
+            self.host.set_titlebar(None)
             return
         self.header.set_show_close_button(layout.get("show_close", True))
         center_ids = [
@@ -182,9 +206,9 @@ class HeaderMixin:
             if widget is not None:
                 self.header.pack_end(widget)
         if not self._content_header:
-            self.set_titlebar(self.header)
+            self.host.set_titlebar(self.header)
         for child in self.header.get_children():
-            self.make_shrinkable(child)
+            self.host.make_shrinkable(child)
 
     def use_content_header(self, enabled):
         """Use the header as regular content instead of a window titlebar.
@@ -195,21 +219,21 @@ class HeaderMixin:
         """
         if self.header is None:
             return
-        layout = layout_for_mode(self._header_layouts, self.window_mode)
+        layout = layout_for_mode(self._header_layouts, self.host.window_mode)
         if not layout.get("enabled", True):
             self._content_header = False
             parent = self.header.get_parent()
             if parent is not None and parent is not self:
                 parent.remove(self.header)
-            self.set_titlebar(None)
+            self.host.set_titlebar(None)
             return
-        content = self.get_child()
+        content = self.host.get_child()
         if content is None:
             return
         if enabled:
             self._content_header = True
-            if self.get_titlebar() is self.header:
-                self.set_titlebar(None)
+            if self.host.get_titlebar() is self.header:
+                self.host.set_titlebar(None)
             parent = self.header.get_parent()
             if parent is not None and parent is not content:
                 parent.remove(self.header)
@@ -221,39 +245,39 @@ class HeaderMixin:
             parent = self.header.get_parent()
             if parent is not None and parent is not self:
                 parent.remove(self.header)
-            self.set_titlebar(self.header)
+            self.host.set_titlebar(self.header)
         self.header.show_all()
 
     def set_header_layout(self, layouts):
         """Apply and persist a header layout (used by a future settings UI)."""
         self._header_layouts = layouts
-        self.header_layout = dump_header_layout(layouts)
+        self.host.header_layout = dump_header_layout(layouts)
         self.apply_header_layout()
-        self.save_settings()
+        self.host.settings_io.save_settings()
 
     def create_hamburger_menu(self):
         menu = Gtk.Menu()
 
         settings_item = Gtk.MenuItem(label="Settings")
-        settings_item.connect("activate", self.open_settings_dialog)
+        settings_item.connect("activate", self.host.settings_ui.open_settings_dialog)
         menu.append(settings_item)
 
         about_item = Gtk.MenuItem(label="About")
-        about_item.connect("activate", self.on_tray_about)
+        about_item.connect("activate", self.host.tray.on_tray_about)
         menu.append(about_item)
 
         homepage_item = Gtk.MenuItem(label="Homepage")
-        homepage_item.connect("activate", self.on_tray_homepage)
+        homepage_item.connect("activate", self.host.tray.on_tray_homepage)
         menu.append(homepage_item)
 
         report_bugs_item = Gtk.MenuItem(label="Report bugs")
-        report_bugs_item.connect("activate", self.on_report_bugs)
+        report_bugs_item.connect("activate", self.host.tray.on_report_bugs)
         menu.append(report_bugs_item)
 
         menu.append(Gtk.SeparatorMenuItem())
 
         quit_item = Gtk.MenuItem(label="Quit")
-        quit_item.connect("activate", self.on_tray_quit)
+        quit_item.connect("activate", self.host.tray.on_tray_quit)
         menu.append(quit_item)
 
         menu.show_all()
@@ -288,14 +312,14 @@ class HeaderMixin:
                 and 0 <= event.y <= allocation.height
             )
             if inside:
-                self.set_layout_lock(not self.layout_lock)
+                self.set_layout_lock(not self.host.layout_lock)
         return False
 
     def update_lock_button_appearance(self):
         if self.lock_button is None:
             return
         style = self.lock_button.get_style_context()
-        if self.layout_lock:
+        if self.host.layout_lock:
             style.add_class("checked")
         else:
             style.remove_class("checked")
@@ -307,23 +331,23 @@ class HeaderMixin:
 
     def set_layout_lock(self, enabled, sync_controls=True):
         enabled = bool(enabled)
-        if enabled == self.layout_lock:
+        if enabled == self.host.layout_lock:
             return
 
-        self.layout_lock = enabled
+        self.host.layout_lock = enabled
         if sync_controls:
             self.sync_layout_lock_controls()
         if not enabled:
             # Unlocking returns to the layout for the current orientation.
-            self.apply_orientation_layout()
-        self.save_settings()
+            self.host.layouts.apply_orientation_layout()
+        self.host.settings_io.save_settings()
 
     def sync_layout_lock_controls(self):
         self.update_lock_button_appearance()
-        if self.settings_layout_lock_check is not None:
-            if self.settings_layout_lock_check.get_active() != self.layout_lock:
-                self.settings_layout_lock_check.set_active(self.layout_lock)
-        self.sync_tray_items()
+        if self.host.settings_ui.settings_layout_lock_check is not None:
+            if self.host.settings_ui.settings_layout_lock_check.get_active() != self.host.layout_lock:
+                self.host.settings_ui.settings_layout_lock_check.set_active(self.host.layout_lock)
+        self.host.tray.sync_tray_items()
 
     def on_key_repeat_button_press_event(self, widget, event):
         if event.button != 1:
@@ -343,14 +367,14 @@ class HeaderMixin:
                 and 0 <= event.y <= allocation.height
             )
             if inside:
-                self.set_key_repeat_enabled(not self.key_repeat_enabled)
+                self.set_key_repeat_enabled(not self.host.key_repeat_enabled)
         return False
 
     def update_key_repeat_button_appearance(self):
         if self.key_repeat_button is None:
             return
         style = self.key_repeat_button.get_style_context()
-        if self.key_repeat_enabled:
+        if self.host.key_repeat_enabled:
             style.add_class("checked")
         else:
             style.remove_class("checked")
@@ -359,31 +383,31 @@ class HeaderMixin:
 
     def set_key_repeat_enabled(self, enabled, sync_controls=True):
         enabled = bool(enabled)
-        if enabled == self.key_repeat_enabled:
+        if enabled == self.host.key_repeat_enabled:
             return
 
-        self.key_repeat_enabled = enabled
+        self.host.key_repeat_enabled = enabled
         if not enabled:
-            self.stop_key_repeat()
+            self.host.input.stop_key_repeat()
         if sync_controls:
-            self.sync_hold_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_hold_controls()
+        self.host.settings_io.save_settings()
 
     def set_hold_mode(self, mode, sync_controls=True):
         mode = str(mode)
         if mode not in HOLD_PRIORITIES:
             return
-        if mode == self.hold_priority:
+        if mode == self.host.hold_priority:
             return
 
-        self.hold_priority = mode
+        self.host.hold_priority = mode
         if sync_controls:
-            self.sync_hold_controls()
-        self.save_settings()
+            self.host.settings_ui.sync_hold_controls()
+        self.host.settings_io.save_settings()
 
     def on_header_layout_changed(self, widget):
         if self._syncing_layout_items:
             return
         layout_key = widget.get_active_id()
-        if layout_key is not None and layout_key != self.keyboard_layout:
-            self.set_keyboard_layout(layout_key)
+        if layout_key is not None and layout_key != self.host.layouts.keyboard_layout:
+            self.host.layouts.set_keyboard_layout(layout_key)

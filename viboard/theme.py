@@ -10,9 +10,26 @@ from .environment import DESKTOP_ENV
 from .gtk import GLib, Gtk
 
 
-class ThemeMixin:
+from .context import ControllerBase
+
+
+class ThemeController(ControllerBase):
     """Theme CSS generation, provider registration and color controls."""
 
+    def __init__(self, host):
+        super().__init__(host)
+        self.opacity = "0.90"
+        self.css_provider = Gtk.CssProvider()
+        self.css_screen = None
+        self._css_provider_registered = False
+        self._opacity_css_pending = False
+
+    def remove_css_provider(self):
+        if self._css_provider_registered and self.css_screen is not None:
+            Gtk.StyleContext.remove_provider_for_screen(
+                self.css_screen, self.css_provider
+            )
+        self._css_provider_registered = False
 
     def apply_css(self):
         gnome_specific = ""
@@ -21,7 +38,7 @@ class ThemeMixin:
         theme_opacity = max(0.0, min(1.0, float(self.opacity)))
         command_modifier_rgb = (
             (0, 0, 0)
-            if self.style_variant == "classic" and self.bg_color == "255,0,0"
+            if self.host.style_variant == "classic" and self.host.bg_color == "255,0,0"
             else (194, 40, 40)
         )
 
@@ -88,7 +105,7 @@ class ThemeMixin:
         lock_key_border = "1px solid transparent"
         lock_key_background = "transparent"
         lock_key_image = "none"
-        lock_key_color = self.text_color
+        lock_key_color = self.host.text_color
         # The resting (unlocked) look is deliberately flat: only the icon is
         # visible, so an inactive toggle cannot be mistaken for the filled
         # checked state. The high-specificity selector also keeps the theme's
@@ -106,7 +123,7 @@ class ThemeMixin:
         popup_selected_background = "rgb(0, 202, 203)"
         popup_selected_text = "rgb(20, 24, 32)"
 
-        if self.style_variant == "onboard":
+        if self.host.style_variant == "onboard":
             lock_key_border = f"1px solid {rgba((12, 20, 32), 1.0)}"
             lock_key_background = rgba((48, 58, 76), 1.0)
             lock_key_image = (
@@ -334,7 +351,7 @@ class ThemeMixin:
             #viboard-main #suggestion-button label,
             #viboard-main #suggestion-button:disabled label {{
                 color: {rgba((216, 223, 234), 1.0)};
-                font-size: {self.suggestion_font_size}px;
+                font-size: {self.host.suggestions_ui.suggestion_font_size}px;
             }}
 
             #viboard-main #suggestion-button.has-suggestion {{
@@ -350,8 +367,8 @@ class ThemeMixin:
                 );
             }}
             """
-        elif self.style_variant == "enhanced":
-            base_rgb = parse_rgb_value(self.bg_color)
+        elif self.host.style_variant == "enhanced":
+            base_rgb = parse_rgb_value(self.host.bg_color)
             window_rgb = adjust_rgb(base_rgb, -40)
             header_rgb = adjust_rgb(base_rgb, -18)
             key_rgb = adjust_rgb(base_rgb, 30)
@@ -538,7 +555,7 @@ class ThemeMixin:
             #viboard-main #suggestion-button label,
             #viboard-main #suggestion-button:disabled label {{
                 color: rgb({rgb_css(text_rgb)});
-                font-size: {self.suggestion_font_size}px;
+                font-size: {self.host.suggestions_ui.suggestion_font_size}px;
             }}
 
             #viboard-main #suggestion-button.has-suggestion {{
@@ -551,26 +568,26 @@ class ThemeMixin:
             }}
             """
         else:
-            lock_key_border = f"1px solid {self.text_color}"
-            lock_key_background = f"alpha({self.text_color}, 0.16)"
+            lock_key_border = f"1px solid {self.host.text_color}"
+            lock_key_background = f"alpha({self.host.text_color}, 0.16)"
             lock_key_image = "none"
-            lock_key_color = self.text_color
-            popup_background = f"rgb({self.bg_color})"
-            popup_border = f"1px solid {self.text_color}"
+            lock_key_color = self.host.text_color
+            popup_background = f"rgb({self.host.bg_color})"
+            popup_border = f"1px solid {self.host.text_color}"
             popup_cell_background = "transparent"
-            popup_cell_border = f"1px solid {self.text_color}"
-            popup_cell_text = self.text_color
-            popup_hover_background = f"alpha({self.text_color}, 0.16)"
+            popup_cell_border = f"1px solid {self.host.text_color}"
+            popup_cell_text = self.host.text_color
+            popup_hover_background = f"alpha({self.host.text_color}, 0.16)"
             popup_current_border = "1px solid #00CACB"
-            popup_selected_background = f"alpha({self.text_color}, 0.25)"
-            popup_selected_text = self.text_color
+            popup_selected_background = f"alpha({self.host.text_color}, 0.25)"
+            popup_selected_text = self.host.text_color
             css = f"""
             #viboard-main {{
-                background-color: rgba({self.bg_color}, {self.opacity});
+                background-color: rgba({self.host.bg_color}, {self.opacity});
             }}
 
             #viboard-main headerbar {{
-                background-color: rgba({self.bg_color}, {self.opacity});
+                background-color: rgba({self.host.bg_color}, {self.opacity});
                 border: 0px;
                 box-shadow: none;
                 padding: 0px 2px;
@@ -591,25 +608,25 @@ class ThemeMixin:
             }}
 
             #viboard-main headerbar button label {{
-                color: {self.text_color};
+                color: {self.host.text_color};
             }}
 
             #viboard-main #opacity-scale {{
                 min-width: 70px;
                 min-height: 18px;
-                color: {self.text_color};
+                color: {self.host.text_color};
                 margin: 0px 2px;
             }}
 
             #viboard-main #opacity-icon {{
-                color: {self.text_color};
+                color: {self.host.text_color};
                 font-size: 10px;
                 min-width: 12px;
             }}
 
             #viboard-main #opacity-scale trough {{
                 min-height: 6px;
-                border: 1px solid {self.text_color};
+                border: 1px solid {self.host.text_color};
                 border-radius: 3px;
                 background-color: transparent;
             }}
@@ -617,9 +634,9 @@ class ThemeMixin:
             #viboard-main #opacity-scale slider {{
                 min-width: 16px;
                 min-height: 16px;
-                border: 1px solid {self.text_color};
+                border: 1px solid {self.host.text_color};
                 border-radius: 12px;
-                background-color: {self.text_color};
+                background-color: {self.host.text_color};
             }}
 
             #viboard-main #headbar-button,
@@ -628,12 +645,12 @@ class ThemeMixin:
             }}
 
             #viboard-main #grid button label {{
-                color: {self.text_color};
+                color: {self.host.text_color};
             }}
 
             #viboard-main #grid button {{
                 min-width: 1px;
-                border: 1px solid {self.text_color};
+                border: 1px solid {self.host.text_color};
                 background-image: none;
                 padding: 1px;
                 margin: 1px;
@@ -641,7 +658,7 @@ class ThemeMixin:
 
             #viboard-main button {{
                 background-color: transparent;
-                color: {self.text_color};
+                color: {self.host.text_color};
             }}
 
             #viboard-main #grid button:hover {{
@@ -650,7 +667,7 @@ class ThemeMixin:
 
             #viboard-main #grid button.pressed,
             #viboard-main #grid button.pressed:hover {{
-                border: 1px solid {self.text_color};
+                border: 1px solid {self.host.text_color};
             }}
 
             #viboard-main #grid button.active-modifier {{
@@ -676,7 +693,7 @@ class ThemeMixin:
             }}
 
             #viboard-main #combobox button.combo {{
-                color: {self.text_color};
+                color: {self.host.text_color};
                 padding: 5px;
             }}
 
@@ -693,12 +710,12 @@ class ThemeMixin:
 
             #viboard-main #suggestion-button label,
             #viboard-main #suggestion-button:disabled label {{
-                color: {self.text_color};
-                font-size: {self.suggestion_font_size}px;
+                color: {self.host.text_color};
+                font-size: {self.host.suggestions_ui.suggestion_font_size}px;
             }}
 
             #viboard-main #suggestion-button.has-suggestion {{
-                border: 1px solid {self.text_color};
+                border: 1px solid {self.host.text_color};
             }}
 
             #viboard-main #suggestion-button.has-suggestion:hover {{
@@ -716,7 +733,7 @@ class ThemeMixin:
                 border: 1px solid rgba(255, 255, 255, 0.45);
                 border-radius: 4px;
                 background-color: rgba(0, 0, 0, 0.55);
-                color: {self.text_color};
+                color: {self.host.text_color};
                 font-size: 14px;
                 padding: 0px;
                 min-width: 28px;
@@ -909,7 +926,7 @@ class ThemeMixin:
             print(f"CSS Error: {exc.message}")
             return
 
-        screen = self.get_screen()
+        screen = self.host.get_screen()
         if screen is not None and not self._css_provider_registered:
             Gtk.StyleContext.add_provider_for_screen(
                 screen,
@@ -932,45 +949,45 @@ class ThemeMixin:
         return False
 
     def change_color(self, widget):
-        selected_label = self.color_combobox.get_active_text()
-        selected_color = self.color_map.get(selected_label)
+        selected_label = self.host.settings_ui.color_combobox.get_active_text()
+        selected_color = self.host.color_map.get(selected_label)
         if selected_color is not None:
             if selected_color == ONBOARD_BACKGROUND_PRESET:
-                self.style_variant = "onboard"
+                self.host.style_variant = "onboard"
             elif (
                 isinstance(selected_color, tuple)
                 and len(selected_color) == 2
                 and selected_color[0] == ENHANCED_BACKGROUND_PRESET
             ):
-                self.style_variant = "enhanced"
-                self.bg_color = selected_color[1]
+                self.host.style_variant = "enhanced"
+                self.host.bg_color = selected_color[1]
             else:
-                self.style_variant = "classic"
-                self.bg_color = selected_color
+                self.host.style_variant = "classic"
+                self.host.bg_color = selected_color
 
-        if self.bg_color in LIGHT_BACKGROUND_COLORS:
-            self.text_color = "#1C1C1C"
+        if self.host.bg_color in LIGHT_BACKGROUND_COLORS:
+            self.host.text_color = "#1C1C1C"
         else:
-            self.text_color = "white"
+            self.host.text_color = "white"
         self.apply_css()
 
     def get_color_active_index(self):
         active_label = None
-        if self.style_variant == "onboard":
+        if self.host.style_variant == "onboard":
             active_label = "Onboard Droid Theme"
-        elif self.style_variant == "enhanced":
+        elif self.host.style_variant == "enhanced":
             for label, color in COLOR_CHOICES:
                 if (
                     isinstance(color, tuple)
                     and len(color) == 2
                     and color[0] == ENHANCED_BACKGROUND_PRESET
-                    and color[1] == self.bg_color
+                    and color[1] == self.host.bg_color
                 ):
                     active_label = label
                     break
         else:
             for label, color in COLOR_CHOICES:
-                if color == self.bg_color:
+                if color == self.host.bg_color:
                     active_label = label
                     break
 

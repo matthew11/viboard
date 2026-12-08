@@ -5,9 +5,31 @@ from .gtk import GLib, Gtk
 from .widgets import ShrinkableLabel, SuggestionHeightSpacer
 
 
-class SuggestionMixin:
+from .context import ControllerBase
+
+
+class SuggestionBarController(ControllerBase):
     """Suggestion buttons, sizing, visibility and word tracking."""
 
+    def __init__(self, host):
+        super().__init__(host)
+        self.text_prediction_enabled = True
+        self.current_word = ""
+        self.suggestion_engine = None
+        self.suggestion_buttons = []
+        self.suggestion_override = None
+        self.suggestion_revealer = None
+        self.suggestion_bar = None
+        self.suggestion_height_spacer = None
+        self.suggestion_font_size = host.BASE_SUGGESTION_FONT_SIZE
+        self.suggestion_bar_height = 0
+        self._last_suggestion_scale = None
+        self._suggestion_refresh_pending = False
+        # Imported lazily to keep the controller module independent of the
+        # optional Hunspell dependency at import time.
+        from .suggestions import HunspellSuggestionEngine
+
+        self.suggestion_engine = HunspellSuggestionEngine()
 
     def create_suggestion_buttons(self):
         self.suggestion_height_spacer = SuggestionHeightSpacer()
@@ -17,10 +39,10 @@ class SuggestionMixin:
         for _ in range(SUGGESTION_LIMIT):
             button = Gtk.Button()
             button.set_name("suggestion-button")
-            button.add(self.make_shrinkable(ShrinkableLabel(label=" ")))
+            button.add(self.host.make_shrinkable(ShrinkableLabel(label=" ")))
             button.set_sensitive(False)
             button.connect("clicked", self.on_suggestion_clicked)
-            self.make_shrinkable(button)
+            self.host.make_shrinkable(button)
             self.suggestion_bar.pack_start(button, True, True, 0)
             self.suggestion_buttons.append(button)
 
@@ -43,7 +65,7 @@ class SuggestionMixin:
         self.update_suggestion_bar_scale()
 
     def set_text_prediction_enabled(self, enabled):
-        if self.lockscreen_mode:
+        if self.host.lockscreen_mode:
             return
         enabled = bool(enabled)
         if enabled == self.text_prediction_enabled:
@@ -56,9 +78,9 @@ class SuggestionMixin:
         self.update_suggestions()
         if self.text_prediction_enabled:
             GLib.idle_add(self.preload_suggestions)
-        self.sync_tray_items()
+        self.host.tray.sync_tray_items()
 
-        self.save_settings()
+        self.host.settings_io.save_settings()
 
     def preload_suggestions(self):
         self.suggestion_engine.start_loading()
@@ -86,7 +108,7 @@ class SuggestionMixin:
         Solving for ``strip`` gives the formula below.
         """
         rows = max(1, int(rows))
-        gap = self.SUGGESTION_KEY_HEIGHT_GAP
+        gap = self.host.SUGGESTION_KEY_HEIGHT_GAP
         return max(
             1,
             int(
@@ -102,12 +124,12 @@ class SuggestionMixin:
         if not self.text_prediction_enabled:
             return False
 
-        scale = self.get_layout_scale()
-        spacing = max(1, int(round(self.BASE_SUGGESTION_SPACING * scale)))
-        margin = max(1, int(round(self.BASE_SUGGESTION_MARGIN * scale)))
-        margin_bottom = max(0, int(round(self.BASE_SUGGESTION_MARGIN_BOTTOM * scale)))
+        scale = self.host.grid_ui.get_layout_scale()
+        spacing = max(1, int(round(self.host.BASE_SUGGESTION_SPACING * scale)))
+        margin = max(1, int(round(self.host.BASE_SUGGESTION_MARGIN * scale)))
+        margin_bottom = max(0, int(round(self.host.BASE_SUGGESTION_MARGIN_BOTTOM * scale)))
 
-        grid = getattr(self, "grid", None)
+        grid = self.host.grid_ui.grid
         revealer = getattr(self, "suggestion_revealer", None)
         if grid is None or revealer is None:
             return False
@@ -120,7 +142,7 @@ class SuggestionMixin:
 
         bar_height = self.compute_suggestion_bar_height(
             available,
-            len(self.get_active_key_rows()),
+            len(self.host.layouts.get_active_key_rows()),
             margin,
             margin_bottom,
         )
@@ -128,20 +150,20 @@ class SuggestionMixin:
         # Grow the font with the strip, but keep it at or below the key label
         # size so the suggestions never overpower the keyboard itself.
         fitted_font_size = max(
-            self.MIN_SUGGESTION_FONT_SIZE,
+            self.host.MIN_SUGGESTION_FONT_SIZE,
             int(
                 round(
-                    self.BASE_SUGGESTION_FONT_SIZE
+                    self.host.BASE_SUGGESTION_FONT_SIZE
                     * bar_height
-                    / self.BASE_SUGGESTION_HEIGHT
+                    / self.host.BASE_SUGGESTION_HEIGHT
                 )
             ),
         )
         max_font_size = min(
-            self.key_font_size,
+            self.host.grid_ui.key_font_size,
             int(
                 round(
-                    self.BASE_SUGGESTION_FONT_SIZE * self.MAX_LAYOUT_SCALE
+                    self.host.BASE_SUGGESTION_FONT_SIZE * self.host.MAX_LAYOUT_SCALE
                 )
             ),
         )
@@ -179,8 +201,8 @@ class SuggestionMixin:
         self.suggestion_bar.set_margin_top(margin)
         self.suggestion_bar.set_margin_bottom(margin_bottom)
 
-        if style_changed and not self._key_font_update_pending:
-            self.apply_css()
+        if style_changed and not self.host.grid_ui._key_font_update_pending:
+            self.host.theme.apply_css()
         return False
 
     def schedule_suggestion_strip_refresh(self):
@@ -191,7 +213,7 @@ class SuggestionMixin:
 
     def refresh_suggestion_strip_layout(self):
         self._suggestion_refresh_pending = False
-        content = self.get_child()
+        content = self.host.get_child()
         if content is not None:
             content.queue_resize()
         return False
@@ -247,11 +269,11 @@ class SuggestionMixin:
             return
 
         if (
-            self.gesture_controller is not None
+            self.host.input.gesture_controller is not None
             and self.suggestion_override is not None
-            and self.gesture_controller.has_committed_text()
+            and self.host.input.gesture_controller.has_committed_text()
         ):
-            self.gesture_controller.replace_committed_word(suggestion)
+            self.host.input.gesture_controller.replace_committed_word(suggestion)
             return
 
         if not self.current_word:
@@ -261,32 +283,32 @@ class SuggestionMixin:
         if not completion:
             return
 
-        self.consume_modifiers()
+        self.host.input.consume_modifiers()
 
         for char in completion:
-            key_event, modifiers = self.character_to_key_event(char)
+            key_event, modifiers = self.host.input.character_to_key_event(char)
             if key_event is None:
                 continue
-            self.backend.emit_key(key_event, modifiers)
+            self.host.input.backend.emit_key(key_event, modifiers)
 
         self.current_word = suggestion
         self.update_suggestions()
 
     def clear_suggestion_override(self, update=False):
         has_gesture_commit = (
-            self.gesture_controller is not None and self.gesture_controller.has_committed_text()
+            self.host.input.gesture_controller is not None and self.host.input.gesture_controller.has_committed_text()
         )
         if self.suggestion_override is None and not has_gesture_commit:
             return
 
         self.suggestion_override = None
-        if self.gesture_controller is not None:
-            self.gesture_controller.clear_committed_text()
+        if self.host.input.gesture_controller is not None:
+            self.host.input.gesture_controller.clear_committed_text()
         if update:
             self.update_suggestions()
 
     def track_current_word(self, key_event, modifiers=None):
-        active_modifiers = self.modifiers if modifiers is None else modifiers
+        active_modifiers = self.host.input.modifiers if modifiers is None else modifiers
         self.clear_suggestion_override(update=False)
 
         if not self.text_prediction_enabled:
@@ -317,24 +339,24 @@ class SuggestionMixin:
         self.update_suggestions()
 
     def has_active_command_modifier(self, modifiers=None):
-        active_modifiers = self.modifiers if modifiers is None else modifiers
+        active_modifiers = self.host.input.modifiers if modifiers is None else modifiers
         return any(active_modifiers[modifier] for modifier in COMMAND_MODIFIER_KEYS)
 
     def key_event_to_character(self, key_event, modifiers=None):
-        active_modifiers = self.modifiers if modifiers is None else modifiers
+        active_modifiers = self.host.input.modifiers if modifiers is None else modifiers
         shift_active = active_modifiers["Shift_L"] or active_modifiers["Shift_R"]
-        key_labels = self.get_active_key_labels()
-        shifted_map = self.get_active_shifted_map()
+        key_labels = self.host.layouts.get_active_key_labels()
+        shifted_map = self.host.layouts.get_active_shifted_map()
         key_label = key_labels.get(key_event, key_event)
 
         if active_modifiers["Alt_R"]:
-            if shift_active and key_event in self.altgr_shift_map:
-                return self.altgr_shift_map[key_event]
-            if key_event in self.altgr_map:
-                return self.altgr_map[key_event]
+            if shift_active and key_event in self.host.layouts.altgr_shift_map:
+                return self.host.layouts.altgr_shift_map[key_event]
+            if key_event in self.host.layouts.altgr_map:
+                return self.host.layouts.altgr_map[key_event]
 
         if len(key_label) == 1 and key_label.isalpha():
-            uppercase_active = shift_active != self.caps_lock_active
+            uppercase_active = shift_active != self.host.input.caps_lock_active
             return key_label.upper() if uppercase_active else key_label.lower()
 
         if shift_active and key_event in shifted_map:

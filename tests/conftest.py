@@ -85,20 +85,24 @@ def isolated_home(tmp_path, monkeypatch):
 def make_keyboard(isolated_home, gtk, monkeypatch):
     """Factory that builds a VirtualKeyboard with the desktop bits stubbed out."""
     from viboard import window
+    from viboard.keyboard_input import KeyboardInputController
+    from viboard.language_detection import LanguageDetectionController
+    from viboard.suggestion_bar import SuggestionBarController
+    from viboard.tray import TrayController
 
     monkeypatch.setattr(window, "UInputBackend", FakeInputBackend)
     monkeypatch.setattr(window, "NullInputBackend", FakeInputBackend)
+    monkeypatch.setattr(TrayController, "create_tray_icon", lambda self: None)
     monkeypatch.setattr(
-        window.VirtualKeyboard, "create_tray_icon", lambda self: None
+        KeyboardInputController, "enable_gesture_typing", lambda self, **kwargs: None
     )
     monkeypatch.setattr(
-        window.VirtualKeyboard, "enable_gesture_typing", lambda self, **kwargs: None
+        SuggestionBarController, "preload_suggestions", lambda self: False
     )
     monkeypatch.setattr(
-        window.VirtualKeyboard, "preload_suggestions", lambda self: False
-    )
-    monkeypatch.setattr(
-        window.VirtualKeyboard, "detect_system_language", lambda self: None
+        LanguageDetectionController,
+        "detect_system_language",
+        lambda self: None,
     )
 
     created = []
@@ -118,8 +122,8 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
 
     for instance in created:
         # Transient dialogs are not destroyed together with their parent.
-        if instance.settings_dialog is not None:
-            instance.settings_dialog.destroy()
+        if instance.settings_ui.settings_dialog is not None:
+            instance.settings_ui.settings_dialog.destroy()
         instance.destroy()
         pump()
 

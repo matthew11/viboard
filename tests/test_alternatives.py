@@ -76,13 +76,13 @@ def patch_timers(monkeypatch):
 
 
 def press(keyboard, key_event, x=5, y=5):
-    widget = keyboard.key_buttons[key_event]
-    keyboard.on_key_button_press_event(widget, FakeEvent(x=x, y=y), key_event)
+    widget = keyboard.grid_ui.key_buttons[key_event]
+    keyboard.input.on_key_button_press_event(widget, FakeEvent(x=x, y=y), key_event)
     return widget
 
 
 def motion(keyboard, widget, key_event, x=5, y=5):
-    keyboard.on_key_button_motion_event(
+    keyboard.input.on_key_button_motion_event(
         widget,
         FakeEvent(x=x, y=y),
         key_event,
@@ -90,7 +90,7 @@ def motion(keyboard, widget, key_event, x=5, y=5):
 
 
 def release(keyboard, widget, key_event, x=5, y=5):
-    keyboard.on_key_button_release_event(
+    keyboard.input.on_key_button_release_event(
         widget,
         FakeEvent(x=x, y=y),
         key_event,
@@ -107,29 +107,29 @@ def select_cell(keyboard, popup, index):
 
 
 def test_compact_layout_exposes_reachable_alternatives(keyboard):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
 
-    assert "Á" in keyboard.get_key_alternatives("A")
-    assert {"Ó", "Ö", "Ő"} <= set(keyboard.get_key_alternatives("O"))
-    assert {"Ú", "Ü", "Ű"} <= set(keyboard.get_key_alternatives("U"))
+    assert "Á" in keyboard.layouts.get_key_alternatives("A")
+    assert {"Ó", "Ö", "Ő"} <= set(keyboard.layouts.get_key_alternatives("O"))
+    assert {"Ú", "Ü", "Ű"} <= set(keyboard.layouts.get_key_alternatives("U"))
 
-    assert keyboard.get_key_alternatives_for_display("O")[:3] == (
+    assert keyboard.layouts.get_key_alternatives_for_display("O")[:3] == (
         "ó",
         "ö",
         "ő",
     )
-    keyboard.update_modifier("Shift_L", True)
-    assert keyboard.get_key_alternatives_for_display("O")[:3] == (
+    keyboard.input.update_modifier("Shift_L", True)
+    assert keyboard.layouts.get_key_alternatives_for_display("O")[:3] == (
         "Ó",
         "Ö",
         "Ő",
     )
-    keyboard.update_modifier("Shift_L", False)
+    keyboard.input.update_modifier("Shift_L", False)
 
-    assert keyboard.keyboard_layout == "hu-compact"
-    assert keyboard.character_to_key_event("ó")[0] == "Ó"
-    assert keyboard.character_to_key_event("ő")[0] == "Ő"
-    assert keyboard.character_to_key_event("ű")[0] == "Ű"
+    assert keyboard.layouts.keyboard_layout == "hu-compact"
+    assert keyboard.input.character_to_key_event("ó")[0] == "Ó"
+    assert keyboard.input.character_to_key_event("ő")[0] == "Ő"
+    assert keyboard.input.character_to_key_event("ű")[0] == "Ű"
 
 
 def install_fake_altgr_maps(
@@ -140,17 +140,17 @@ def install_fake_altgr_maps(
     shifted = dict(shifted or {})
 
     def fake_discover():
-        keyboard.altgr_map = altgr
-        keyboard.altgr_shift_map = altgr_shift
-        keyboard.discovered_shifted_map = shifted
+        keyboard.layouts.altgr_map = altgr
+        keyboard.layouts.altgr_shift_map = altgr_shift
+        keyboard.layouts.discovered_shifted_map = shifted
         return altgr, altgr_shift
 
-    monkeypatch.setattr(keyboard, "_discover_altgr_maps", fake_discover)
-    keyboard.refresh_layout_character_lookup()
+    monkeypatch.setattr(keyboard.layouts, "_discover_altgr_maps", fake_discover)
+    keyboard.layouts.refresh_layout_character_lookup()
 
 
 def test_generated_altgr_and_level4_alternatives(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     install_fake_altgr_maps(
         keyboard,
         monkeypatch,
@@ -158,64 +158,64 @@ def test_generated_altgr_and_level4_alternatives(keyboard, monkeypatch):
         altgr_shift={"5": "°"},
     )
 
-    assert "\\" in keyboard.get_key_alternatives("Q")
-    assert "„" in keyboard.get_key_alternatives("O")
-    assert "°" in keyboard.get_key_alternatives("5")
+    assert "\\" in keyboard.layouts.get_key_alternatives("Q")
+    assert "„" in keyboard.layouts.get_key_alternatives("O")
+    assert "°" in keyboard.layouts.get_key_alternatives("5")
 
     # The altgr groups ignore alphabetic characters; only rare_letters can
     # expose them.
-    config = dict(keyboard.get_layout_config())
+    config = dict(keyboard.layouts.get_layout_config())
     config["alternative_include"] = ("accents", "altgr", "altgr_shift")
-    keyboard._active_layout_config = config
-    keyboard.refresh_key_alternatives()
-    assert "Ä" not in keyboard.get_key_alternatives("E")
+    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.refresh_key_alternatives()
+    assert "Ä" not in keyboard.layouts.get_key_alternatives("E")
 
-    key_event, modifiers = keyboard.character_to_key_event("°")
+    key_event, modifiers = keyboard.input.character_to_key_event("°")
     assert key_event == "5"
     assert modifiers["Shift_L"] is True
     assert modifiers["Alt_R"] is True
 
     backend = RecordingBackend()
-    keyboard.backend = backend
-    assert keyboard.emit_character("°") is True
+    keyboard.input.backend = backend
+    assert keyboard.input.emit_character("°") is True
     assert backend.events[-1][0] == "5"
     assert backend.events[-1][1]["Shift_L"] is True
     assert backend.events[-1][1]["Alt_R"] is True
 
 
 def test_digit_shift_group_generates_number_alternatives(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     install_fake_altgr_maps(
         keyboard,
         monkeypatch,
         shifted={"1": "'", "2": '"'},
     )
 
-    assert "'" in keyboard.get_key_alternatives("1")
-    assert '"' in keyboard.get_key_alternatives("2")
+    assert "'" in keyboard.layouts.get_key_alternatives("1")
+    assert '"' in keyboard.layouts.get_key_alternatives("2")
 
-    key_event, modifiers = keyboard.character_to_key_event("'")
+    key_event, modifiers = keyboard.input.character_to_key_event("'")
     assert key_event == "1"
     assert modifiers["Shift_L"] is True
 
-    keyboard.update_modifier("Shift_L", True)
-    assert keyboard.get_button_label("1") == "'"
-    keyboard.update_modifier("Shift_L", False)
+    keyboard.input.update_modifier("Shift_L", True)
+    assert keyboard.grid_ui.get_button_label("1") == "'"
+    keyboard.input.update_modifier("Shift_L", False)
 
 
 def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     install_fake_altgr_maps(
         keyboard,
         monkeypatch,
         altgr={"E": "Ä", "K": "ł"},
     )
 
-    config = dict(keyboard.get_layout_config())
+    config = dict(keyboard.layouts.get_layout_config())
     config["alternative_include"] = ("accents", "altgr", "altgr_shift")
-    keyboard._active_layout_config = config
-    keyboard.refresh_key_alternatives()
-    assert "Ä" not in keyboard.get_key_alternatives("E")
+    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.refresh_key_alternatives()
+    assert "Ä" not in keyboard.layouts.get_key_alternatives("E")
 
     config["alternative_include"] = (
         "accents",
@@ -223,25 +223,25 @@ def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
         "altgr_shift",
         "rare_letters",
     )
-    keyboard._active_layout_config = config
-    keyboard.refresh_key_alternatives()
+    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.refresh_key_alternatives()
 
-    assert "Ä" in keyboard.get_key_alternatives("E")
-    assert "ł" in keyboard.get_key_alternatives("K")
+    assert "Ä" in keyboard.layouts.get_key_alternatives("E")
+    assert "ł" in keyboard.layouts.get_key_alternatives("K")
 
 
 def test_auto_alternatives_can_use_layout_altgr_fields(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     install_fake_altgr_maps(keyboard, monkeypatch, altgr={"W": "~"})
 
-    config = dict(keyboard.get_layout_config())
+    config = dict(keyboard.layouts.get_layout_config())
     config["alternative_include"] = ("accents",)
     config["auto_alternatives"] = ("altgr",)
     config["altgr"] = {"W": "~"}
-    keyboard._active_layout_config = config
-    keyboard.refresh_key_alternatives()
+    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.refresh_key_alternatives()
 
-    assert "~" in keyboard.get_key_alternatives("W")
+    assert "~" in keyboard.layouts.get_key_alternatives("W")
 
 
 def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
@@ -250,14 +250,14 @@ def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
     pump()
     # Mapping the window re-applies the orientation default, so switch the
     # layout afterwards to keep the compact alternative set under test.
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     pump()
 
     press(keyboard, "O")
-    keyboard.show_alternatives_for_press("O")
-    popup = keyboard.alternatives_popup
+    keyboard.input.show_alternatives_for_press("O")
+    popup = keyboard.input.alternatives_popup
 
-    key_allocation = keyboard.key_buttons["O"].get_allocation()
+    key_allocation = keyboard.grid_ui.key_buttons["O"].get_allocation()
 
     cell = popup.cells[0]
     width_request, height_request = cell.get_size_request()
@@ -268,19 +268,19 @@ def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
     assert label.get_xalign() == 0.5
     assert label.get_yalign() == 0.5
 
-    keyboard.cancel_press_session()
+    keyboard.input.cancel_press_session()
 
 
 def test_alternative_popup_cells_refresh_with_key_size(keyboard, monkeypatch):
     patch_timers(monkeypatch)
     keyboard.show_all()
     pump()
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     pump()
 
     press(keyboard, "O")
-    keyboard.show_alternatives_for_press("O")
-    popup = keyboard.alternatives_popup
+    keyboard.input.show_alternatives_for_press("O")
+    popup = keyboard.input.alternatives_popup
 
     old_width, old_height = popup.cells[0].get_size_request()
     new_size = (old_width + 20, old_height + 20)
@@ -289,36 +289,36 @@ def test_alternative_popup_cells_refresh_with_key_size(keyboard, monkeypatch):
     popup.refresh()
 
     assert popup.cells[0].get_size_request() == new_size
-    keyboard.cancel_press_session()
+    keyboard.input.cancel_press_session()
 
 
 def test_grid_resize_refreshes_alternatives_popup(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     patch_timers(monkeypatch)
 
     press(keyboard, "O")
-    keyboard.show_alternatives_for_press("O")
-    popup = keyboard.alternatives_popup
-    monkeypatch.setattr(keyboard, "refresh_orientation", lambda: None)
+    keyboard.input.show_alternatives_for_press("O")
+    popup = keyboard.input.alternatives_popup
+    monkeypatch.setattr(keyboard.layouts, "refresh_orientation", lambda: None)
     calls = []
     monkeypatch.setattr(popup, "refresh", lambda: calls.append(True))
 
-    keyboard.on_grid_size_allocate(keyboard.grid, keyboard.grid.get_allocation())
+    keyboard.grid_ui.on_grid_size_allocate(keyboard.grid_ui.grid, keyboard.grid_ui.grid.get_allocation())
 
     assert calls
-    keyboard.cancel_press_session()
+    keyboard.input.cancel_press_session()
 
 
 def test_real_gtk_event_delivery_emits_a_key_event(keyboard):
     from viboard.gtk import Gdk
 
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     keyboard.show_all()
     pump()
 
-    button = keyboard.key_buttons["B"]
+    button = keyboard.grid_ui.key_buttons["B"]
     for event_type in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
         event = Gdk.Event.new(event_type)
         event.window = button.get_window()
@@ -335,55 +335,55 @@ def test_real_gtk_event_delivery_emits_a_key_event(keyboard):
 
 
 def test_emit_character_skips_unreachable_characters(keyboard):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
 
-    assert keyboard.emit_character("ó") is True
+    assert keyboard.input.emit_character("ó") is True
     assert [event[0] for event in backend.events] == ["Ó"]
 
-    assert keyboard.emit_character("漢") is False
+    assert keyboard.input.emit_character("漢") is False
     assert len(backend.events) == 1
 
 
 def test_long_press_opens_alternatives_and_release_emits_primary(
     keyboard, monkeypatch
 ):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
 
     widget = press(keyboard, "O")
     assert backend.events == []
-    assert keyboard._press_state == "pending"
+    assert keyboard.input._press_state == "pending"
 
-    assert keyboard.show_alternatives_for_press("O") is False
+    assert keyboard.input.show_alternatives_for_press("O") is False
     pump()
-    assert keyboard._press_state == "alternatives"
-    popup = keyboard.alternatives_popup
+    assert keyboard.input._press_state == "alternatives"
+    popup = keyboard.input.alternatives_popup
     assert popup is not None
     assert popup.chars[:3] == ("ó", "ö", "ő")
     assert popup.get_selected_char() is None
 
     release(keyboard, widget, "O")
     assert [event[0] for event in backend.events] == ["O"]
-    assert keyboard.alternatives_popup.get_selected_char() is None
+    assert keyboard.input.alternatives_popup.get_selected_char() is None
 
 
 def test_dragging_over_a_cell_emits_that_alternative(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
 
     widget = press(keyboard, "O")
-    keyboard.show_alternatives_for_press("O")
-    popup = keyboard.alternatives_popup
+    keyboard.input.show_alternatives_for_press("O")
+    popup = keyboard.input.alternatives_popup
     selected, center, _cell = select_cell(keyboard, popup, 1)
 
     assert selected == "ö"
-    translated = widget.translate_coordinates(keyboard.grid_overlay, 0, 0)
+    translated = widget.translate_coordinates(keyboard.grid_ui.grid_overlay, 0, 0)
     if translated is None:
         allocation = widget.get_allocation()
         translated = (allocation.x, allocation.y)
@@ -398,19 +398,19 @@ def test_dragging_over_a_cell_emits_that_alternative(keyboard, monkeypatch):
 
     release(keyboard, widget, "O")
     assert backend.events[-1][0] == "Ö"
-    assert keyboard._press_state is None
+    assert keyboard.input._press_state is None
 
 
 def test_shift_makes_alternatives_uppercase(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
 
-    keyboard.update_modifier("Shift_L", True)
+    keyboard.input.update_modifier("Shift_L", True)
     widget = press(keyboard, "A")
-    keyboard.show_alternatives_for_press("A")
-    popup = keyboard.alternatives_popup
+    keyboard.input.show_alternatives_for_press("A")
+    popup = keyboard.input.alternatives_popup
     assert "Á" in popup.chars
 
     selected, _center, _cell = select_cell(keyboard, popup, 0)
@@ -420,106 +420,106 @@ def test_shift_makes_alternatives_uppercase(keyboard, monkeypatch):
     key_event, modifiers = backend.events[-1]
     assert key_event == "Á"
     assert modifiers["Shift_L"] is True
-    assert keyboard.modifiers["Shift_L"] is False
+    assert keyboard.input.modifiers["Shift_L"] is False
 
 
 def test_long_press_without_alternatives_starts_repeat(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.set_hold_mode("repeat")
+    keyboard.header_ui.set_hold_mode("repeat")
 
     widget = press(keyboard, "B")
     # Non-gesture keys emit immediately; the hold timer only starts repeating.
     assert [event[0] for event in backend.events] == ["B"]
-    assert keyboard._press_state == "pending"
+    assert keyboard.input._press_state == "pending"
 
-    assert keyboard.start_repeat("B") is False
-    assert keyboard._press_state == "repeat"
+    assert keyboard.input.start_repeat("B") is False
+    assert keyboard.input._press_state == "repeat"
     assert [event[0] for event in backend.events] == ["B"]
 
     release(keyboard, widget, "B")
-    assert keyboard._press_state is None
+    assert keyboard.input._press_state is None
 
 
 def test_repeat_first_mode_skips_the_alternatives_popup(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.set_hold_mode("repeat")
-    assert keyboard.get_hold_action("O") == window_module.HOLD_ACTION_REPEAT
+    keyboard.header_ui.set_hold_mode("repeat")
+    assert keyboard.input.get_hold_action("O") == window_module.HOLD_ACTION_REPEAT
 
     press(keyboard, "O")
-    assert keyboard.show_alternatives_for_press("O") is False
-    assert keyboard._press_state == "pending"
-    assert keyboard.alternatives_popup.grid.get_visible() is False
+    assert keyboard.input.show_alternatives_for_press("O") is False
+    assert keyboard.input._press_state == "pending"
+    assert keyboard.input.alternatives_popup.grid.get_visible() is False
 
-    keyboard.start_repeat("O")
-    assert keyboard._press_state == "repeat"
+    keyboard.input.start_repeat("O")
+    assert keyboard.input._press_state == "repeat"
     assert [event[0] for event in backend.events] == ["O"]
 
 
 def test_repeat_off_still_allows_alternatives(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
-    keyboard.set_key_repeat_enabled(False)
-    keyboard.key_alternatives = {
-        "O": keyboard.get_key_alternatives("O"),
+    keyboard.header_ui.set_key_repeat_enabled(False)
+    keyboard.layouts.key_alternatives = {
+        "O": keyboard.layouts.get_key_alternatives("O"),
     }
-    assert keyboard.get_hold_action("O") == window_module.HOLD_ACTION_ALTERNATIVES
-    assert keyboard.get_hold_action("B") is None
+    assert keyboard.input.get_hold_action("O") == window_module.HOLD_ACTION_ALTERNATIVES
+    assert keyboard.input.get_hold_action("B") is None
 
     press(keyboard, "O")
     assert backend.events == []
-    keyboard.show_alternatives_for_press("O")
-    assert keyboard._press_state == "alternatives"
+    keyboard.input.show_alternatives_for_press("O")
+    assert keyboard.input._press_state == "alternatives"
 
-    keyboard.cancel_press_session()
+    keyboard.input.cancel_press_session()
     press(keyboard, "B")
     assert [event[0] for event in backend.events] == ["B"]
 
 
 def test_moving_before_the_hold_timer_starts_gesture_typing(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
     gesture = FakeGestureController()
-    keyboard.gesture_controller = gesture
+    keyboard.input.gesture_controller = gesture
 
     widget = press(keyboard, "B", x=5, y=5)
     assert backend.events == []
     motion(keyboard, widget, "B", x=40, y=5)
 
-    assert keyboard._press_state == "swipe"
+    assert keyboard.input._press_state == "swipe"
     assert gesture.began is not None
     assert gesture.began[1] == "B"
 
     release(keyboard, widget, "B", x=40, y=5)
     assert gesture.released == (widget, "B")
-    assert keyboard._press_state is None
+    assert keyboard.input._press_state is None
 
 
 def test_motion_after_repeat_starts_does_not_start_a_gesture(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     backend = RecordingBackend()
-    keyboard.backend = backend
+    keyboard.input.backend = backend
     patch_timers(monkeypatch)
     gesture = FakeGestureController()
-    keyboard.gesture_controller = gesture
-    keyboard.set_hold_mode("repeat")
+    keyboard.input.gesture_controller = gesture
+    keyboard.header_ui.set_hold_mode("repeat")
 
     widget = press(keyboard, "B")
-    keyboard.start_repeat("B")
-    assert keyboard._press_state == "repeat"
+    keyboard.input.start_repeat("B")
+    assert keyboard.input._press_state == "repeat"
 
     motion(keyboard, widget, "B", x=40, y=5)
     assert gesture.began is None
-    assert keyboard._press_state == "repeat"
+    assert keyboard.input._press_state == "repeat"
 
 
 def test_popup_uses_real_allocations_when_the_window_is_mapped(
@@ -527,14 +527,14 @@ def test_popup_uses_real_allocations_when_the_window_is_mapped(
 ):
     keyboard.show_all()
     pump()
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     pump()
     patch_timers(monkeypatch)
 
     press(keyboard, "O")
-    keyboard.show_alternatives_for_press("O")
+    keyboard.input.show_alternatives_for_press("O")
     pump()
-    popup = keyboard.alternatives_popup
+    popup = keyboard.input.alternatives_popup
     rects = [popup._get_cell_rect(cell) for cell in popup.cells]
 
     assert all(rect is not None for rect in rects)
@@ -551,20 +551,20 @@ def test_popup_uses_real_allocations_when_the_window_is_mapped(
     )
     assert popup.update_selection(center) == "ö"
 
-    keyboard.cancel_press_session()
+    keyboard.input.cancel_press_session()
 
 
 def test_layout_change_closes_the_alternatives_popup(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("hu-compact")
     patch_timers(monkeypatch)
     press(keyboard, "O")
-    keyboard.show_alternatives_for_press("O")
-    popup = keyboard.alternatives_popup
+    keyboard.input.show_alternatives_for_press("O")
+    popup = keyboard.input.alternatives_popup
     assert popup.grid.get_visible() is True
 
-    keyboard.set_keyboard_layout("en")
+    keyboard.layouts.set_keyboard_layout("en")
 
-    assert keyboard._press_state is None
+    assert keyboard.input._press_state is None
     assert popup.grid.get_visible() is False
 
 
@@ -572,5 +572,5 @@ def test_alternatives_popup_stays_hidden_when_window_is_shown(keyboard):
     keyboard.show_all()
     pump()
 
-    assert keyboard.alternatives_popup is not None
-    assert not keyboard.alternatives_popup.grid.get_visible()
+    assert keyboard.input.alternatives_popup is not None
+    assert not keyboard.input.alternatives_popup.grid.get_visible()
