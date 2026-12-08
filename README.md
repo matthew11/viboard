@@ -29,6 +29,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Configurable modifier gestures**: Single click, double click and long press can each apply one key, lock, turn off, or open the modifier state picker
 - **Desktop compatibility**: Native Wayland-friendly behavior on KDE Plasma, with GNOME support via Xwayland fallback
+- **Docked panel mode**: On KDE Plasma Wayland, dock the keyboard to the top or bottom edge so it reserves workspace like a system panel
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
@@ -200,8 +201,21 @@ viboard saves its settings to `~/.config/viboard/settings.conf`. This configurat
 - Keyboard layout
 - Opacity level
 - Text color
+- Window placement (`window_mode`), docked height (`dock_height`), docked monitor policy (`dock_monitor`), the last docked connector (`dock_last_output`) and the optional header layout (`header_layout`)
 
 You can manually edit this file or use the built-in interface controls to customize viboard.
+
+### Docked panel mode
+
+On KDE Plasma Wayland, **Settings → System → Window placement** can dock viboard to the top or bottom edge. Docked mode uses the Wayland layer-shell protocol and an exclusive zone, so maximized windows do not cover the keyboard and the workspace shrinks by the keyboard height, similarly to a Plasma panel. Hiding the window through the tray icon or `viboard --toggle` releases the reserved space again.
+
+- **Docked height** is always editable, including while the window is floating. It sets the panel height in pixels.
+- **Docked monitor** supports three policies:
+  - **Built-in display** keeps the keyboard on the internal panel (connector names starting with `eDP-`, `LVDS-` or `DSI-`). It falls back to the other policies when no internal panel is available.
+  - **Active display** follows the monitor of the focused window. On touch screens, tapping a text field activates that window and moves the keyboard there.
+  - **Last used display** restores the monitor where the panel was last placed.
+
+The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell; on GNOME the window falls back to floating mode. GNOME support is planned through a Shell extension backend.
 
 ### Migrating from vboard
 

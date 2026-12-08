@@ -37,8 +37,30 @@ from .input_backends import (
     NullInputBackend,
     UInputBackend,
 )
+from .header_layout import (
+    default_header_layouts,
+    dump_header_layout,
+    layout_for_mode,
+    parse_header_layout,
+)
 from .keymaps import merge_key_map
 from .modifier_options import ModifierOptionsPanel
+from .panel import (
+    DOCK_HEIGHT_DEFAULT,
+    DOCK_HEIGHT_MAX,
+    DOCK_HEIGHT_MIN,
+    DOCK_HEIGHT_STEP,
+    DOCK_MONITOR_ACTIVE,
+    DOCK_MONITOR_BUILT_IN,
+    DOCK_MONITOR_LABELS,
+    DOCK_MONITOR_POLICIES,
+    DOCK_EDGES,
+    WINDOW_MODES,
+    WINDOW_MODE_DOCK_BOTTOM,
+    WINDOW_MODE_DOCK_TOP,
+    WINDOW_MODE_FLOATING,
+    create_panel_backend,
+)
 from .layouts import (
     discover_language_metadata,
     discover_layouts,
@@ -911,6 +933,11 @@ class VirtualKeyboard(Gtk.Window):
     key_repeat_enabled = shared_setting("key_repeat_enabled")
     key_repeat_interval_ms = shared_setting("key_repeat_interval_ms")
     lockscreen_height = shared_setting("lockscreen_height")
+    window_mode = shared_setting("window_mode")
+    dock_height = shared_setting("dock_height")
+    dock_monitor = shared_setting("dock_monitor")
+    dock_last_output = shared_setting("dock_last_output")
+    header_layout = shared_setting("header_layout")
     hold_priority = shared_setting("hold_priority")
     alternatives_enabled = shared_setting("alternatives_enabled")
     show_altgr_values = shared_setting("show_altgr_values")
@@ -931,6 +958,7 @@ class VirtualKeyboard(Gtk.Window):
         plasma_overlay=None,
         on_lockscreen_close=None,
         keyboard_settings=None,
+        panel_backend=None,
     ):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
         if application is not None:
@@ -940,6 +968,15 @@ class VirtualKeyboard(Gtk.Window):
         self.lockscreen_mode = role == "lockscreen"
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
+        self.panel_backend = panel_backend
+        self.is_docked = False
+        self.dock_edge = None
+        self.current_output_name = None
+        self._content_header = False
+        self._active_tracking_started = False
+        self._monitors_signal_id = None
+        self._placement_snapshot = None
+        self._dock_warning_shown = False
         self.set_border_width(0)
         self.set_resizable(True)
         self.set_keep_above(True)
@@ -1040,6 +1077,11 @@ class VirtualKeyboard(Gtk.Window):
             self.key_repeat_enabled = True
             self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
             self.lockscreen_height = self.LOCKSCREEN_HEIGHT_DEFAULT
+            self.window_mode = WINDOW_MODE_FLOATING
+            self.dock_height = DOCK_HEIGHT_DEFAULT
+            self.dock_monitor = DOCK_MONITOR_BUILT_IN
+            self.dock_last_output = ""
+            self.header_layout = ""
             self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
             self.alternatives_enabled = True
             self.show_altgr_values = False
@@ -1054,6 +1096,20 @@ class VirtualKeyboard(Gtk.Window):
                 self.MODIFIER_LONG_PRESS_DEFAULT_MS
             )
             self.read_settings()
+        else:
+            # A rebuilt or lock-screen window shares the live settings bag but
+            # still needs its own local state (opacity, gesture flags, size and
+            # position) from the already loaded configuration.
+            try:
+                self.read_window_local_settings()
+            except (configparser.Error, ValueError) as exc:
+                print(
+                    "Warning: Could not read local window settings "
+                    f"({exc}). Using default values."
+                )
+        self._header_layouts = parse_header_layout(
+            getattr(self, "header_layout", "")
+        )
         self.current_orientation = self.get_screen_orientation()
         self.keyboard_layout = self.resolve_layout_for_orientation(
             self.language, self.current_orientation
@@ -1113,6 +1169,9 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_shifted_values_combo = None
         self.settings_key_repeat_interval = None
         self.settings_lockscreen_height = None
+        self.settings_window_mode_combo = None
+        self.settings_dock_height = None
+        self.settings_dock_monitor_combo = None
         self.settings_modifier_action_combos = {}
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
@@ -1238,6 +1297,7 @@ class VirtualKeyboard(Gtk.Window):
 
         self.sync_caps_lock_from_system(connect=True)
         self.connect_orientation_monitoring()
+        self.setup_panel_mode()
 
         if self.auto_layout and not self.lockscreen_mode:
             GLib.idle_add(self._detect_and_apply_language)
@@ -1430,6 +1490,11 @@ class VirtualKeyboard(Gtk.Window):
     def toggle_visibility(self):
         if self.get_visible():
             self.hide()
+            self.update_active_tracking(False)
+        elif self.is_docked:
+            self.apply_dock_monitor_policy()
+            self.show_all()
+            self.update_active_tracking()
         else:
             self.show_all()
             self.present()
@@ -2557,9 +2622,20 @@ class VirtualKeyboard(Gtk.Window):
         about_dialog.run()
         about_dialog.destroy()
 
+    def dialog_parent(self):
+        """Return a transient parent for child dialogs.
+
+        GTK3 on Wayland derives popup placement from the transient-for chain.
+        Making a dialog transient for a layer-shell surface therefore makes
+        its combo-box menus appear relative to the panel instead of the
+        dialog. Docked windows use an unparented dialog so the menus anchor to
+        the dialog itself.
+        """
+        return None if self.is_docked else self
+
     def show_todo_dialog(self, title, message):
         dialog = Gtk.MessageDialog(
-            transient_for=self if self.get_visible() else None,
+            transient_for=self.dialog_parent(),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
@@ -2600,6 +2676,7 @@ class VirtualKeyboard(Gtk.Window):
             return False
         self.save_settings()
         self.hide()
+        self.update_active_tracking(False)
         self.update_tray_menu()
         return True
 
@@ -2702,7 +2779,6 @@ class VirtualKeyboard(Gtk.Window):
             "button-release-event", self.on_lock_button_release_event
         )
         self.update_lock_button_appearance()
-        self.header.pack_start(self.lock_button)
 
         self.key_repeat_button = Gtk.Button()
         self.key_repeat_button.set_name("key-repeat-button")
@@ -2723,7 +2799,6 @@ class VirtualKeyboard(Gtk.Window):
             "button-release-event", self.on_key_repeat_button_release_event
         )
         self.update_key_repeat_button_appearance()
-        self.header.pack_start(self.key_repeat_button)
 
         self.layout_selector = Gtk.ComboBoxText()
         self.layout_selector.set_tooltip_text("Layout for the current orientation")
@@ -2741,14 +2816,113 @@ class VirtualKeyboard(Gtk.Window):
         # Set active based on current layout
         self.layout_selector.set_active_id(self.keyboard_layout)
         self.layout_selector.connect("changed", self.on_header_layout_changed)
-        self.header.pack_start(self.layout_selector)
 
         self.menu_button = self.create_hamburger_menu()
-        self.header.pack_end(self.menu_button)
-        self.header.pack_end(self.opacity_control)
+        self.apply_header_layout()
 
+    def create_header_item(self, item):
+        item_id = item.get("id") if isinstance(item, dict) else item
+        widgets = {
+            "layout_lock": self.lock_button,
+            "key_repeat": self.key_repeat_button,
+            "layout_selector": self.layout_selector,
+            "opacity": self.opacity_control,
+            "menu": self.menu_button,
+        }
+        widget = widgets.get(item_id)
+        if widget is not None:
+            return widget
+        if item_id == "separator":
+            return Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        if item_id == "spacer":
+            spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            spacer.set_hexpand(True)
+            return spacer
+        return None
+
+    def apply_header_layout(self):
+        """Pack the header widgets according to the configured layout."""
+        if self.header is None:
+            return
+        for child in list(self.header.get_children()):
+            self.header.remove(child)
+        layout = layout_for_mode(self._header_layouts, self.window_mode)
+        if not layout.get("enabled", True):
+            self._content_header = False
+            parent = self.header.get_parent()
+            if parent is not None and parent is not self:
+                parent.remove(self.header)
+            self.set_titlebar(None)
+            return
+        self.header.set_show_close_button(layout.get("show_close", True))
+        center_ids = [
+            item.get("id") if isinstance(item, dict) else item
+            for item in layout.get("center", [])
+        ]
+        if "title" in center_ids:
+            self.header.set_custom_title(self.title_label)
+        else:
+            self.header.set_custom_title(None)
+            self.header.set_title("")
+        for item in layout.get("left", []):
+            widget = self.create_header_item(item)
+            if widget is not None:
+                self.header.pack_start(widget)
+        # Gtk.HeaderBar's pack_end() prepends each child, so pack the visual
+        # right-to-left order.
+        for item in reversed(layout.get("right", [])):
+            widget = self.create_header_item(item)
+            if widget is not None:
+                self.header.pack_end(widget)
+        if not self._content_header:
+            self.set_titlebar(self.header)
         for child in self.header.get_children():
             self.make_shrinkable(child)
+
+    def use_content_header(self, enabled):
+        """Use the header as regular content instead of a window titlebar.
+
+        gtk-layer-shell forces the surface to be undecorated, which hides a
+        Gtk.HeaderBar set through set_titlebar(). Docked mode therefore packs
+        the same header at the top of the content box.
+        """
+        if self.header is None:
+            return
+        layout = layout_for_mode(self._header_layouts, self.window_mode)
+        if not layout.get("enabled", True):
+            self._content_header = False
+            parent = self.header.get_parent()
+            if parent is not None and parent is not self:
+                parent.remove(self.header)
+            self.set_titlebar(None)
+            return
+        content = self.get_child()
+        if content is None:
+            return
+        if enabled:
+            self._content_header = True
+            if self.get_titlebar() is self.header:
+                self.set_titlebar(None)
+            parent = self.header.get_parent()
+            if parent is not None and parent is not content:
+                parent.remove(self.header)
+            if self.header.get_parent() is not content:
+                content.pack_start(self.header, False, False, 0)
+            content.reorder_child(self.header, 0)
+        else:
+            self._content_header = False
+            parent = self.header.get_parent()
+            if parent is not None and parent is not self:
+                parent.remove(self.header)
+            self.set_titlebar(self.header)
+        self.header.show_all()
+
+    def set_header_layout(self, layouts):
+        """Apply and persist a header layout (used by a future settings UI)."""
+        self._header_layouts = layouts
+        self.header_layout = dump_header_layout(layouts)
+        self.apply_header_layout()
+        self.save_settings()
 
     def create_settings_page(self):
         page = Gtk.Grid(column_spacing=12, row_spacing=10)
@@ -2762,7 +2936,7 @@ class VirtualKeyboard(Gtk.Window):
 
         dialog = Gtk.Dialog(
             title=f"Options for {APP_DISPLAY_NAME}",
-            transient_for=self,
+            transient_for=self.dialog_parent(),
             modal=True,
         )
         dialog.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -3048,6 +3222,80 @@ class VirtualKeyboard(Gtk.Window):
         system_page.attach(lockscreen_height_label, 0, 1, 1, 1)
         system_page.attach(lockscreen_height_box, 1, 1, 1, 1)
 
+        placement_label = Gtk.Label(label="Window placement", xalign=0)
+        placement_combo = Gtk.ComboBoxText()
+        placement_combo.append(WINDOW_MODE_FLOATING, "Floating window")
+        placement_combo.append(WINDOW_MODE_DOCK_TOP, "Docked at top")
+        placement_combo.append(WINDOW_MODE_DOCK_BOTTOM, "Docked at bottom")
+        placement_combo.set_active_id(self.window_mode)
+        placement_combo.set_tooltip_text(
+            "Docked mode reserves screen space at the top or bottom like a "
+            "panel. It requires a Wayland layer-shell compositor (KDE Plasma)."
+        )
+        placement_combo.connect(
+            "changed", self.on_settings_window_mode_changed
+        )
+        self.settings_window_mode_combo = placement_combo
+        system_page.attach(placement_label, 0, 2, 1, 1)
+        system_page.attach(placement_combo, 1, 2, 1, 1)
+
+        dock_height_label = Gtk.Label(label="Docked height", xalign=0)
+        dock_height = Gtk.SpinButton.new_with_range(
+            DOCK_HEIGHT_MIN,
+            DOCK_HEIGHT_MAX,
+            DOCK_HEIGHT_STEP,
+        )
+        dock_height.set_numeric(True)
+        dock_height.set_value(self.dock_height)
+        dock_height.set_tooltip_text(
+            "Height of the docked keyboard panel in pixels. This value is "
+            "always editable; it applies when the window is docked."
+        )
+        dock_height.connect(
+            "value-changed", self.on_settings_dock_height_changed
+        )
+        self.settings_dock_height = dock_height
+        dock_height_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        dock_height_box.pack_start(dock_height, False, False, 0)
+        dock_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
+        system_page.attach(dock_height_label, 0, 3, 1, 1)
+        system_page.attach(dock_height_box, 1, 3, 1, 1)
+
+        dock_monitor_label = Gtk.Label(label="Docked monitor", xalign=0)
+        dock_monitor_combo = Gtk.ComboBoxText()
+        for policy in DOCK_MONITOR_POLICIES:
+            dock_monitor_combo.append(policy, DOCK_MONITOR_LABELS[policy])
+        dock_monitor_combo.set_active_id(self.dock_monitor)
+        dock_monitor_combo.set_tooltip_text(
+            "Built-in keeps the keyboard on the internal panel. Active "
+            "follows the focused window (useful on touch screens). Last used "
+            "restores the monitor where the panel was last placed."
+        )
+        dock_monitor_combo.connect(
+            "changed", self.on_settings_dock_monitor_changed
+        )
+        self.settings_dock_monitor_combo = dock_monitor_combo
+        system_page.attach(dock_monitor_label, 0, 4, 1, 1)
+        system_page.attach(dock_monitor_combo, 1, 4, 1, 1)
+
+        if not (
+            self.panel_backend is not None
+            and getattr(self.panel_backend, "available", False)
+        ):
+            dock_hint = Gtk.Label(
+                label=(
+                    "Docked mode is not available on this session. "
+                    "It requires KDE Plasma Wayland with layer-shell support; "
+                    "the window will stay floating."
+                ),
+                xalign=0,
+            )
+            dock_hint.set_line_wrap(True)
+            dock_hint.set_sensitive(False)
+            system_page.attach(dock_hint, 0, 5, 2, 1)
+
         modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
         typing_page.attach(modifier_section, 0, 4, 2, 1)
         for row, (gesture, label) in enumerate(
@@ -3098,6 +3346,11 @@ class VirtualKeyboard(Gtk.Window):
         dialog.set_default_size(420, 420)
 
         self.settings_dialog = dialog
+        self._placement_snapshot = (
+            self.window_mode,
+            self.dock_height,
+            self.dock_monitor,
+        )
         self.sync_tray_icon_controls()
         self.sync_hold_controls()
         self.sync_modifier_action_controls()
@@ -3109,6 +3362,8 @@ class VirtualKeyboard(Gtk.Window):
         dialog.destroy()
 
     def on_settings_dialog_destroy(self, dialog):
+        snapshot = self._placement_snapshot
+        self._placement_snapshot = None
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
@@ -3121,6 +3376,9 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_shifted_values_combo = None
         self.settings_key_repeat_interval = None
         self.settings_lockscreen_height = None
+        self.settings_window_mode_combo = None
+        self.settings_dock_height = None
+        self.settings_dock_monitor_combo = None
         self.settings_modifier_action_combos = {}
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
@@ -3132,11 +3390,15 @@ class VirtualKeyboard(Gtk.Window):
         self.landscape_layout_combo = None
         self.detection_label = None
         self.color_combobox = None
+        if snapshot is not None:
+            GLib.idle_add(self.apply_placement_changes, snapshot)
 
     def on_settings_install_kwin_rule_clicked(self, widget):
         written = install_kwin_rule(force=True)
         dialog = Gtk.MessageDialog(
-            transient_for=self.settings_dialog or self,
+            transient_for=(
+                None if self.is_docked else (self.settings_dialog or self)
+            ),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
@@ -3210,6 +3472,24 @@ class VirtualKeyboard(Gtk.Window):
 
     def on_settings_lockscreen_height_changed(self, widget):
         self.set_lockscreen_height(widget.get_value())
+
+    def on_settings_window_mode_changed(self, widget):
+        mode = widget.get_active_id()
+        if mode in WINDOW_MODES and mode != self.window_mode:
+            self.window_mode = mode
+            self.save_settings()
+
+    def on_settings_dock_height_changed(self, widget):
+        height = self.clamp_dock_height(widget.get_value())
+        if height != self.dock_height:
+            self.dock_height = height
+            self.save_settings()
+
+    def on_settings_dock_monitor_changed(self, widget):
+        policy = widget.get_active_id()
+        if policy in DOCK_MONITOR_POLICIES and policy != self.dock_monitor:
+            self.dock_monitor = policy
+            self.save_settings()
 
     def modifier_action_attribute(self, gesture):
         return {
@@ -3647,6 +3927,27 @@ class VirtualKeyboard(Gtk.Window):
                     self.settings_lockscreen_height.set_value(
                         self.lockscreen_height
                     )
+            if self.settings_window_mode_combo is not None:
+                if (
+                    self.settings_window_mode_combo.get_active_id()
+                    != self.window_mode
+                ):
+                    self.settings_window_mode_combo.set_active_id(
+                        self.window_mode
+                    )
+            if self.settings_dock_height is not None:
+                if int(self.settings_dock_height.get_value()) != (
+                    self.dock_height
+                ):
+                    self.settings_dock_height.set_value(self.dock_height)
+            if self.settings_dock_monitor_combo is not None:
+                if (
+                    self.settings_dock_monitor_combo.get_active_id()
+                    != self.dock_monitor
+                ):
+                    self.settings_dock_monitor_combo.set_active_id(
+                        self.dock_monitor
+                    )
         finally:
             self._syncing_display_controls = False
 
@@ -3811,11 +4112,194 @@ class VirtualKeyboard(Gtk.Window):
         self.resize(self.width, self.height)
         self.move(self.pos_x, self.pos_y)
 
+    def setup_panel_mode(self):
+        """Attach the normal window to a screen edge when docked mode is set."""
+        if self.lockscreen_mode:
+            return
+        if self.panel_backend is None:
+            self.panel_backend = create_panel_backend()
+
+        self.is_docked = self.window_mode in (
+            WINDOW_MODE_DOCK_TOP,
+            WINDOW_MODE_DOCK_BOTTOM,
+        )
+        if not self.is_docked:
+            return
+
+        self.dock_edge = DOCK_EDGES.get(self.window_mode, "bottom")
+        backend = self.panel_backend
+        if backend is None or not getattr(backend, "available", False):
+            reason = getattr(backend, "reason", None) if backend else None
+            self.show_dock_warning(reason)
+            self.is_docked = False
+            return
+
+        monitor, connector = backend.resolve_monitor(
+            self.dock_monitor, self.dock_last_output
+        )
+        if not backend.attach(
+            self, self.dock_edge, self.dock_height, monitor
+        ):
+            self.show_dock_warning(getattr(backend, "reason", None))
+            self.is_docked = False
+            return
+
+        self.is_docked = True
+        self.set_size_request(-1, self.dock_height)
+        self.set_resizable(False)
+        # gtk-layer-shell surfaces are undecorated, so a HeaderBar installed
+        # through set_titlebar() is not drawn. Keep the same header as regular
+        # content at the top of the panel instead.
+        self.use_content_header(True)
+        if connector:
+            self.current_output_name = connector
+            if connector != self.dock_last_output:
+                self.dock_last_output = connector
+                self.save_settings()
+        self.connect_monitor_tracking()
+        self.update_active_tracking()
+
+    def show_dock_warning(self, reason=None):
+        if self._dock_warning_shown or self.warning_banner is None:
+            return
+        self._dock_warning_shown = True
+        detail = "Using a floating window instead."
+        if reason:
+            detail = f"{detail} {reason}."
+        self.warning_banner.show_warning(
+            "Docked mode is not available on this desktop",
+            detail,
+            dismissible=True,
+        )
+
+    def connect_monitor_tracking(self):
+        if self._monitors_signal_id is not None:
+            return
+        try:
+            screen = self.get_screen()
+            if screen is not None:
+                self._monitors_signal_id = screen.connect(
+                    "monitors-changed", self.on_monitors_changed
+                )
+        except (AttributeError, TypeError):
+            self._monitors_signal_id = None
+
+    def on_monitors_changed(self, screen=None):
+        if not self.is_docked or self.panel_backend is None:
+            return False
+        try:
+            self.panel_backend.refresh_outputs()
+        except Exception:
+            pass
+        monitor, connector = self.panel_backend.resolve_monitor(
+            self.dock_monitor, self.dock_last_output
+        )
+        if monitor is None:
+            return False
+        if connector and connector == self.current_output_name:
+            return False
+        if self.panel_backend.set_monitor(self, monitor):
+            self.current_output_name = connector
+            if connector and connector != self.dock_last_output:
+                self.dock_last_output = connector
+                self.save_settings()
+        return False
+
+    def update_active_tracking(self, enabled=True):
+        if not self.is_docked or self.panel_backend is None:
+            return
+        wants_tracking = (
+            enabled and self.dock_monitor == DOCK_MONITOR_ACTIVE
+        )
+        if wants_tracking and not self._active_tracking_started:
+            self.panel_backend.start_active_tracking(
+                self.on_active_output_changed
+            )
+            self._active_tracking_started = True
+        elif not wants_tracking and self._active_tracking_started:
+            self.panel_backend.stop_active_tracking()
+            self._active_tracking_started = False
+
+    def on_active_output_changed(self, monitor, connector):
+        if (
+            not self.is_docked
+            or self.dock_monitor != DOCK_MONITOR_ACTIVE
+            or monitor is None
+            or not connector
+            or connector == self.current_output_name
+        ):
+            return
+        if self.panel_backend is None or not self.panel_backend.set_monitor(
+            self, monitor
+        ):
+            return
+        self.current_output_name = connector
+        if connector != self.dock_last_output:
+            self.dock_last_output = connector
+            self.save_settings()
+
+    def apply_dock_monitor_policy(self):
+        if not self.is_docked or self.panel_backend is None:
+            return
+        monitor, connector = self.panel_backend.resolve_monitor(
+            self.dock_monitor, self.dock_last_output
+        )
+        if monitor is not None and connector != self.current_output_name:
+            if self.panel_backend.set_monitor(self, monitor):
+                self.current_output_name = connector
+                if connector:
+                    self.dock_last_output = connector
+                    self.save_settings()
+        self.update_active_tracking()
+
+    def apply_dock_height(self):
+        if not self.is_docked:
+            return
+        self.set_size_request(-1, self.dock_height)
+        if self.panel_backend is not None:
+            self.panel_backend.set_height(self, self.dock_height)
+        self.queue_resize()
+        self.save_settings()
+
+    def apply_placement_changes(self, snapshot):
+        """Apply placement changes after the settings dialog closed."""
+        if snapshot is None:
+            return False
+        old_mode, old_height, old_monitor = snapshot
+        if (
+            old_mode == self.window_mode
+            and old_height == self.dock_height
+            and old_monitor == self.dock_monitor
+        ):
+            return False
+        if self.lockscreen_mode:
+            return False
+
+        if self.window_mode != old_mode:
+            application = self.get_application()
+            if application is not None and hasattr(
+                application, "rebuild_normal_window"
+            ):
+                application.rebuild_normal_window()
+            else:
+                print(
+                    "Window placement changed; restart viboard to apply it."
+                )
+            return False
+
+        if self.is_docked:
+            if self.dock_height != old_height:
+                self.apply_dock_height()
+            if self.dock_monitor != old_monitor:
+                self.apply_dock_monitor_policy()
+        return False
+
     def on_resize(self, widget, event):
-        self.width, self.height = self.get_size()
-        x, y = self.get_position()
-        if x > 0 and y > 0:
-            self.pos_x, self.pos_y = x, y
+        if not self.is_docked:
+            self.width, self.height = self.get_size()
+            x, y = self.get_position()
+            if x > 0 and y > 0:
+                self.pos_x, self.pos_y = x, y
         if self.gesture_controller is not None:
             self.gesture_controller.refresh_layout_cache()
         self.update_key_font_scale()
@@ -4192,6 +4676,9 @@ class VirtualKeyboard(Gtk.Window):
         return False
 
     def on_map_keep_above(self, widget, event):
+        if self.is_docked:
+            self.update_active_tracking()
+            return False
         self.request_keep_above()
         self._keep_above_retries = 30
         if self._keep_above_timer_id is None:
@@ -4199,10 +4686,15 @@ class VirtualKeyboard(Gtk.Window):
         return False
 
     def request_keep_above(self):
+        if self.is_docked:
+            return
         self.set_keep_above(True)
         self.stick()
 
     def keep_above_tick(self):
+        if self.is_docked:
+            self._keep_above_timer_id = None
+            return False
         self.request_keep_above()
         self._keep_above_retries -= 1
         if self._keep_above_retries <= 0:
@@ -4212,6 +4704,8 @@ class VirtualKeyboard(Gtk.Window):
 
 
     def on_window_state_changed(self, widget, event):
+        if self.is_docked:
+            return False
         self.request_keep_above()
         return False
 
@@ -4308,7 +4802,7 @@ class VirtualKeyboard(Gtk.Window):
         self.apply_css()
 
     def on_opacity_changed(self, widget):
-        self.opacity = f"{self.opacity_scale.get_value():.2f}"
+        self.opacity = f"{widget.get_value():.2f}"
         if self._opacity_css_pending:
             return
         self._opacity_css_pending = True
@@ -5228,6 +5722,15 @@ class VirtualKeyboard(Gtk.Window):
         if self._keep_above_timer_id is not None:
             GLib.source_remove(self._keep_above_timer_id)
             self._keep_above_timer_id = None
+        self.update_active_tracking(False)
+        if self._monitors_signal_id is not None:
+            try:
+                screen = self.get_screen()
+                if screen is not None:
+                    screen.disconnect(self._monitors_signal_id)
+            except (AttributeError, TypeError):
+                pass
+            self._monitors_signal_id = None
         self.cancel_press_session()
         panel = self.modifier_options_popover or self._modifier_options_panel
         if panel is not None:
@@ -6334,25 +6837,9 @@ class VirtualKeyboard(Gtk.Window):
                 self.bg_color = self.config.get(
                     "DEFAULT", "bg_color", fallback="0,0,0"
                 ).replace(" ", "")
-                self.opacity = self.config.get(
-                    "DEFAULT", "opacity", fallback="0.90"
-                )
                 self.text_color = self.config.get("DEFAULT", "text_color", fallback="white")
                 self.style_variant = self.config.get(
                     "DEFAULT", "style_variant", fallback="classic"
-                )
-                self.gesture_enabled = self.config.getboolean(
-                    "DEFAULT", "gesture_enabled", fallback=True
-                )
-                self.gesture_visual_feedback_enabled = self.config.getboolean(
-                    "DEFAULT",
-                    "gesture_visual_feedback_enabled",
-                    fallback=True,
-                )
-                self.text_prediction_enabled = self.config.getboolean(
-                    "DEFAULT",
-                    "text_prediction_enabled",
-                    fallback=True,
                 )
                 self.start_minimized = self.config.getboolean(
                     "DEFAULT",
@@ -6390,6 +6877,32 @@ class VirtualKeyboard(Gtk.Window):
                         "lockscreen_height",
                         self.LOCKSCREEN_HEIGHT_DEFAULT,
                     )
+                )
+                self.window_mode = self.normalize_window_mode(
+                    self.config.get(
+                        "DEFAULT",
+                        "window_mode",
+                        fallback=WINDOW_MODE_FLOATING,
+                    )
+                )
+                self.dock_height = self.clamp_dock_height(
+                    self.read_int_setting(
+                        "dock_height",
+                        DOCK_HEIGHT_DEFAULT,
+                    )
+                )
+                self.dock_monitor = self.normalize_dock_monitor(
+                    self.config.get(
+                        "DEFAULT",
+                        "dock_monitor",
+                        fallback=DOCK_MONITOR_BUILT_IN,
+                    )
+                )
+                self.dock_last_output = self.config.get(
+                    "DEFAULT", "dock_last_output", fallback=""
+                ).strip()
+                self.header_layout = self.config.get(
+                    "DEFAULT", "header_layout", fallback=""
                 )
                 hold_priority = self.config.get(
                     "DEFAULT",
@@ -6445,21 +6958,39 @@ class VirtualKeyboard(Gtk.Window):
                     "DEFAULT", "auto_layout", fallback=True
                 )
                 self.layout_preferences = self.read_layout_preferences()
-                self.width = self.config.getint("DEFAULT", "width", fallback=0)
-                self.height = self.config.getint("DEFAULT", "height", fallback=0)
-                pos_x_str = self.config.get("DEFAULT", "pos_x", fallback="0")
-                pos_y_str = self.config.get("DEFAULT", "pos_y", fallback="0")
-                try:
-                    self.pos_x = int(pos_x_str)
-                    self.pos_y = int(pos_y_str)
-                    self.config_pos_x = self.pos_x
-                    self.config_pos_y = self.pos_y
-                except ValueError:
-                    self.pos_x = self.config_pos_x = 0
-                    self.pos_y = self.config_pos_y = 0
+                self.read_window_local_settings()
 
         except (configparser.Error, ValueError) as exc:
             print(f"Warning: Could not read config file ({exc}). Using default values.")
+
+    def read_window_local_settings(self):
+        """Read per-window state from the already loaded configuration."""
+        self.opacity = self.config.get("DEFAULT", "opacity", fallback="0.90")
+        self.gesture_enabled = self.config.getboolean(
+            "DEFAULT", "gesture_enabled", fallback=True
+        )
+        self.gesture_visual_feedback_enabled = self.config.getboolean(
+            "DEFAULT",
+            "gesture_visual_feedback_enabled",
+            fallback=True,
+        )
+        self.text_prediction_enabled = self.config.getboolean(
+            "DEFAULT",
+            "text_prediction_enabled",
+            fallback=True,
+        )
+        self.width = self.config.getint("DEFAULT", "width", fallback=0)
+        self.height = self.config.getint("DEFAULT", "height", fallback=0)
+        pos_x_str = self.config.get("DEFAULT", "pos_x", fallback="0")
+        pos_y_str = self.config.get("DEFAULT", "pos_y", fallback="0")
+        try:
+            self.pos_x = int(pos_x_str)
+            self.pos_y = int(pos_y_str)
+        except ValueError:
+            self.pos_x = 0
+            self.pos_y = 0
+        self.config_pos_x = self.pos_x
+        self.config_pos_y = self.pos_y
 
     def read_modifier_action(self, key, default):
         value = self.config.get("DEFAULT", key, fallback=default)
@@ -6470,6 +7001,24 @@ class VirtualKeyboard(Gtk.Window):
         return max(
             self.LOCKSCREEN_HEIGHT_MIN,
             min(self.LOCKSCREEN_HEIGHT_MAX, int(round(float(height)))),
+        )
+
+    def normalize_window_mode(self, value):
+        value = str(value).strip().lower().replace("-", "_")
+        return value if value in WINDOW_MODES else WINDOW_MODE_FLOATING
+
+    def normalize_dock_monitor(self, value):
+        value = str(value).strip().lower().replace("-", "_")
+        return (
+            value
+            if value in DOCK_MONITOR_POLICIES
+            else DOCK_MONITOR_BUILT_IN
+        )
+
+    def clamp_dock_height(self, height):
+        return max(
+            DOCK_HEIGHT_MIN,
+            min(DOCK_HEIGHT_MAX, int(round(float(height)))),
         )
 
     def read_int_setting(self, key, default):
@@ -6510,6 +7059,11 @@ class VirtualKeyboard(Gtk.Window):
             "key_repeat_enabled": str(self.key_repeat_enabled),
             "key_repeat_interval_ms": str(self.key_repeat_interval_ms),
             "lockscreen_height": str(self.lockscreen_height),
+            "window_mode": self.window_mode,
+            "dock_height": str(self.dock_height),
+            "dock_monitor": self.dock_monitor,
+            "dock_last_output": self.dock_last_output,
+            "header_layout": self.header_layout,
             "hold_priority": self.hold_priority,
             "alternatives_enabled": str(self.alternatives_enabled),
             "show_altgr_values": str(self.show_altgr_values),

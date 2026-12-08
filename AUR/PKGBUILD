@@ -15,6 +15,7 @@ depends=(
   'python-cairo'
   'python-gobject'
   'gtk3'
+  'gtk-layer-shell'
   'python-uinput'
   'libayatana-appindicator'
 )

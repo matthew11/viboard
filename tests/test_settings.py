@@ -263,6 +263,42 @@ def test_invalid_layout_names_are_sanitised(make_keyboard):
     assert "zz" not in keyboard.layout_preferences
 
 
+def test_window_local_settings_survive_shared_settings_rebuild(
+    make_keyboard, isolated_home
+):
+    # Rebuilding a window passes the live KeyboardSettings bag, which makes
+    # __init__ skip read_settings(). The per-window state must still be loaded
+    # from the already saved configuration.
+    from viboard import window
+    from viboard.panel import NoopPanelBackend
+
+    normal = make_keyboard()
+    normal.opacity = "0.55"
+    normal.text_prediction_enabled = False
+    normal.gesture_enabled = False
+    normal.gesture_visual_feedback_enabled = False
+    normal.width = 500
+    normal.height = 400
+    normal.pos_x = 11
+    normal.pos_y = 22
+    normal.save_settings()
+
+    rebuilt = window.VirtualKeyboard(
+        keyboard_settings=normal.keyboard_settings,
+        panel_backend=NoopPanelBackend(),
+    )
+    try:
+        assert rebuilt.opacity == "0.55"
+        assert rebuilt.text_prediction_enabled is False
+        assert rebuilt.gesture_enabled is False
+        assert rebuilt.gesture_visual_feedback_enabled is False
+        assert rebuilt.width == 500
+        assert rebuilt.height == 400
+        assert (rebuilt.pos_x, rebuilt.pos_y) == (11, 22)
+    finally:
+        rebuilt.destroy()
+
+
 def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal = make_keyboard()
     normal.bg_color = "10,20,30"

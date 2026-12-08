@@ -32,6 +32,8 @@ class ViboardApplication(Gtk.Application):
         self.window = None
         self.lockscreen_window = None
         self.plasma_overlay = None
+        self.panel_backend = None
+        self._recreating_window = False
         self._screen_locked = False
         self._normal_visibility_before_lock = False
         self._dbus_connection = None
@@ -85,6 +87,11 @@ class ViboardApplication(Gtk.Application):
             try:
                 self._gnome_settings.disconnect(self._gnome_settings_signal_id)
             except (TypeError, ValueError):
+                pass
+        if self.panel_backend is not None:
+            try:
+                self.panel_backend.stop_active_tracking()
+            except Exception:
                 pass
         Gtk.Application.do_shutdown(self)
 
@@ -282,20 +289,36 @@ class ViboardApplication(Gtk.Application):
             elif not self._normal_visibility_before_lock and self.window.get_visible():
                 self.window.hide()
 
-    def get_or_create_normal_window(self):
+    def build_normal_window(self, backend=None, keyboard_settings=None):
+        window = VirtualKeyboard(
+            application=self,
+            role="normal",
+            backend=backend,
+            keyboard_settings=keyboard_settings,
+            panel_backend=self.panel_backend,
+        )
+        window.connect("destroy", lambda w: w.save_settings())
+        window.connect("destroy", self.on_window_destroy)
+        window.connect("configure-event", window.on_resize)
+        if self.panel_backend is None:
+            self.panel_backend = window.panel_backend
+        return window
+
+    def get_or_create_normal_window(self, backend=None, keyboard_settings=None):
         if self.window is None:
-            self.window = VirtualKeyboard(application=self, role="normal")
-            self.window.connect("destroy", lambda w: w.save_settings())
-            self.window.connect("destroy", self.on_window_destroy)
-            self.window.connect("configure-event", self.window.on_resize)
+            self.window = self.build_normal_window(
+                backend=backend,
+                keyboard_settings=keyboard_settings,
+            )
         return self.window
 
     def ensure_window(self):
         window = self.get_or_create_normal_window()
-        if window.width > 0 and window.height > 0:
-            window.resize(window.width, window.height)
-        if window.config_pos_x or window.config_pos_y:
-            window.move(window.config_pos_x, window.config_pos_y)
+        if not window.is_docked:
+            if window.width > 0 and window.height > 0:
+                window.resize(window.width, window.height)
+            if window.config_pos_x or window.config_pos_y:
+                window.move(window.config_pos_x, window.config_pos_y)
         self.show_normal_window()
         return window
 
@@ -304,9 +327,53 @@ class ViboardApplication(Gtk.Application):
             return
         window = self.get_or_create_normal_window()
         window.show_all()
-        window.present()
+        if not window.is_docked:
+            window.present()
         window.request_keep_above()
         if window.start_minimized and window.tray_icon is not None:
+            window.hide()
+            window.update_active_tracking(False)
+        window.update_tray_menu()
+
+    def rebuild_normal_window(self):
+        """Recreate the normal window so a placement change takes effect.
+
+        ``gtk_layer_init_for_window`` can only be called before a window is
+        mapped, so switching between floating and docked mode needs a new
+        top-level window. The input backend and the shared settings survive.
+
+        The replacement is built *before* the old window is destroyed.
+        Otherwise Gtk.Application can quit when the last window disappears,
+        even though a new one is scheduled for the next idle iteration.
+        """
+        old = self.window
+        if old is None or old.exiting:
+            return
+        was_visible = old.get_visible()
+        backend = old.backend
+        keyboard_settings = old.keyboard_settings
+        old.save_settings()
+        old.clear_tray_icon()
+
+        window = self.build_normal_window(
+            backend=backend,
+            keyboard_settings=keyboard_settings,
+        )
+        self.window = window
+        self._recreating_window = True
+        try:
+            old.hide()
+            old.destroy()
+        finally:
+            self._recreating_window = False
+
+        # The old window's destroy handler stopped the tracker shared by the
+        # backend; the new window must restart it.
+        window._active_tracking_started = False
+        window.update_active_tracking()
+        if was_visible and not self._screen_locked:
+            self.show_normal_window()
+        else:
             window.hide()
         window.update_tray_menu()
 
@@ -452,7 +519,10 @@ class ViboardApplication(Gtk.Application):
         return 1
 
     def on_window_destroy(self, window):
-        self.window = None
+        if self.window is window:
+            self.window = None
+        if self._recreating_window:
+            return
         self.quit()
 
 
