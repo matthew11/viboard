@@ -1,0 +1,569 @@
+"""Key grid construction, label fitting and key rendering."""
+
+from .constants import (
+    KEY_WIDTHS,
+    MODIFIER_KEYS,
+    SHIFTED_VALUES_MODES,
+    SHIFTED_VALUES_NON_LETTERS,
+    SHIFTED_VALUES_OFF,
+)
+from .gtk import Gdk, GLib, Gtk
+from .widgets import ShrinkableLabel
+
+
+class KeyboardGridMixin:
+    """Builds and sizes the key grid and its labels."""
+
+
+    def rebuild_keyboard_grid(self):
+        self.grid.set_row_homogeneous(True)
+        self.grid.set_column_homogeneous(True)
+
+        for child in self.grid.get_children():
+            self.grid.remove(child)
+
+        self.key_buttons = {}
+        self.key_parts = {}
+        self.key_label_cache = {}
+        self.modifier_buttons = {}
+
+        if self.current_layout_error is not None:
+            self.grid.set_row_homogeneous(False)
+            self.grid.set_column_homogeneous(False)
+
+            error = self.current_layout_error
+            message = Gtk.Label()
+            err_msg = error.get('error', 'Unknown')
+            err_path = error.get('path', 'Unknown')
+            message.set_text(f"⚠️ Error loading layout:\n{err_msg}\n\nPath: {err_path}")
+            message.set_line_wrap(True)
+            message.set_width_chars(30)
+            message.set_max_width_chars(30)
+            message.set_halign(Gtk.Align.CENTER)
+            message.set_valign(Gtk.Align.CENTER)
+            self.grid.add(message)
+            message.show()
+            return False
+
+        self.create_keys(self.grid)
+
+        self.grid.show_all()
+        self.update_suggestion_bar_scale()
+        return True
+
+    def on_grid_size_allocate(self, widget, allocation):
+        if self.gesture_controller is not None:
+            self.gesture_controller.refresh_layout_cache()
+            self.gesture_controller.queue_overlay_draw()
+        self.update_key_font_scale()
+        self.update_suggestion_bar_scale()
+        self.schedule_fit_labels()
+        self.refresh_orientation()
+        if (
+            self.alternatives_popup is not None
+            and self.alternatives_popup.grid.get_visible()
+        ):
+            self.alternatives_popup.refresh()
+
+    def get_layout_scale(self):
+        if getattr(self, "current_layout_error", None) is not None:
+            return 1.0
+
+        width, height = self.get_size()
+        if width <= 1 or height <= 1:
+            return 1.0
+        scale = max(
+            1.0,
+            min(width / self.BASE_WINDOW_WIDTH, height / self.BASE_WINDOW_HEIGHT),
+        )
+        return min(scale, 2.0)
+
+    def update_key_font_scale(self):
+        font_size = max(
+            self.BASE_KEY_FONT_SIZE,
+            int(round(self.BASE_KEY_FONT_SIZE * self.get_layout_scale())),
+        )
+        if font_size == self.key_font_size:
+            return
+        self.key_font_size = font_size
+        if self._key_font_update_pending:
+            return
+        self._key_font_update_pending = True
+        GLib.idle_add(self.apply_key_font)
+
+    def apply_key_font(self):
+        self._key_font_update_pending = False
+        self.schedule_fit_labels()
+        return False
+
+    def schedule_sync_label_fit(self):
+        """Fit freshly rebuilt key labels before the next frame is drawn.
+
+        The normal fit idle runs after GTK has already painted the new labels
+        once with their unfitted font, which shows up as a visible flash when a
+        modifier is turned off. A high-priority idle is processed before the
+        frame draw; forcing the allocation first makes fit_text see the final
+        label geometry. This is preferred over fitting synchronously inside
+        update_key_labels because that would block the click handler.
+        """
+        if self._sync_label_fit_pending:
+            return
+        self._sync_label_fit_pending = True
+        GLib.idle_add(
+            self.apply_sync_label_fit,
+            priority=GLib.PRIORITY_HIGH_IDLE,
+        )
+
+    def apply_sync_label_fit(self):
+        self._sync_label_fit_pending = False
+        if self.grid.get_mapped():
+            self.grid.check_resize()
+            self.fit_label_sizes()
+        return False
+
+    def schedule_fit_labels(self):
+        if self._fit_update_pending:
+            return
+        self._fit_update_pending = True
+        self._fit_retry_count = 0
+        GLib.idle_add(self.apply_fit_labels)
+
+    def apply_fit_labels(self):
+        if self._fit_retry_count < 10 and self._fit_labels_unallocated():
+            self._fit_retry_count += 1
+            return True
+
+        self._fit_update_pending = False
+        self._fit_retry_count = 0
+        self.fit_label_sizes()
+        return False
+
+    def _fit_labels_unallocated(self):
+        for button in self.key_buttons.values():
+            child = button.get_child()
+            if child is None:
+                continue
+            if isinstance(child, ShrinkableLabel):
+                labels = (child,)
+            elif isinstance(child, Gtk.Container):
+                labels = child.get_children()
+            else:
+                continue
+            for label in labels:
+                if not isinstance(label, ShrinkableLabel):
+                    continue
+                allocation = label.get_allocation()
+                if allocation.width <= 1 or allocation.height <= 1:
+                    return True
+
+        return False
+
+    def fit_label_sizes(self):
+        for button in self.key_buttons.values():
+            child = button.get_child()
+            if child is None:
+                continue
+            if isinstance(child, ShrinkableLabel):
+                child.fit_text(self.key_font_size)
+                continue
+            if not isinstance(child, Gtk.Container):
+                continue
+
+            labels = [
+                label
+                for label in child.get_children()
+                if isinstance(label, ShrinkableLabel)
+            ]
+            primary = next(
+                (label for label in labels if label._font_scale == 1.0),
+                None,
+            )
+            primary_font_size = self.key_font_size
+            if primary is not None:
+                primary.fit_text(primary_font_size)
+                primary_font_size *= primary._fit_scale
+            for label in labels:
+                if label is primary:
+                    continue
+                label.fit_text(primary_font_size)
+
+            self.shrink_key_labels_to_fit(child, labels)
+
+    def shrink_key_labels_to_fit(self, container, labels):
+        """Shrink all key labels until their visible boxes do not overlap."""
+        if len(labels) < 2:
+            return
+
+        allocation = container.get_allocation()
+        width, height = allocation.width, allocation.height
+        if width <= 1 or height <= 1:
+            return
+
+        roles = {
+            label: getattr(label, "_key_label_role", None) for label in labels
+        }
+        primary = next(
+            (label for label, role in roles.items() if role == "primary"),
+            None,
+        )
+        if primary is None:
+            return
+        if not any(role in ("shifted", "altgr") for role in roles.values()):
+            return
+
+        sizes = {label: label.measure_text_size() for label in labels}
+        has_shifted = any(role == "shifted" for role in roles.values())
+        pad = 0.5
+
+        def boxes(scale):
+            result = {}
+            for label, (text_width, text_height) in sizes.items():
+                box_width = text_width * scale
+                box_height = text_height * scale
+                role = roles[label]
+                if role == "primary":
+                    x = label.get_margin_start()
+                    if has_shifted:
+                        y = (height - box_height) / 2.0
+                    else:
+                        y = label.get_margin_top()
+                else:
+                    x = width - label.get_margin_end() - box_width
+                    if role == "shifted":
+                        y = label.get_margin_top()
+                    else:
+                        y = height - label.get_margin_bottom() - box_height
+                result[label] = (x, y, box_width, box_height)
+            return result
+
+        def fits(scale):
+            values = list(boxes(scale).values())
+            for x, y, box_width, box_height in values:
+                if (
+                    x < -0.01
+                    or y < -0.01
+                    or x + box_width > width + 0.01
+                    or y + box_height > height + 0.01
+                ):
+                    return False
+            for index, first in enumerate(values):
+                for second in values[index + 1 :]:
+                    ax, ay, aw, ah = first
+                    bx, by, bw, bh = second
+                    if (
+                        ax < bx + bw + pad
+                        and ax + aw + pad > bx
+                        and ay < by + bh + pad
+                        and ay + ah + pad > by
+                    ):
+                        return False
+            return True
+
+        if fits(1.0):
+            return
+
+        low, high = 0.0, 1.0
+        for _ in range(24):
+            middle = (low + high) / 2.0
+            if fits(middle):
+                low = middle
+            else:
+                high = middle
+
+        scale = low
+        if scale >= 0.999:
+            return
+
+        for label in labels:
+            font = getattr(label, "_fit_font", None)
+            if font is None:
+                continue
+            new_font = font.copy()
+            new_size = max(1, int(round(font.get_size() * scale)))
+            if font.get_size_is_absolute():
+                new_font.set_absolute_size(new_size)
+            else:
+                new_font.set_size(new_size)
+            label.override_font(new_font)
+            label._fit_font = new_font
+            label._fit_scale *= scale
+
+    def _create_button_label(self, label_def: str, shifted=None, altgr=None):
+        if not shifted and not altgr:
+            label = ShrinkableLabel()
+            label.set_label_text(label_def)
+            self.make_shrinkable(label)
+            label.show()
+            return label
+
+        overlay = Gtk.Overlay()
+        primary = ShrinkableLabel()
+        primary.set_label_text(label_def)
+        primary.set_xalign(0.0)
+        primary.set_margin_start(4)
+        primary._key_label_role = "primary"
+        if not shifted:
+            primary.set_yalign(0.0)
+            primary.set_margin_top(1)
+        overlay.add(primary)
+
+        def add_secondary(text, valign, role):
+            label = ShrinkableLabel(
+                font_scale=self.SECONDARY_KEY_FONT_SCALE,
+                min_fit_scale=0.0,
+            )
+            label.set_label_text(text)
+            label.set_xalign(1.0)
+            label.set_yalign(0.0 if valign == Gtk.Align.START else 1.0)
+            label.set_margin_end(4)
+            label._key_label_role = role
+            if valign == Gtk.Align.START:
+                label.set_margin_top(1)
+            else:
+                label.set_margin_bottom(1)
+            overlay.add_overlay(label)
+            # The labels are only visual hints; without pass-through they would
+            # cover the key and swallow pointer events in their area.
+            if hasattr(overlay, "set_overlay_pass_through"):
+                overlay.set_overlay_pass_through(label, True)
+            return label
+
+        if shifted:
+            add_secondary(shifted, Gtk.Align.START, "shifted")
+        if altgr:
+            add_secondary(altgr, Gtk.Align.END, "altgr")
+
+        self.make_shrinkable(overlay)
+        overlay.show_all()
+        return overlay
+
+    def get_key_metrics(self, key_event):
+        widths = {**KEY_WIDTHS, **self.get_layout_config().get("key_widths", {})}
+        heights = self.get_layout_config().get("key_heights", {})
+        if key_event.isspace():
+            width = widths.get(key_event, max(2, len(key_event)))
+        else:
+            width = widths.get(key_event, 2)
+        return width, heights.get(key_event, 1)
+
+    def get_key_placements(self):
+        occupied = set()
+        placements = []
+        shapes_config = self.get_layout_config().get("key_shapes") or {}
+        for row_index, keys in enumerate(self.get_active_key_rows()):
+            col = 0
+            for key_event in keys:
+                width, height = self.get_key_metrics(key_event)
+                if key_event.isspace():
+                    col += width
+                    continue
+                shapes = [
+                    (part["dx"], part["dy"], part["width"], part["height"])
+                    for part in shapes_config.get(key_event, [])
+                ] or [(0, 0, width, height)]
+                while True:
+                    rects = [
+                        (row_index + dy, col + dx, part_width, part_height)
+                        for dx, dy, part_width, part_height in shapes
+                    ]
+                    cells = set()
+                    for rect_row, rect_col, rect_width, rect_height in rects:
+                        for row in range(rect_row, rect_row + rect_height):
+                            for column in range(rect_col, rect_col + rect_width):
+                                cells.add((row, column))
+                    if not any(cell in occupied for cell in cells):
+                        break
+                    col += 1
+                occupied.update(cells)
+                primary_part = max(
+                    range(len(rects)),
+                    key=lambda index: (rects[index][2] * rects[index][3], index),
+                )
+                for part_index, (
+                    rect_row,
+                    rect_col,
+                    rect_width,
+                    rect_height,
+                ) in enumerate(rects):
+                    joins = {
+                        "top": any(
+                            (rect_row - 1, column) in cells
+                            for column in range(rect_col, rect_col + rect_width)
+                        ),
+                        "bottom": any(
+                            (rect_row + rect_height, column) in cells
+                            for column in range(rect_col, rect_col + rect_width)
+                        ),
+                        "left": any(
+                            (row, rect_col - 1) in cells
+                            for row in range(rect_row, rect_row + rect_height)
+                        ),
+                        "right": any(
+                            (row, rect_col + rect_width) in cells
+                            for row in range(rect_row, rect_row + rect_height)
+                        ),
+                    }
+                    placements.append(
+                        {
+                            "row": rect_row,
+                            "key": key_event,
+                            "col": rect_col,
+                            "width": rect_width,
+                            "height": rect_height,
+                            "primary": part_index == primary_part,
+                            "joins": joins,
+                        }
+                    )
+                col += max(dx + part_width for dx, _dy, part_width, _height in shapes)
+        return placements
+
+    def create_keys(self, grid):
+        for placement in self.get_key_placements():
+            key_event = placement["key"]
+            button = Gtk.Button()
+            button.set_can_focus(False)
+            if placement["primary"]:
+                label_spec = self.get_key_label_spec(key_event)
+            else:
+                label_spec = (" ", None, None)
+            button.add(self._create_button_label(*label_spec))
+            self.make_shrinkable(button)
+            button.add_events(
+                Gdk.EventMask.BUTTON_PRESS_MASK
+                | Gdk.EventMask.BUTTON_RELEASE_MASK
+                | Gdk.EventMask.POINTER_MOTION_MASK
+            )
+            button.connect("button-press-event", self.on_key_button_press_event, key_event)
+            button.connect("motion-notify-event", self.on_key_button_motion_event, key_event)
+            button.connect("button-release-event", self.on_key_button_release_event, key_event)
+            button.connect("clicked", self.on_key_button_clicked, key_event)
+            self.key_parts.setdefault(key_event, []).append(button)
+            if placement["primary"]:
+                self.key_buttons[key_event] = button
+                self.key_label_cache[key_event] = label_spec
+            if key_event in self.modifiers and placement["primary"]:
+                self.modifier_buttons[key_event] = button
+                self._update_modifier_button(key_event)
+            style_context = button.get_style_context()
+            for edge, joined in placement["joins"].items():
+                if joined:
+                    style_context.add_class(f"join-{edge}")
+            grid.attach(
+                button,
+                placement["col"],
+                placement["row"],
+                placement["width"],
+                placement["height"],
+            )
+
+    def get_button_label(self, key_event):
+        key_labels = self.get_active_key_labels()
+
+        if key_event == "CapsLock":
+            return key_labels.get("CapsLock", "Caps")
+
+        if key_event in MODIFIER_KEYS:
+            return key_labels.get(key_event, key_event[:-2])
+
+        shifted_map = self.get_active_shifted_map()
+        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
+        key_label = key_labels.get(key_event, key_event)
+        altgr_active = self.modifiers["Alt_R"]
+
+        if altgr_active:
+            if shift_active and key_event in self.altgr_shift_map:
+                return self.altgr_shift_map[key_event]
+            if key_event in self.altgr_map:
+                return self.altgr_map[key_event]
+
+        if len(key_label) == 1 and key_label.isalpha():
+            uppercase_active = shift_active != self.caps_lock_active
+            return key_label.upper() if uppercase_active else key_label.lower()
+
+        if shift_active and key_event in shifted_map:
+            return shifted_map[key_event]
+
+        return key_label
+
+    def get_key_label_spec(self, key_event):
+        """Return the primary, shifted and AltGr labels for a key."""
+        primary = self.get_button_label(key_event)
+        if key_event in MODIFIER_KEYS or key_event == "CapsLock":
+            return primary, None, None
+
+        shift_active = self.modifiers["Shift_L"] or self.modifiers["Shift_R"]
+        altgr_active = self.modifiers["Alt_R"]
+        if shift_active or altgr_active:
+            # With a character modifier held down the key only shows the
+            # character it will actually emit.
+            return primary, None, None
+
+        return (
+            primary,
+            self.get_button_shifted_label(key_event, primary),
+            self.get_button_altgr_label(key_event, primary),
+        )
+
+    def get_button_shifted_label(self, key_event, primary):
+        mode = self.show_shifted_values
+        if mode == SHIFTED_VALUES_OFF:
+            return None
+
+        shifted = self.get_active_shifted_map().get(key_event)
+        if not shifted or shifted == primary:
+            return None
+        if mode == SHIFTED_VALUES_NON_LETTERS and shifted.isalpha():
+            return None
+        return shifted
+
+    def get_button_altgr_label(self, key_event, primary):
+        if not self.show_altgr_values:
+            return None
+
+        altgr = self.altgr_map.get(key_event)
+        if not altgr or altgr == primary:
+            return None
+        return altgr
+
+    def update_key_labels(self):
+        changed = False
+        for key_event, button in self.key_buttons.items():
+            label_spec = self.get_key_label_spec(key_event)
+            if self.key_label_cache.get(key_event) == label_spec:
+                continue
+            self.key_label_cache[key_event] = label_spec
+            child = button.get_child()
+            if child is not None:
+                button.remove(child)
+            button.add(self._create_button_label(*label_spec))
+            button.queue_resize()
+            changed = True
+        if changed:
+            self.grid.queue_resize()
+            self.schedule_sync_label_fit()
+
+    def set_show_altgr_values(self, enabled, sync_controls=True):
+        enabled = bool(enabled)
+        if enabled == self.show_altgr_values:
+            return
+
+        self.show_altgr_values = enabled
+        if sync_controls:
+            self.sync_display_controls()
+        self.update_key_labels()
+        self.save_settings()
+
+    def set_show_shifted_values(self, mode, sync_controls=True):
+        mode = self.normalize_shifted_values_mode(mode)
+        if mode == self.show_shifted_values:
+            return
+
+        self.show_shifted_values = mode
+        if sync_controls:
+            self.sync_display_controls()
+        self.update_key_labels()
+        self.save_settings()
+
+    def normalize_shifted_values_mode(self, mode):
+        value = str(mode).strip().lower().replace("-", "_")
+        return value if value in SHIFTED_VALUES_MODES else SHIFTED_VALUES_OFF

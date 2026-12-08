@@ -117,9 +117,9 @@ def test_keyboard_hides_the_warning_for_a_working_backend(keyboard):
 
 
 def test_keyboard_warns_when_no_key_symbols_are_resolved(make_keyboard, monkeypatch):
-    import viboard.window as window_module
+    import viboard.layout_controller as layout_module
 
-    monkeypatch.setattr(window_module, "merge_key_map", lambda config: {})
+    monkeypatch.setattr(layout_module, "merge_key_map", lambda config: {})
 
     keyboard = make_keyboard()
 

@@ -1,0 +1,825 @@
+"""Settings dialog UI, handlers and control synchronization."""
+
+from .constants import (
+    APP_DISPLAY_NAME,
+    COLOR_CHOICES,
+    HOLD_PRIORITY_ALTERNATIVES,
+    HOLD_PRIORITY_REPEAT,
+    MODIFIER_ACTION_LABELS,
+    MODIFIER_ACTIONS,
+    ORIENTATION_LANDSCAPE,
+    ORIENTATION_PORTRAIT,
+    SHIFTED_VALUES_LABELS,
+    SHIFTED_VALUES_MODES,
+)
+from .environment import install_kwin_rule, is_kde_environment
+from .gtk import GLib, Gtk, Pango
+from .panel import (
+    DOCK_HEIGHT_MAX,
+    DOCK_HEIGHT_MIN,
+    DOCK_HEIGHT_STEP,
+    DOCK_MONITOR_LABELS,
+    DOCK_MONITOR_POLICIES,
+    WINDOW_MODES,
+    WINDOW_MODE_DOCK_BOTTOM,
+    WINDOW_MODE_DOCK_TOP,
+    WINDOW_MODE_FLOATING,
+)
+
+
+class SettingsDialogMixin:
+    """Builds and synchronizes the settings dialog."""
+
+
+    def create_settings_page(self):
+        page = Gtk.Grid(column_spacing=12, row_spacing=10)
+        page.set_border_width(12)
+        return page
+
+    def open_settings_dialog(self, widget=None):
+        if self.settings_dialog is not None:
+            self.settings_dialog.present()
+            return
+
+        dialog = Gtk.Dialog(
+            title=f"Options for {APP_DISPLAY_NAME}",
+            transient_for=self.dialog_parent(),
+            modal=True,
+        )
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", self.on_settings_dialog_response)
+        dialog.connect("destroy", self.on_settings_dialog_destroy)
+
+        content = dialog.get_content_area()
+        content.set_border_width(0)
+        notebook = Gtk.Notebook()
+        notebook.set_tab_pos(Gtk.PositionType.TOP)
+        notebook.set_scrollable(False)
+        self.settings_notebook = notebook
+
+        general_page = self.create_settings_page()
+        typing_page = self.create_settings_page()
+        layout_page = self.create_settings_page()
+        appearance_page = self.create_settings_page()
+        system_page = self.create_settings_page()
+
+        prediction_check = Gtk.CheckButton(label="Text Prediction")
+        prediction_check.set_active(self.text_prediction_enabled)
+        prediction_check.connect("toggled", self.on_settings_prediction_toggled)
+        general_page.attach(prediction_check, 0, 0, 2, 1)
+
+        gesture_check = Gtk.CheckButton(
+            label="Touch Typing (requires app restart)"
+        )
+        gesture_check.set_active(self.gesture_enabled)
+        gesture_check.connect("toggled", self.on_settings_gesture_toggled)
+        general_page.attach(gesture_check, 0, 1, 2, 1)
+        self.settings_gesture_check = gesture_check
+
+        visual_feedback_check = Gtk.CheckButton(label="Visual Feedback")
+        visual_feedback_check.set_active(self.gesture_visual_feedback_enabled)
+        visual_feedback_check.set_sensitive(self.gesture_enabled)
+        visual_feedback_check.connect(
+            "toggled", self.on_settings_visual_feedback_toggled
+        )
+        general_page.attach(visual_feedback_check, 0, 2, 2, 1)
+        self.settings_visual_feedback_check = visual_feedback_check
+
+        tray_icon_check = Gtk.CheckButton(label="Show Tray Icon")
+        tray_icon_check.set_active(self.tray_icon_enabled)
+        tray_icon_check.set_tooltip_text(
+            "Keep the tray icon visible. When disabled, closing the window "
+            "quits Viboard."
+        )
+        tray_icon_check.connect("toggled", self.on_settings_tray_icon_toggled)
+        general_page.attach(tray_icon_check, 0, 3, 2, 1)
+        self.settings_tray_icon_check = tray_icon_check
+
+        start_minimized_check = Gtk.CheckButton(label="Start Minimized")
+        start_minimized_check.set_active(self.start_minimized)
+        start_minimized_check.set_sensitive(self.tray_icon_enabled)
+        start_minimized_check.connect(
+            "toggled", self.on_settings_start_minimized_toggled
+        )
+        general_page.attach(start_minimized_check, 0, 4, 2, 1)
+        self.settings_start_minimized_check = start_minimized_check
+
+        key_repeat_check = Gtk.CheckButton(label="Enable Key Repeat")
+        key_repeat_check.set_active(self.key_repeat_enabled)
+        key_repeat_check.set_tooltip_text(
+            "Hold a key to repeat it. The repeat interval is set below."
+        )
+        key_repeat_check.connect(
+            "toggled", self.on_settings_key_repeat_toggled
+        )
+        typing_page.attach(key_repeat_check, 0, 0, 2, 1)
+        self.settings_key_repeat_check = key_repeat_check
+
+        hold_priority_label = Gtk.Label(label="Hold priority", xalign=0)
+        hold_priority_label.set_tooltip_text(
+            "Only applies while key repeat is enabled."
+        )
+        hold_priority_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4
+        )
+        first_priority_button = None
+        for priority, priority_label in (
+            (HOLD_PRIORITY_ALTERNATIVES, "Alternatives first"),
+            (HOLD_PRIORITY_REPEAT, "Repeat first"),
+        ):
+            if first_priority_button is None:
+                priority_button = Gtk.RadioButton.new_with_label(
+                    None, priority_label
+                )
+                first_priority_button = priority_button
+            else:
+                priority_button = Gtk.RadioButton.new_with_label_from_widget(
+                    first_priority_button, priority_label
+                )
+            priority_button.connect(
+                "toggled", self.on_settings_hold_mode_toggled, priority
+            )
+            hold_priority_box.pack_start(priority_button, False, False, 0)
+            self.settings_hold_priority_buttons[priority] = priority_button
+
+        typing_page.attach(hold_priority_label, 0, 1, 1, 1)
+        typing_page.attach(hold_priority_box, 1, 1, 1, 1)
+
+        alternatives_check = Gtk.CheckButton(
+            label="Show alternatives on long press"
+        )
+        alternatives_check.set_active(self.alternatives_enabled)
+        alternatives_check.set_tooltip_text(
+            "Open the character alternatives popup for keys that define "
+            "them. Repeat first mode takes priority while key repeat is "
+            "enabled."
+        )
+        alternatives_check.connect(
+            "toggled", self.on_settings_alternatives_toggled
+        )
+        typing_page.attach(alternatives_check, 0, 2, 2, 1)
+        self.settings_alternatives_check = alternatives_check
+
+        key_repeat_interval_label = Gtk.Label(
+            label="Repeat Interval", xalign=0
+        )
+        key_repeat_interval = Gtk.SpinButton.new_with_range(
+            self.KEY_REPEAT_MIN_INTERVAL_MS,
+            self.KEY_REPEAT_MAX_INTERVAL_MS,
+            self.KEY_REPEAT_INTERVAL_STEP_MS,
+        )
+        key_repeat_interval.set_numeric(True)
+        key_repeat_interval.set_value(self.key_repeat_interval_ms)
+        key_repeat_interval.set_tooltip_text(
+            "Time between repeated key events (milliseconds)"
+        )
+        key_repeat_interval.connect(
+            "value-changed", self.on_settings_key_repeat_interval_changed
+        )
+        self.settings_key_repeat_interval = key_repeat_interval
+        interval_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        interval_box.pack_start(key_repeat_interval, False, False, 0)
+        interval_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
+        typing_page.attach(key_repeat_interval_label, 0, 3, 1, 1)
+        typing_page.attach(interval_box, 1, 3, 1, 1)
+
+        language_label = Gtk.Label(label="Language", xalign=0)
+        language_combo = Gtk.ComboBoxText()
+        language_combo.append("auto", "Automatic (Follow System)")
+        language_ids = {}
+        for layout_id, layout in self.keyboard_layouts.items():
+            language_id = layout.get("language", layout_id)
+            language_ids.setdefault(language_id, layout.get("label", language_id))
+        for language_id in self.get_available_languages():
+            metadata = self.language_metadata.get(language_id, {})
+            language_ids.setdefault(language_id, metadata.get("label", language_id))
+        for language_id, language_name in sorted(
+            language_ids.items(), key=lambda item: item[1].lower()
+        ):
+            language_combo.append(language_id, language_name)
+        language_combo.set_active_id(
+            "auto" if self.auto_layout else self.language
+        )
+        language_combo.connect("changed", self.on_settings_language_changed)
+        self.language_combo = language_combo
+        layout_page.attach(language_label, 0, 0, 1, 1)
+        layout_page.attach(language_combo, 1, 0, 1, 1)
+
+        self.detection_label = Gtk.Label(label="", xalign=0)
+        self.detection_label.set_tooltip_text("Currently detected system language")
+        layout_page.attach(self.detection_label, 0, 1, 2, 1)
+        detected = self.detect_system_language()
+        self.update_detection_label(detected)
+
+        portrait_label = Gtk.Label(label="Portrait Layout", xalign=0)
+        portrait_combo = self.create_orientation_layout_combo(ORIENTATION_PORTRAIT)
+        self.portrait_layout_combo = portrait_combo
+        layout_page.attach(portrait_label, 0, 2, 1, 1)
+        layout_page.attach(portrait_combo, 1, 2, 1, 1)
+
+        landscape_label = Gtk.Label(label="Landscape Layout", xalign=0)
+        landscape_combo = self.create_orientation_layout_combo(ORIENTATION_LANDSCAPE)
+        self.landscape_layout_combo = landscape_combo
+        layout_page.attach(landscape_label, 0, 3, 1, 1)
+        layout_page.attach(landscape_combo, 1, 3, 1, 1)
+
+        layout_lock_check = Gtk.CheckButton(label="Lock Layout")
+        layout_lock_check.set_active(self.layout_lock)
+        layout_lock_check.set_tooltip_text(
+            "Keep the current layout when the screen orientation changes."
+        )
+        layout_lock_check.connect(
+            "toggled", self.on_settings_layout_lock_toggled
+        )
+        layout_page.attach(layout_lock_check, 0, 4, 2, 1)
+        self.settings_layout_lock_check = layout_lock_check
+
+        theme_label = Gtk.Label(label="Theme", xalign=0)
+        color_combo = Gtk.ComboBoxText()
+        color_combo.append_text("Change Background")
+        for label, _color in COLOR_CHOICES:
+            color_combo.append_text(label)
+        self.color_combobox = color_combo
+        color_combo.set_active(self.get_color_active_index())
+        color_combo.connect("changed", self.change_color)
+        color_combo.set_name("combobox")
+        for cell in color_combo.get_cells():
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+            cell.set_property("width_chars", 3)
+        appearance_page.attach(theme_label, 0, 0, 1, 1)
+        appearance_page.attach(color_combo, 1, 0, 1, 1)
+
+        opacity_label = Gtk.Label(label="Opacity", xalign=0)
+        opacity_scale = Gtk.Scale(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            adjustment=self.opacity_adjustment,
+        )
+        opacity_scale.set_digits(2)
+        opacity_scale.set_draw_value(True)
+        opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        opacity_scale.set_tooltip_text("opacity")
+        opacity_scale.set_size_request(120, -1)
+        opacity_scale.connect("value-changed", self.on_opacity_changed)
+        appearance_page.attach(opacity_label, 0, 1, 1, 1)
+        appearance_page.attach(opacity_scale, 1, 1, 1, 1)
+        self.settings_opacity_scale = opacity_scale
+
+        altgr_values_check = Gtk.CheckButton(label="Show Alt Gr values")
+        altgr_values_check.set_active(self.show_altgr_values)
+        altgr_values_check.set_tooltip_text(
+            "Show the Alt Gr character in the lower right corner of each key."
+        )
+        altgr_values_check.connect(
+            "toggled", self.on_settings_altgr_values_toggled
+        )
+        appearance_page.attach(altgr_values_check, 0, 2, 2, 1)
+        self.settings_altgr_values_check = altgr_values_check
+
+        shifted_values_label = Gtk.Label(label="Shifted values", xalign=0)
+        shifted_values_combo = Gtk.ComboBoxText()
+        for mode in SHIFTED_VALUES_MODES:
+            shifted_values_combo.append(mode, SHIFTED_VALUES_LABELS[mode])
+        shifted_values_combo.set_active_id(self.show_shifted_values)
+        shifted_values_combo.set_tooltip_text(
+            "Show the Shift character in the upper right corner of each key. "
+            "Only non-letters hides shifted alphabetic characters."
+        )
+        shifted_values_combo.connect(
+            "changed", self.on_settings_shifted_values_changed
+        )
+        appearance_page.attach(shifted_values_label, 0, 3, 1, 1)
+        appearance_page.attach(shifted_values_combo, 1, 3, 1, 1)
+        self.settings_shifted_values_combo = shifted_values_combo
+
+        kwin_label = Gtk.Label(label="Window Rules", xalign=0)
+        kwin_button = Gtk.Button(label="Install / Repair KWin Rule")
+        kwin_button.set_tooltip_text(
+            "Recreate the KDE Plasma window rule that keeps Viboard above "
+            "other windows and out of the task bar."
+        )
+        kwin_button.set_sensitive(is_kde_environment())
+        kwin_button.connect("clicked", self.on_settings_install_kwin_rule_clicked)
+        self.kwin_rule_button = kwin_button
+        system_page.attach(kwin_label, 0, 0, 1, 1)
+        system_page.attach(kwin_button, 1, 0, 1, 1)
+
+        lockscreen_height_label = Gtk.Label(
+            label="Lock screen height", xalign=0
+        )
+        lockscreen_height = Gtk.SpinButton.new_with_range(
+            self.LOCKSCREEN_HEIGHT_MIN,
+            self.LOCKSCREEN_HEIGHT_MAX,
+            self.LOCKSCREEN_HEIGHT_STEP,
+        )
+        lockscreen_height.set_numeric(True)
+        lockscreen_height.set_value(self.lockscreen_height)
+        lockscreen_height.set_tooltip_text(
+            "Height of the keyboard shown above the KDE lock screen "
+            "(pixels). The normal window stays freely resizable."
+        )
+        lockscreen_height.connect(
+            "value-changed", self.on_settings_lockscreen_height_changed
+        )
+        self.settings_lockscreen_height = lockscreen_height
+        lockscreen_height_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        lockscreen_height_box.pack_start(lockscreen_height, False, False, 0)
+        lockscreen_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
+        system_page.attach(lockscreen_height_label, 0, 1, 1, 1)
+        system_page.attach(lockscreen_height_box, 1, 1, 1, 1)
+
+        placement_label = Gtk.Label(label="Window placement", xalign=0)
+        placement_combo = Gtk.ComboBoxText()
+        placement_combo.append(WINDOW_MODE_FLOATING, "Floating window")
+        placement_combo.append(WINDOW_MODE_DOCK_TOP, "Docked at top")
+        placement_combo.append(WINDOW_MODE_DOCK_BOTTOM, "Docked at bottom")
+        placement_combo.set_active_id(self.window_mode)
+        placement_combo.set_tooltip_text(
+            "Docked mode reserves screen space at the top or bottom like a "
+            "panel. It requires a Wayland layer-shell compositor (KDE Plasma)."
+        )
+        placement_combo.connect(
+            "changed", self.on_settings_window_mode_changed
+        )
+        self.settings_window_mode_combo = placement_combo
+        system_page.attach(placement_label, 0, 2, 1, 1)
+        system_page.attach(placement_combo, 1, 2, 1, 1)
+
+        dock_height_label = Gtk.Label(label="Docked height", xalign=0)
+        dock_height = Gtk.SpinButton.new_with_range(
+            DOCK_HEIGHT_MIN,
+            DOCK_HEIGHT_MAX,
+            DOCK_HEIGHT_STEP,
+        )
+        dock_height.set_numeric(True)
+        dock_height.set_value(self.dock_height)
+        dock_height.set_tooltip_text(
+            "Height of the docked keyboard panel in pixels. This value is "
+            "always editable; it applies when the window is docked."
+        )
+        dock_height.connect(
+            "value-changed", self.on_settings_dock_height_changed
+        )
+        self.settings_dock_height = dock_height
+        dock_height_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        dock_height_box.pack_start(dock_height, False, False, 0)
+        dock_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
+        system_page.attach(dock_height_label, 0, 3, 1, 1)
+        system_page.attach(dock_height_box, 1, 3, 1, 1)
+
+        dock_monitor_label = Gtk.Label(label="Docked monitor", xalign=0)
+        dock_monitor_combo = Gtk.ComboBoxText()
+        for policy in DOCK_MONITOR_POLICIES:
+            dock_monitor_combo.append(policy, DOCK_MONITOR_LABELS[policy])
+        dock_monitor_combo.set_active_id(self.dock_monitor)
+        dock_monitor_combo.set_tooltip_text(
+            "Built-in keeps the keyboard on the internal panel. Active "
+            "follows the focused window (useful on touch screens). Last used "
+            "restores the monitor where the panel was last placed."
+        )
+        dock_monitor_combo.connect(
+            "changed", self.on_settings_dock_monitor_changed
+        )
+        self.settings_dock_monitor_combo = dock_monitor_combo
+        system_page.attach(dock_monitor_label, 0, 4, 1, 1)
+        system_page.attach(dock_monitor_combo, 1, 4, 1, 1)
+
+        if not (
+            self.panel_backend is not None
+            and getattr(self.panel_backend, "available", False)
+        ):
+            dock_hint = Gtk.Label(
+                label=(
+                    "Docked mode is not available on this session. "
+                    "It requires KDE Plasma Wayland with layer-shell support; "
+                    "the window will stay floating."
+                ),
+                xalign=0,
+            )
+            dock_hint.set_line_wrap(True)
+            dock_hint.set_sensitive(False)
+            system_page.attach(dock_hint, 0, 5, 2, 1)
+
+        modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
+        typing_page.attach(modifier_section, 0, 4, 2, 1)
+        for row, (gesture, label) in enumerate(
+            (
+                ("single", "Single click"),
+                ("double", "Double click"),
+                ("long", "Long press"),
+            ),
+            start=5,
+        ):
+            combo = self.create_modifier_action_combo(gesture)
+            typing_page.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
+            typing_page.attach(combo, 1, row, 1, 1)
+            self.settings_modifier_action_combos[gesture] = combo
+
+        modifier_delay_label = Gtk.Label(label="Long-press delay", xalign=0)
+        modifier_delay = Gtk.SpinButton.new_with_range(
+            self.MODIFIER_LONG_PRESS_MIN_MS,
+            self.MODIFIER_LONG_PRESS_MAX_MS,
+            self.MODIFIER_LONG_PRESS_STEP_MS,
+        )
+        modifier_delay.set_numeric(True)
+        modifier_delay.set_value(self.modifier_long_press_delay_ms)
+        modifier_delay.set_tooltip_text(
+            "How long a modifier key must be held before its long-press "
+            "action is triggered (milliseconds)"
+        )
+        modifier_delay.connect(
+            "value-changed", self.on_settings_modifier_long_press_delay_changed
+        )
+        self.settings_modifier_long_press_delay = modifier_delay
+        modifier_delay_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        modifier_delay_box.pack_start(modifier_delay, False, False, 0)
+        modifier_delay_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
+        typing_page.attach(modifier_delay_label, 0, 8, 1, 1)
+        typing_page.attach(modifier_delay_box, 1, 8, 1, 1)
+
+        notebook.append_page(general_page, Gtk.Label(label="General"))
+        notebook.append_page(typing_page, Gtk.Label(label="Typing"))
+        notebook.append_page(layout_page, Gtk.Label(label="Layout"))
+        notebook.append_page(
+            appearance_page, Gtk.Label(label="Appearance")
+        )
+        notebook.append_page(system_page, Gtk.Label(label="System"))
+        content.add(notebook)
+        dialog.set_default_size(420, 420)
+
+        self.settings_dialog = dialog
+        self._placement_snapshot = (
+            self.window_mode,
+            self.dock_height,
+            self.dock_monitor,
+        )
+        self.sync_tray_icon_controls()
+        self.sync_hold_controls()
+        self.sync_modifier_action_controls()
+        self.sync_layout_lock_controls()
+        self.sync_display_controls()
+        dialog.show_all()
+
+    def on_settings_dialog_response(self, dialog, response_id):
+        dialog.destroy()
+
+    def on_settings_dialog_destroy(self, dialog):
+        snapshot = self._placement_snapshot
+        self._placement_snapshot = None
+        self.settings_dialog = None
+        self.settings_gesture_check = None
+        self.settings_visual_feedback_check = None
+        self.settings_tray_icon_check = None
+        self.settings_start_minimized_check = None
+        self.settings_hold_priority_buttons = {}
+        self.settings_key_repeat_check = None
+        self.settings_alternatives_check = None
+        self.settings_altgr_values_check = None
+        self.settings_shifted_values_combo = None
+        self.settings_key_repeat_interval = None
+        self.settings_lockscreen_height = None
+        self.settings_window_mode_combo = None
+        self.settings_dock_height = None
+        self.settings_dock_monitor_combo = None
+        self.settings_modifier_action_combos = {}
+        self.settings_modifier_long_press_delay = None
+        self.settings_notebook = None
+        self.settings_layout_lock_check = None
+        self.settings_opacity_scale = None
+        self.kwin_rule_button = None
+        self.language_combo = None
+        self.portrait_layout_combo = None
+        self.landscape_layout_combo = None
+        self.detection_label = None
+        self.color_combobox = None
+        if snapshot is not None:
+            GLib.idle_add(self.apply_placement_changes, snapshot)
+
+    def on_settings_install_kwin_rule_clicked(self, widget):
+        written = install_kwin_rule(force=True)
+        dialog = Gtk.MessageDialog(
+            transient_for=(
+                None if self.is_docked else (self.settings_dialog or self)
+            ),
+            modal=True,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text="KWin rule installed" if written else "KWin rule not changed",
+        )
+        dialog.format_secondary_text(
+            "The window rule was written and KWin was asked to reload it."
+            if written
+            else "Viboard could not write the KWin rule for this session."
+        )
+        dialog.run()
+        dialog.destroy()
+
+    def on_settings_prediction_toggled(self, widget):
+        self.set_text_prediction_enabled(widget.get_active())
+
+    def on_settings_gesture_toggled(self, widget):
+        if widget.get_active():
+            self.enable_gesture_typing()
+        else:
+            self.disable_gesture_typing()
+        if self.settings_visual_feedback_check is not None:
+            self.settings_visual_feedback_check.set_sensitive(self.gesture_enabled)
+
+    def on_settings_visual_feedback_toggled(self, widget):
+        self.set_gesture_visual_feedback_enabled(widget.get_active())
+
+    def on_settings_start_minimized_toggled(self, widget):
+        self.set_start_minimized(widget.get_active())
+
+    def on_settings_layout_lock_toggled(self, widget):
+        self.set_layout_lock(widget.get_active())
+
+    def on_settings_hold_mode_toggled(self, widget, mode):
+        if self._syncing_hold_controls or not widget.get_active():
+            return
+        self.set_hold_mode(mode)
+
+    def on_settings_key_repeat_toggled(self, widget):
+        if self._syncing_hold_controls:
+            return
+        self.set_key_repeat_enabled(widget.get_active())
+
+    def on_settings_alternatives_toggled(self, widget):
+        if self._syncing_hold_controls:
+            return
+        self.set_alternatives_enabled(widget.get_active())
+
+    def on_settings_altgr_values_toggled(self, widget):
+        if self._syncing_display_controls:
+            return
+        self.set_show_altgr_values(widget.get_active())
+
+    def on_settings_shifted_values_changed(self, widget):
+        if self._syncing_display_controls:
+            return
+        mode = widget.get_active_id()
+        if mode is not None:
+            self.set_show_shifted_values(mode)
+
+    def on_settings_key_repeat_interval_changed(self, widget):
+        self.set_key_repeat_interval(widget.get_value())
+
+    def on_settings_modifier_long_press_delay_changed(self, widget):
+        self.set_modifier_long_press_delay(widget.get_value())
+
+    def on_settings_lockscreen_height_changed(self, widget):
+        self.set_lockscreen_height(widget.get_value())
+
+    def on_settings_window_mode_changed(self, widget):
+        mode = widget.get_active_id()
+        if mode in WINDOW_MODES and mode != self.window_mode:
+            self.window_mode = mode
+            self.save_settings()
+
+    def on_settings_dock_height_changed(self, widget):
+        height = self.clamp_dock_height(widget.get_value())
+        if height != self.dock_height:
+            self.dock_height = height
+            self.save_settings()
+
+    def on_settings_dock_monitor_changed(self, widget):
+        policy = widget.get_active_id()
+        if policy in DOCK_MONITOR_POLICIES and policy != self.dock_monitor:
+            self.dock_monitor = policy
+            self.save_settings()
+
+    def create_modifier_action_combo(self, gesture):
+        combo = Gtk.ComboBoxText()
+        for action in MODIFIER_ACTIONS:
+            combo.append(action, MODIFIER_ACTION_LABELS[action])
+        combo.set_active_id(self.get_modifier_action(gesture))
+        combo.connect("changed", self.on_modifier_action_changed, gesture)
+        return combo
+
+    def on_modifier_action_changed(self, combo, gesture):
+        action = combo.get_active_id()
+        if action is not None:
+            self.set_modifier_action(gesture, action)
+
+    def sync_modifier_action_controls(self):
+        for gesture, combo in self.settings_modifier_action_combos.items():
+            action = self.get_modifier_action(gesture)
+            if combo.get_active_id() != action:
+                combo.set_active_id(action)
+        if self.settings_modifier_long_press_delay is not None:
+            if int(self.settings_modifier_long_press_delay.get_value()) != (
+                self.modifier_long_press_delay_ms
+            ):
+                self.settings_modifier_long_press_delay.set_value(
+                    self.modifier_long_press_delay_ms
+                )
+
+    def create_orientation_layout_combo(self, orientation):
+        combo = Gtk.ComboBoxText()
+        combo.connect(
+            "changed", self.on_settings_orientation_layout_changed, orientation
+        )
+        self.populate_orientation_layout_combo(combo, orientation)
+        return combo
+
+    def populate_orientation_layout_combo(self, combo, orientation):
+        if combo is None:
+            return
+        self._syncing_layout_items = True
+        try:
+            combo.remove_all()
+            choices = self.get_layout_choices_for_language(self.language)
+            if not choices:
+                choices = self.keyboard_layout_choices
+            for layout_key, layout_name in choices:
+                combo.append(layout_key, layout_name)
+
+            target = self.layout_preferences.get(self.language, {}).get(orientation)
+            if target not in self.keyboard_layouts:
+                target = self.resolve_layout_for_orientation(
+                    self.language, orientation
+                )
+            combo.set_active_id(target)
+        finally:
+            self._syncing_layout_items = False
+
+    def on_settings_orientation_layout_changed(self, widget, orientation):
+        if self._syncing_layout_items:
+            return
+        layout_key = widget.get_active_id()
+        if layout_key is None:
+            return
+
+        metadata = self.keyboard_layouts[layout_key]
+        language = metadata.get("language", self.language)
+        self.language = language
+        self.layout_preferences.setdefault(language, {})[orientation] = layout_key
+        if orientation == self.current_orientation:
+            self._apply_layout(layout_key)
+        else:
+            self.save_settings()
+        self.refresh_settings_comboboxes()
+        self.refresh_header_layout_selector()
+
+    def on_settings_language_changed(self, widget):
+        if self._syncing_layout_items:
+            return
+        lang_id = widget.get_active_id()
+        if lang_id is None:
+            return
+        if lang_id == "auto":
+            self.auto_layout = True
+            self._detect_and_apply_language()
+            self.save_settings()
+        else:
+            self.auto_layout = False
+            self.apply_language(lang_id)
+        self.refresh_settings_comboboxes()
+
+    def refresh_settings_comboboxes(self):
+        if self.language_combo is None:
+            return
+        self._syncing_layout_items = True
+        try:
+            self.language_combo.set_active_id(
+                "auto" if self.auto_layout else self.language
+            )
+        finally:
+            self._syncing_layout_items = False
+        self.populate_orientation_layout_combo(
+            self.portrait_layout_combo, ORIENTATION_PORTRAIT
+        )
+        self.populate_orientation_layout_combo(
+            self.landscape_layout_combo, ORIENTATION_LANDSCAPE
+        )
+
+    def on_settings_about_clicked(self, widget):
+        self.on_tray_about(widget)
+
+    def on_settings_report_bugs_clicked(self, widget):
+        self.on_report_bugs()
+
+    def on_settings_quit_clicked(self, widget):
+        self.on_tray_quit(widget)
+
+    def sync_gesture_controls(self):
+        if (
+            self.settings_gesture_check is not None
+            and self.settings_gesture_check.get_active() != self.gesture_enabled
+        ):
+            self.settings_gesture_check.set_active(self.gesture_enabled)
+        self.sync_tray_items()
+
+    def sync_visual_feedback_controls(self):
+        if self.settings_visual_feedback_check is not None:
+            self.settings_visual_feedback_check.set_sensitive(self.gesture_enabled)
+            if (
+                self.settings_visual_feedback_check.get_active()
+                != self.gesture_visual_feedback_enabled
+            ):
+                self.settings_visual_feedback_check.set_active(
+                    self.gesture_visual_feedback_enabled
+                )
+        self.sync_tray_items()
+
+    def sync_display_controls(self):
+        self._syncing_display_controls = True
+        try:
+            if self.settings_altgr_values_check is not None:
+                if (
+                    self.settings_altgr_values_check.get_active()
+                    != self.show_altgr_values
+                ):
+                    self.settings_altgr_values_check.set_active(
+                        self.show_altgr_values
+                    )
+            if self.settings_shifted_values_combo is not None:
+                if (
+                    self.settings_shifted_values_combo.get_active_id()
+                    != self.show_shifted_values
+                ):
+                    self.settings_shifted_values_combo.set_active_id(
+                        self.show_shifted_values
+                    )
+            if self.settings_lockscreen_height is not None:
+                if int(self.settings_lockscreen_height.get_value()) != (
+                    self.lockscreen_height
+                ):
+                    self.settings_lockscreen_height.set_value(
+                        self.lockscreen_height
+                    )
+            if self.settings_window_mode_combo is not None:
+                if (
+                    self.settings_window_mode_combo.get_active_id()
+                    != self.window_mode
+                ):
+                    self.settings_window_mode_combo.set_active_id(
+                        self.window_mode
+                    )
+            if self.settings_dock_height is not None:
+                if int(self.settings_dock_height.get_value()) != (
+                    self.dock_height
+                ):
+                    self.settings_dock_height.set_value(self.dock_height)
+            if self.settings_dock_monitor_combo is not None:
+                if (
+                    self.settings_dock_monitor_combo.get_active_id()
+                    != self.dock_monitor
+                ):
+                    self.settings_dock_monitor_combo.set_active_id(
+                        self.dock_monitor
+                    )
+        finally:
+            self._syncing_display_controls = False
+
+    def sync_hold_controls(self):
+        self._syncing_hold_controls = True
+        try:
+            self.update_key_repeat_button_appearance()
+            if self.settings_key_repeat_check is not None:
+                if (
+                    self.settings_key_repeat_check.get_active()
+                    != self.key_repeat_enabled
+                ):
+                    self.settings_key_repeat_check.set_active(
+                        self.key_repeat_enabled
+                    )
+            target = self.settings_hold_priority_buttons.get(
+                self.hold_priority
+            )
+            if target is not None and not target.get_active():
+                target.set_active(True)
+            if self.settings_alternatives_check is not None:
+                if (
+                    self.settings_alternatives_check.get_active()
+                    != self.alternatives_enabled
+                ):
+                    self.settings_alternatives_check.set_active(
+                        self.alternatives_enabled
+                    )
+            if self.settings_key_repeat_interval is not None:
+                if int(self.settings_key_repeat_interval.get_value()) != (
+                    self.key_repeat_interval_ms
+                ):
+                    self.settings_key_repeat_interval.set_value(
+                        self.key_repeat_interval_ms
+                    )
+        finally:
+            self._syncing_hold_controls = False
+        self.sync_tray_items()
+
+    def dialog_parent(self):
+        """Return a transient parent for child dialogs.
+
+        GTK3 on Wayland derives popup placement from the transient-for chain.
+        Making a dialog transient for a layer-shell surface therefore makes
+        its combo-box menus appear relative to the panel instead of the
+        dialog. Docked windows use an unparented dialog so the menus anchor to
+        the dialog itself.
+        """
+        return None if self.is_docked else self
