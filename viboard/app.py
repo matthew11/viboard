@@ -321,12 +321,15 @@ class ViboardApplication(Gtk.Application):
                 backend=state_window.backend,
                 plasma_overlay=self.plasma_overlay,
                 on_lockscreen_close=self.on_lockscreen_close,
+                keyboard_settings=state_window.keyboard_settings,
             )
             self.lockscreen_window.connect(
                 "destroy", self.on_lockscreen_window_destroy
             )
-        self.lockscreen_window.place_at_bottom_full_width()
-        self.lockscreen_window.apply_css()
+        self.lockscreen_window.refresh_settings_ui()
+        self.lockscreen_window.place_at_bottom_full_width(
+            state_window.lockscreen_height
+        )
         self.lockscreen_window.show_all()
         self.force_activate_osk()
 

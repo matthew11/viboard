@@ -1,11 +1,12 @@
 """Long-press option popup.
 
-The popup shows character alternatives and, for modifier keys, the modifier
-state picker.  It is deliberately not a :class:`Gtk.Popover`: a popover would
-grab the pointer, so the keyboard button would stop receiving motion and
-release events.  Instead the popup is a pass-through overlay layer with real
-widgets, and the keyboard session decides which cell is selected from the
-pointer position.
+The popup shows character alternatives (and can also render generic option
+cells).  Modifier modes use a separate pinned panel because this popup is
+pass-through and driven by the pointer, so it cannot stay open after release.
+It is deliberately not a :class:`Gtk.Popover`: a popover would grab the
+pointer, so the keyboard button would stop receiving motion and release events.
+Instead the popup is a pass-through overlay layer with real widgets, and the
+keyboard session decides which cell is selected from the pointer position.
 """
 
 from collections import namedtuple
@@ -58,6 +59,7 @@ class AlternativesPopup:
         self.grid.set_column_spacing(CELL_GAP)
         self.grid.set_row_spacing(CELL_GAP)
         self.grid.set_can_focus(False)
+        self.grid.set_no_show_all(True)
         self.grid.show()
         self.layer.put(self.grid, 0, 0)
         self.grid.hide()
@@ -75,6 +77,13 @@ class AlternativesPopup:
         self.selected_index = None
         self._font_size = None
         self.grid.hide()
+
+    def _show_grid(self):
+        # The grid is no-show-all so that Window.show_all() does not reveal an
+        # empty or stale popup when the window is mapped again.
+        self.grid.set_no_show_all(False)
+        self.grid.show_all()
+        self.grid.set_no_show_all(True)
 
     def refresh(self):
         if self.key_widget is None or not self.cells:
@@ -111,7 +120,7 @@ class AlternativesPopup:
                 self._apply_option_font(label)
         self._font_size = font_size
 
-        self.grid.show_all()
+        self._show_grid()
         self.overlay.check_resize()
         self._position(self.key_widget)
 
@@ -240,7 +249,7 @@ class AlternativesPopup:
             self.cells.append(cell)
 
         self._font_size = self.keyboard.key_font_size
-        self.grid.show_all()
+        self._show_grid()
         # GtkOverlay does not re-run allocation for newly added overlay
         # children until something asks it to; force it so the popup grid and
         # its cells receive real allocations immediately.

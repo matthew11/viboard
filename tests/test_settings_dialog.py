@@ -1,11 +1,6 @@
 """Tests for the tabbed settings dialog and its extra controls."""
 
-from viboard.gtk import Gtk
-
-
-def pump():
-    while Gtk.events_pending():
-        Gtk.main_iteration()
+from helpers import pump
 
 
 def test_settings_dialog_has_five_tabs(keyboard):
@@ -20,6 +15,45 @@ def test_settings_dialog_has_five_tabs(keyboard):
         for index in range(notebook.get_n_pages())
     ]
     assert labels == ["General", "Typing", "Layout", "Appearance", "System"]
+
+    keyboard.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        keyboard, "create_tray_icon", lambda: calls.append("create")
+    )
+    monkeypatch.setattr(
+        keyboard, "clear_tray_icon", lambda warning=None: calls.append("clear")
+    )
+    keyboard.open_settings_dialog()
+    pump()
+
+    tray_check = keyboard.settings_tray_icon_check
+    start_minimized_check = keyboard.settings_start_minimized_check
+    assert tray_check is not None
+    assert tray_check.get_active() is True
+    assert start_minimized_check is not None
+    assert start_minimized_check.get_sensitive() is True
+
+    tray_check.set_active(False)
+    pump()
+    assert keyboard.tray_icon_enabled is False
+    assert calls == ["clear"]
+    assert start_minimized_check.get_sensitive() is False
+
+    tray_check.set_active(True)
+    pump()
+    assert keyboard.tray_icon_enabled is True
+    assert calls == ["clear", "create"]
+    assert start_minimized_check.get_sensitive() is True
+
+    keyboard.set_tray_icon_enabled(False)
+    pump()
+    assert tray_check.get_active() is False
+    assert calls == ["clear", "create", "clear"]
 
     keyboard.settings_dialog.destroy()
     pump()
@@ -97,6 +131,26 @@ def test_display_controls_sync_from_keyboard_state(keyboard):
 
     assert keyboard.settings_altgr_values_check.get_active() is True
     assert keyboard.settings_shifted_values_combo.get_active_id() == "all"
+
+    keyboard.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_lockscreen_height_control(keyboard):
+    keyboard.open_settings_dialog()
+    pump()
+
+    spin = keyboard.settings_lockscreen_height
+    assert spin is not None
+    assert spin.get_value() == 370
+
+    spin.set_value(450)
+    pump()
+    assert keyboard.lockscreen_height == 450
+
+    keyboard.set_lockscreen_height(400)
+    pump()
+    assert spin.get_value() == 400
 
     keyboard.settings_dialog.destroy()
     pump()

@@ -12,6 +12,8 @@ import sys
 
 import pytest
 
+from helpers import pump
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
@@ -40,23 +42,19 @@ class FakeInputBackend:
 
     def __init__(self, *args, **kwargs):
         self.key_map = None
+        self.events = []
 
     def set_key_map(self, key_map):
         self.key_map = key_map
+
+    def emit_key(self, key_event, modifiers=None, **kwargs):
+        self.events.append((key_event, dict(modifiers or {})))
 
     def press(self, *args, **kwargs):
         pass
 
     def release(self, *args, **kwargs):
         pass
-
-
-def pump():
-    """Run pending GTK main-loop iterations so idle callbacks and allocation run."""
-    from gi.repository import Gtk
-
-    while Gtk.events_pending():
-        Gtk.main_iteration()
 
 
 @pytest.fixture(scope="session")
@@ -116,6 +114,9 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
     yield _make
 
     for instance in created:
+        # Transient dialogs are not destroyed together with their parent.
+        if instance.settings_dialog is not None:
+            instance.settings_dialog.destroy()
         instance.destroy()
         pump()
 

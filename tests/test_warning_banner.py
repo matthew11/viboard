@@ -43,7 +43,7 @@ def test_non_dismissible_warning_banner_has_no_close_button(gtk):
 
 
 def test_window_show_all_does_not_reveal_a_dismissed_banner(gtk):
-    window = Gtk.Window()
+    window = Gtk.OffscreenWindow()
     banner = WarningBanner()
     window.add(banner)
 

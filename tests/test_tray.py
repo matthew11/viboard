@@ -3,10 +3,7 @@
 from viboard import window
 from viboard.gtk import Gtk
 
-
-def pump():
-    while Gtk.events_pending():
-        Gtk.main_iteration()
+from helpers import pump
 
 
 def gtk_menu_labels(menu):
@@ -119,6 +116,25 @@ def test_key_repeat_event_toggles_state(keyboard):
     pump()
 
     assert keyboard.key_repeat_enabled is False
+
+
+def test_close_quits_when_tray_icon_is_disabled(keyboard):
+    keyboard.tray_icon = None
+
+    assert keyboard.on_delete_event(keyboard, None) is False
+
+
+def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):
+    keyboard.tray_icon = object()
+    calls = []
+    monkeypatch.setattr(keyboard, "save_settings", lambda: calls.append("save"))
+    monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
+    monkeypatch.setattr(
+        keyboard, "update_tray_menu", lambda: calls.append("update")
+    )
+
+    assert keyboard.on_delete_event(keyboard, None) is True
+    assert calls == ["save", "hide", "update"]
 
 
 def test_layout_event_switches_layout(keyboard):

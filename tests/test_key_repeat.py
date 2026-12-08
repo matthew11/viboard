@@ -3,6 +3,8 @@
 from viboard import window as window_module
 from viboard.gtk import Gtk
 
+from helpers import pump
+
 
 class FakeEvent:
     def __init__(self, button=1, x=5, y=5):
@@ -10,11 +12,6 @@ class FakeEvent:
         self.x = x
         self.y = y
         self.type = None
-
-
-def pump():
-    while Gtk.events_pending():
-        Gtk.main_iteration()
 
 
 def test_key_repeat_button_toggles_exactly_once_per_press(keyboard):
@@ -148,29 +145,40 @@ def test_disabling_repeat_stops_an_active_repeat(keyboard, monkeypatch):
 
 
 def test_settings_dialog_exposes_hold_controls(keyboard):
-    keyboard.set_hold_mode("off")
+    keyboard.set_key_repeat_enabled(False)
+    keyboard.set_hold_mode("repeat")
     keyboard.set_alternatives_enabled(False)
     keyboard.open_settings_dialog()
     pump()
 
-    off_button = keyboard.settings_hold_off_button
+    repeat_check = keyboard.settings_key_repeat_check
     repeat_button = keyboard.settings_hold_priority_buttons["repeat"]
+    alternatives_button = keyboard.settings_hold_priority_buttons[
+        "alternatives"
+    ]
     alternatives_check = keyboard.settings_alternatives_check
     interval = keyboard.settings_key_repeat_interval
-    assert off_button is not None
+    assert repeat_check is not None
     assert repeat_button is not None
+    assert alternatives_button is not None
+    assert not hasattr(keyboard, "settings_hold_off_button")
     assert alternatives_check is not None
     assert interval is not None
-    assert off_button.get_active() is True
+    assert repeat_check.get_active() is False
+    assert repeat_button.get_active() is True
     assert alternatives_check.get_active() is False
     assert interval.get_value() == 100
     # The interval stays editable even while repeats are switched off.
     assert interval.get_sensitive() is True
 
-    repeat_button.set_active(True)
+    repeat_check.set_active(True)
     assert keyboard.key_repeat_enabled is True
     assert keyboard.hold_priority == "repeat"
-    assert off_button.get_active() is False
+
+    alternatives_button.set_active(True)
+    assert keyboard.hold_priority == "alternatives"
+    assert keyboard.key_repeat_enabled is True
+    assert repeat_button.get_active() is False
 
     alternatives_check.set_active(True)
     assert keyboard.alternatives_enabled is True
@@ -178,6 +186,28 @@ def test_settings_dialog_exposes_hold_controls(keyboard):
     interval.set_value(150)
     pump()
     assert keyboard.key_repeat_interval_ms == 150
+
+    keyboard.settings_dialog.destroy()
+    pump()
+
+
+def test_typing_settings_rows_do_not_overlap(keyboard):
+    keyboard.open_settings_dialog()
+    pump()
+
+    typing_page = keyboard.settings_notebook.get_nth_page(1)
+    labels = {
+        child.get_text(): child
+        for child in typing_page.get_children()
+        if isinstance(child, Gtk.Label)
+    }
+    interval = labels["Repeat Interval"].get_allocation()
+    modifiers = labels["Modifier keys"].get_allocation()
+
+    assert interval.y + interval.height <= modifiers.y
+
+    keyboard.settings_dialog.destroy()
+    pump()
 
 
 def test_hold_action_model_matrix(keyboard):
@@ -194,8 +224,8 @@ def test_hold_action_model_matrix(keyboard):
     assert keyboard.get_hold_action("A") == window_module.HOLD_ACTION_REPEAT
     assert keyboard.get_hold_action("B") == window_module.HOLD_ACTION_REPEAT
 
-    keyboard.set_hold_mode("off")
-    assert keyboard.get_hold_mode() == "off"
+    keyboard.set_key_repeat_enabled(False)
+    assert keyboard.get_hold_mode() == "repeat"
     assert keyboard.get_hold_action("A") == window_module.HOLD_ACTION_ALTERNATIVES
     assert keyboard.get_hold_action("B") is None
 
@@ -203,32 +233,40 @@ def test_hold_action_model_matrix(keyboard):
     assert keyboard.get_hold_action("A") is None
     assert keyboard.get_hold_action("B") is None
 
+    keyboard.set_alternatives_enabled(True)
+    keyboard.set_key_repeat_enabled(True)
     keyboard.set_hold_mode("alternatives")
-    assert keyboard.get_hold_action("A") == window_module.HOLD_ACTION_REPEAT
+    assert keyboard.get_hold_action("A") == window_module.HOLD_ACTION_ALTERNATIVES
     assert keyboard.get_hold_action("B") == window_module.HOLD_ACTION_REPEAT
 
 
-def test_hold_priority_survives_repeat_toggle(keyboard):
+def test_hold_priority_is_independent_of_repeat_toggle(keyboard):
     keyboard.set_hold_mode("repeat")
     keyboard.set_key_repeat_enabled(False)
     assert keyboard.hold_priority == "repeat"
-    assert keyboard.get_hold_mode() == "off"
+    assert keyboard.get_hold_mode() == "repeat"
+
+    keyboard.set_hold_mode("alternatives")
+    assert keyboard.hold_priority == "alternatives"
+    assert keyboard.key_repeat_enabled is False
 
     keyboard.set_key_repeat_enabled(True)
-    assert keyboard.get_hold_mode() == "repeat"
+    assert keyboard.get_hold_mode() == "alternatives"
+    assert keyboard.key_repeat_enabled is True
 
 
 def test_key_repeat_settings_are_saved(keyboard, isolated_home):
     import configparser
 
     keyboard.set_hold_mode("repeat")
+    keyboard.set_key_repeat_enabled(False)
     keyboard.set_key_repeat_interval(250)
     keyboard.set_alternatives_enabled(False)
 
     parser = configparser.ConfigParser()
     parser.read(isolated_home / "settings.conf")
 
-    assert parser.getboolean("DEFAULT", "key_repeat_enabled") is True
+    assert parser.getboolean("DEFAULT", "key_repeat_enabled") is False
     assert parser.getint("DEFAULT", "key_repeat_interval_ms") == 250
     assert parser.get("DEFAULT", "hold_priority") == "repeat"
     assert parser.getboolean("DEFAULT", "alternatives_enabled") is False

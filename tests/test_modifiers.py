@@ -2,6 +2,9 @@
 
 from viboard import window as window_module
 from viboard.gtk import Gdk, Gtk
+from viboard.modifier_options import ModifierOptionsPanel
+
+from helpers import pump
 
 
 class FakeEvent:
@@ -53,11 +56,6 @@ class FakeGestureController:
 
     def queue_overlay_draw(self):
         pass
-
-
-def pump():
-    while Gtk.events_pending():
-        Gtk.main_iteration()
 
 
 def patch_timers(monkeypatch):
@@ -202,7 +200,6 @@ def test_long_press_locked_action_toggles_off(keyboard, monkeypatch):
 
 def test_single_click_can_open_the_panel(keyboard):
     keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
-    keyboard.show_all()
     pump()
 
     widget = press_modifier(keyboard)
@@ -226,6 +223,17 @@ def test_single_click_can_open_the_panel(keyboard):
     assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
+def test_modifier_long_press_uses_the_configured_delay(keyboard, monkeypatch):
+    scheduled = patch_timers(monkeypatch)
+    keyboard.set_modifier_long_press_delay(750)
+
+    widget = press_modifier(keyboard)
+
+    assert scheduled[-1][0] == 750
+    assert scheduled[-1][2] == ("Shift_L",)
+    release_modifier(keyboard, widget)
+
+
 def test_long_press_defaults_to_lock(keyboard, monkeypatch):
     patch_timers(monkeypatch)
 
@@ -235,19 +243,24 @@ def test_long_press_defaults_to_lock(keyboard, monkeypatch):
     assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
 
 
-def test_long_press_can_open_the_panel(keyboard, monkeypatch):
+def test_long_press_can_open_the_panel_before_release(keyboard, monkeypatch):
     keyboard.set_modifier_action("long", window_module.MODIFIER_ACTION_PANEL)
     patch_timers(monkeypatch)
-    keyboard.show_all()
     pump()
 
     widget = long_press(keyboard)
-    assert keyboard.modifier_options_popover is None
+    # The pinned panel opens when the hold threshold is reached, without
+    # waiting for the finger to be lifted.
+    popover = keyboard.modifier_options_popover
+    assert popover is not None
+    assert popover.is_showing()
     assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
     release_modifier(keyboard, widget)
 
-    assert keyboard.modifier_options_popover is not None
+    # Releasing must keep the panel open and must not rebuild it.
+    assert keyboard.modifier_options_popover is popover
+    assert popover.is_showing()
     click_modifier_option(keyboard, window_module.MODIFIER_LOCKED)
 
     assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
@@ -256,7 +269,6 @@ def test_long_press_can_open_the_panel(keyboard, monkeypatch):
 def test_double_click_defaults_to_panel_and_restores_the_single_state(
     keyboard,
 ):
-    keyboard.show_all()
     pump()
     tap_modifier(keyboard)
     assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
@@ -300,7 +312,6 @@ def test_double_click_panel_works_when_character_alternatives_are_disabled(
     keyboard,
 ):
     keyboard.set_alternatives_enabled(False)
-    keyboard.show_all()
     pump()
     tap_modifier(keyboard)
 
@@ -333,7 +344,6 @@ def test_panel_selection_emit_once_sends_the_modifier_and_returns_off(
     backend = RecordingBackend()
     keyboard.backend = backend
     keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
-    keyboard.show_all()
     pump()
 
     widget = press_modifier(keyboard)
@@ -349,7 +359,6 @@ def test_panel_selection_emit_locked_persists_and_emits_on_tap(keyboard):
     backend = RecordingBackend()
     keyboard.backend = backend
     keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
-    keyboard.show_all()
     pump()
 
     widget = press_modifier(keyboard)
@@ -426,7 +435,6 @@ def modifier_option_icon_names(keyboard):
 
 def test_modifier_panel_uses_icons(keyboard):
     keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
-    keyboard.show_all()
     pump()
 
     widget = press_modifier(keyboard)
@@ -604,6 +612,16 @@ def test_settings_dialog_exposes_modifier_gesture_actions(keyboard):
     pump()
     assert keyboard.modifier_single_action == "locked"
 
+    delay = keyboard.settings_modifier_long_press_delay
+    assert delay is not None
+    assert delay.get_value() == 400
+    delay.set_value(650)
+    pump()
+    assert keyboard.modifier_long_press_delay_ms == 650
+
+    keyboard.settings_dialog.destroy()
+    pump()
+
 
 def test_modifier_action_combos_include_off(keyboard):
     keyboard.open_settings_dialog()
@@ -615,3 +633,82 @@ def test_modifier_action_combos_include_off(keyboard):
 
     keyboard.settings_dialog.destroy()
     pump()
+
+
+def test_modifier_panel_is_rendered_inside_the_keyboard(keyboard):
+    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    keyboard.show_all()
+    pump()
+
+    # The overlay widgets are prepared before the window is mapped, but the
+    # public attribute stays None until the picker is actually opened.
+    assert keyboard._modifier_options_panel is not None
+    assert keyboard.modifier_options_popover is None
+    # Window.show_all() must not reveal the empty picker or its layer.
+    assert not keyboard._modifier_options_panel.panel.get_visible()
+
+    widget = press_modifier(keyboard)
+    release_modifier(keyboard, widget)
+
+    panel = keyboard.modifier_options_popover
+    assert isinstance(panel, ModifierOptionsPanel)
+    assert not isinstance(panel, Gtk.Popover)
+    assert panel.is_showing()
+    assert panel.panel.get_visible()
+    assert panel.layer in keyboard.grid_overlay.get_children()
+    assert panel.panel in panel.layer.get_children()
+    # No extra GdkWindow/subsurface may be created on the lock screen.
+    assert not panel.layer.get_has_window()
+    assert not panel.panel.get_has_window()
+
+
+def test_modifier_panel_closes_on_outside_click_without_changing_the_state(
+    keyboard,
+):
+    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    pump()
+
+    widget = press_modifier(keyboard)
+    release_modifier(keyboard, widget)
+    panel = keyboard.modifier_options_popover
+    assert panel.is_showing()
+
+    outside = FakeEvent(button=1, x=1000, y=1000)
+    assert panel._on_window_button_press(panel._window, outside) is True
+    assert panel.is_showing()
+    assert panel._on_window_button_release(panel._window, outside) is True
+    pump()
+
+    assert not panel.is_showing()
+    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+
+
+def test_lockscreen_modifier_panel_opens_and_selects(make_keyboard):
+    keyboard = make_keyboard(role="lockscreen")
+    keyboard.set_modifier_action("single", window_module.MODIFIER_ACTION_PANEL)
+    pump()
+
+    widget = press_modifier(keyboard)
+    release_modifier(keyboard, widget)
+
+    panel = keyboard.modifier_options_popover
+    assert isinstance(panel, ModifierOptionsPanel)
+    assert set(panel.buttons) == {
+        window_module.MODIFIER_OFF,
+        window_module.MODIFIER_ONESHOT,
+        window_module.MODIFIER_LOCKED,
+        window_module.MODIFIER_DIRECT,
+        window_module.MODIFIER_DIRECT_LOCKED,
+    }
+    # Tooltips would create another Wayland popup surface on the lock screen.
+    assert all(
+        button.get_tooltip_text() is None
+        for button in panel.buttons.values()
+    )
+
+    panel.buttons[window_module.MODIFIER_LOCKED].emit("clicked")
+    pump()
+
+    assert keyboard.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    assert not panel.is_showing()

@@ -40,6 +40,7 @@ install_data(
     'viboard/layouts.py',
     'viboard/modifier_options.py',
     'viboard/plasma_overlay.py',
+    'viboard/settings.py',
     'viboard/suggestions.py',
     'viboard/warning_banner.py',
     'viboard/window.py',

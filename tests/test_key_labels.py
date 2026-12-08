@@ -3,10 +3,7 @@
 from viboard.gtk import Gtk
 from viboard import window as window_module
 
-
-def pump():
-    while Gtk.events_pending():
-        Gtk.main_iteration()
+from helpers import pump
 
 
 def test_altgr_hint_is_hidden_while_a_character_modifier_is_held(keyboard):
@@ -123,6 +120,52 @@ def test_secondary_font_stays_proportional_to_the_primary(keyboard):
 
     assert primary._fit_font.get_size() < primary_size
     assert secondary._fit_font.get_size() <= primary._fit_font.get_size() * 0.75
+
+
+def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
+    keyboard.altgr_map = {"Q": "\\"}
+    keyboard.discovered_shifted_map = {"Q": "Q"}
+    keyboard.show_altgr_values = True
+    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+
+    keyboard.update_key_labels()
+    keyboard.show_all()
+    for _ in range(200):
+        Gtk.main_iteration_do(False)
+
+    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
+    for _ in range(50):
+        Gtk.main_iteration_do(False)
+
+    draw_states = []
+
+    def on_draw(_widget, _cr):
+        child = keyboard.key_buttons["Q"].get_child()
+        if not isinstance(child, Gtk.Overlay):
+            return False
+        labels = [
+            label
+            for label in child.get_children()
+            if isinstance(label, window_module.ShrinkableLabel)
+        ]
+        draw_states.append(
+            bool(labels)
+            and all(label._fit_font is not None for label in labels)
+        )
+        return False
+
+    keyboard.connect("draw", on_draw)
+    keyboard.set_modifier_state("Shift_L", window_module.MODIFIER_OFF)
+
+    for _ in range(200):
+        Gtk.main_iteration_do(False)
+        if draw_states and not Gtk.events_pending():
+            break
+
+    assert draw_states
+    # The first frame after the update must already use the fitted fonts; no
+    # intermediate draw with _fit_font unset is allowed.
+    assert all(draw_states)
 
 
 def test_overlapping_key_labels_are_shrunk(keyboard):

@@ -38,7 +38,7 @@ from .input_backends import (
     UInputBackend,
 )
 from .keymaps import merge_key_map
-from .modifier_options import ModifierOptionsPopover
+from .modifier_options import ModifierOptionsPanel
 from .layouts import (
     discover_language_metadata,
     discover_layouts,
@@ -46,6 +46,7 @@ from .layouts import (
     get_layout_choices,
     load_keyboard_layout,
 )
+from .settings import KeyboardSettings, shared_setting
 from .suggestions import HunspellSuggestionEngine
 from .warning_banner import WarningBanner
 
@@ -871,6 +872,10 @@ class VirtualKeyboard(Gtk.Window):
     SECONDARY_KEY_FONT_SCALE = 0.7
     BASE_WINDOW_WIDTH = 480
     BASE_WINDOW_HEIGHT = 370
+    LOCKSCREEN_HEIGHT_DEFAULT = BASE_WINDOW_HEIGHT
+    LOCKSCREEN_HEIGHT_MIN = 120
+    LOCKSCREEN_HEIGHT_MAX = 2000
+    LOCKSCREEN_HEIGHT_STEP = 10
     BASE_SUGGESTION_HEIGHT = 34
     BASE_SUGGESTION_FONT_SIZE = 20
     BASE_SUGGESTION_SPACING = 4
@@ -885,8 +890,38 @@ class VirtualKeyboard(Gtk.Window):
     KEY_REPEAT_MIN_INTERVAL_MS = 20
     KEY_REPEAT_MAX_INTERVAL_MS = 500
     KEY_REPEAT_INTERVAL_STEP_MS = 10
+    # Modifier long-press has its own configurable threshold so it can be
+    # tuned independently of the character alternatives/repeat delay.
+    MODIFIER_LONG_PRESS_DEFAULT_MS = 400
+    MODIFIER_LONG_PRESS_MIN_MS = 100
+    MODIFIER_LONG_PRESS_MAX_MS = 2000
+    MODIFIER_LONG_PRESS_STEP_MS = 50
     GESTURE_START_MIN_DISTANCE = 8.0
     GESTURE_START_DISTANCE_FACTOR = 0.2
+
+    # These settings are shared with every other keyboard window.  Reading or
+    # writing them goes through ``self.keyboard_settings``; the lock-screen
+    # overrides (opacity, prediction and gestures) stay window-local below.
+    bg_color = shared_setting("bg_color")
+    text_color = shared_setting("text_color")
+    style_variant = shared_setting("style_variant")
+    start_minimized = shared_setting("start_minimized")
+    tray_icon_enabled = shared_setting("tray_icon_enabled")
+    layout_lock = shared_setting("layout_lock")
+    key_repeat_enabled = shared_setting("key_repeat_enabled")
+    key_repeat_interval_ms = shared_setting("key_repeat_interval_ms")
+    lockscreen_height = shared_setting("lockscreen_height")
+    hold_priority = shared_setting("hold_priority")
+    alternatives_enabled = shared_setting("alternatives_enabled")
+    show_altgr_values = shared_setting("show_altgr_values")
+    show_shifted_values = shared_setting("show_shifted_values")
+    modifier_single_action = shared_setting("modifier_single_action")
+    modifier_double_action = shared_setting("modifier_double_action")
+    modifier_long_action = shared_setting("modifier_long_action")
+    modifier_long_press_delay_ms = shared_setting("modifier_long_press_delay_ms")
+    language = shared_setting("language")
+    auto_layout = shared_setting("auto_layout")
+    layout_preferences = shared_setting("layout_preferences")
 
     def __init__(
         self,
@@ -895,6 +930,7 @@ class VirtualKeyboard(Gtk.Window):
         backend=None,
         plasma_overlay=None,
         on_lockscreen_close=None,
+        keyboard_settings=None,
     ):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
         if application is not None:
@@ -939,7 +975,8 @@ class VirtualKeyboard(Gtk.Window):
 
         self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
         self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.conf")
-        self.config = configparser.ConfigParser()
+        self.keyboard_settings = keyboard_settings or KeyboardSettings()
+        self.config = self.keyboard_settings.config
         self.keyboard_layouts = discover_layouts(
             os.path.join(self.CONFIG_DIR, "languages")
         )
@@ -948,27 +985,16 @@ class VirtualKeyboard(Gtk.Window):
         )
         self.keyboard_layout_choices = get_layout_choices(self.keyboard_layouts)
 
-        self.bg_color = "0,0,0"
+        # Window-local state.  The lock-screen overrides (opacity, text
+        # prediction and swipe typing) live here so they never modify the
+        # shared user preference.
         self.opacity = "0.90"
-        self.text_color = "white"
-        self.style_variant = "onboard"
         self.text_prediction_enabled = True
         self.gesture_enabled = True
         self.gesture_visual_feedback_enabled = True
-        self.start_minimized = False
-        self.layout_lock = False
-        self.key_repeat_enabled = True
-        self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
-        self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
-        self.alternatives_enabled = True
-        self.show_altgr_values = False
-        self.show_shifted_values = SHIFTED_VALUES_OFF
         self.key_alternatives = {}
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
-        self.language = "en"
         self.layout_variant = "default"
-        self.auto_layout = True
-        self.layout_preferences = {}
         self.current_orientation = ORIENTATION_PORTRAIT
         self._syncing_layout_items = False
         self.language_combo = None
@@ -995,15 +1021,39 @@ class VirtualKeyboard(Gtk.Window):
         self._modifier_double_press = False
         self._modifier_double_key = None
         self.alternatives_popup = None
+        # The attribute name predates the move from Gtk.Popover to an in-window
+        # panel. It is set lazily on first use; the panel widget itself is
+        # created before the window is mapped.
         self.modifier_options_popover = None
+        self._modifier_options_panel = None
         self.warning_banner = None
         self.layout_selector = None
         self._active_layout_config = None
         self.current_layout_error = None
-        self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
-        self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
-        self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
-        self.read_settings()
+        if keyboard_settings is None:
+            self.bg_color = "0,0,0"
+            self.text_color = "white"
+            self.style_variant = "onboard"
+            self.start_minimized = False
+            self.layout_lock = False
+            self.tray_icon_enabled = True
+            self.key_repeat_enabled = True
+            self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
+            self.lockscreen_height = self.LOCKSCREEN_HEIGHT_DEFAULT
+            self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
+            self.alternatives_enabled = True
+            self.show_altgr_values = False
+            self.show_shifted_values = SHIFTED_VALUES_OFF
+            self.language = "en"
+            self.auto_layout = True
+            self.layout_preferences = {}
+            self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
+            self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
+            self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
+            self.modifier_long_press_delay_ms = (
+                self.MODIFIER_LONG_PRESS_DEFAULT_MS
+            )
+            self.read_settings()
         self.current_orientation = self.get_screen_orientation()
         self.keyboard_layout = self.resolve_layout_for_orientation(
             self.language, self.current_orientation
@@ -1054,13 +1104,17 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.settings_tray_icon_check = None
+        self.settings_start_minimized_check = None
         self.settings_hold_priority_buttons = {}
-        self.settings_hold_off_button = None
+        self.settings_key_repeat_check = None
         self.settings_alternatives_check = None
         self.settings_altgr_values_check = None
         self.settings_shifted_values_combo = None
         self.settings_key_repeat_interval = None
+        self.settings_lockscreen_height = None
         self.settings_modifier_action_combos = {}
+        self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
         self.settings_layout_lock_check = None
         self.settings_opacity_scale = None
@@ -1071,6 +1125,7 @@ class VirtualKeyboard(Gtk.Window):
         self._last_suggestion_scale = None
         self.caps_lock_active = False
         self._syncing_tray_items = False
+        self._syncing_tray_icon_controls = False
         self._syncing_hold_controls = False
         self._syncing_display_controls = False
         self.layout_character_lookup = {}
@@ -1082,6 +1137,8 @@ class VirtualKeyboard(Gtk.Window):
         self._opacity_css_pending = False
         self._fit_update_pending = False
         self._fit_retry_count = 0
+        self._sync_label_fit_pending = False
+        self._suggestion_refresh_pending = False
         self.suggestion_font_size = self.BASE_SUGGESTION_FONT_SIZE
         self.suggestion_bar_height = 0
         self.gesture_controller = None
@@ -1168,10 +1225,11 @@ class VirtualKeyboard(Gtk.Window):
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
 
-        # Create the pass-through popup layer before the window is mapped so
-        # GtkOverlay allocates it the full keyboard area. Overlay children added
-        # after mapping only receive their (empty) preferred size.
+        # Create the overlay popup layers before the window is mapped so
+        # GtkOverlay allocates them the full keyboard area. Overlay children
+        # added after mapping only receive their (empty) preferred size.
         self.ensure_alternatives_popup()
+        self.ensure_modifier_options_panel()
 
         self.rebuild_keyboard_grid()
 
@@ -1213,6 +1271,8 @@ class VirtualKeyboard(Gtk.Window):
             return None
 
     def create_tray_icon(self):
+        if not self.tray_icon_enabled:
+            return
         icon_name = self.get_app_icon_name()
         if self.create_status_notifier_tray_icon(icon_name):
             return
@@ -1274,8 +1334,14 @@ class VirtualKeyboard(Gtk.Window):
             return False
 
     def clear_tray_icon(self, warning=None):
-        if self.tray_icon is not None and hasattr(self.tray_icon, "unregister"):
-            self.tray_icon.unregister()
+        icon = self.tray_icon
+        if icon is not None:
+            if hasattr(icon, "unregister"):
+                icon.unregister()
+            if hasattr(icon, "set_visible"):
+                icon.set_visible(False)
+            if APPINDICATOR_AVAILABLE and hasattr(icon, "set_status"):
+                icon.set_status(AppIndicator3.IndicatorStatus.PASSIVE)
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
@@ -2738,15 +2804,41 @@ class VirtualKeyboard(Gtk.Window):
         general_page.attach(visual_feedback_check, 0, 2, 2, 1)
         self.settings_visual_feedback_check = visual_feedback_check
 
+        tray_icon_check = Gtk.CheckButton(label="Show Tray Icon")
+        tray_icon_check.set_active(self.tray_icon_enabled)
+        tray_icon_check.set_tooltip_text(
+            "Keep the tray icon visible. When disabled, closing the window "
+            "quits Viboard."
+        )
+        tray_icon_check.connect("toggled", self.on_settings_tray_icon_toggled)
+        general_page.attach(tray_icon_check, 0, 3, 2, 1)
+        self.settings_tray_icon_check = tray_icon_check
+
         start_minimized_check = Gtk.CheckButton(label="Start Minimized")
         start_minimized_check.set_active(self.start_minimized)
+        start_minimized_check.set_sensitive(self.tray_icon_enabled)
         start_minimized_check.connect(
             "toggled", self.on_settings_start_minimized_toggled
         )
-        general_page.attach(start_minimized_check, 0, 3, 2, 1)
+        general_page.attach(start_minimized_check, 0, 4, 2, 1)
+        self.settings_start_minimized_check = start_minimized_check
 
-        hold_action_label = Gtk.Label(label="Hold action", xalign=0)
-        hold_action_box = Gtk.Box(
+        key_repeat_check = Gtk.CheckButton(label="Enable Key Repeat")
+        key_repeat_check.set_active(self.key_repeat_enabled)
+        key_repeat_check.set_tooltip_text(
+            "Hold a key to repeat it. The repeat interval is set below."
+        )
+        key_repeat_check.connect(
+            "toggled", self.on_settings_key_repeat_toggled
+        )
+        typing_page.attach(key_repeat_check, 0, 0, 2, 1)
+        self.settings_key_repeat_check = key_repeat_check
+
+        hold_priority_label = Gtk.Label(label="Hold priority", xalign=0)
+        hold_priority_label.set_tooltip_text(
+            "Only applies while key repeat is enabled."
+        )
+        hold_priority_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=4
         )
         first_priority_button = None
@@ -2766,19 +2858,11 @@ class VirtualKeyboard(Gtk.Window):
             priority_button.connect(
                 "toggled", self.on_settings_hold_mode_toggled, priority
             )
-            hold_action_box.pack_start(priority_button, False, False, 0)
+            hold_priority_box.pack_start(priority_button, False, False, 0)
             self.settings_hold_priority_buttons[priority] = priority_button
 
-        hold_off_button = Gtk.RadioButton.new_with_label_from_widget(
-            first_priority_button, "Repeat off"
-        )
-        hold_off_button.connect(
-            "toggled", self.on_settings_hold_mode_toggled, "off"
-        )
-        hold_action_box.pack_start(hold_off_button, False, False, 0)
-        self.settings_hold_off_button = hold_off_button
-        typing_page.attach(hold_action_label, 0, 0, 1, 1)
-        typing_page.attach(hold_action_box, 1, 0, 1, 1)
+        typing_page.attach(hold_priority_label, 0, 1, 1, 1)
+        typing_page.attach(hold_priority_box, 1, 1, 1, 1)
 
         alternatives_check = Gtk.CheckButton(
             label="Show alternatives on long press"
@@ -2786,12 +2870,13 @@ class VirtualKeyboard(Gtk.Window):
         alternatives_check.set_active(self.alternatives_enabled)
         alternatives_check.set_tooltip_text(
             "Open the character alternatives popup for keys that define "
-            "them. Repeat first mode takes priority over this option."
+            "them. Repeat first mode takes priority while key repeat is "
+            "enabled."
         )
         alternatives_check.connect(
             "toggled", self.on_settings_alternatives_toggled
         )
-        typing_page.attach(alternatives_check, 0, 1, 2, 1)
+        typing_page.attach(alternatives_check, 0, 2, 2, 1)
         self.settings_alternatives_check = alternatives_check
 
         key_repeat_interval_label = Gtk.Label(
@@ -2814,8 +2899,8 @@ class VirtualKeyboard(Gtk.Window):
         interval_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         interval_box.pack_start(key_repeat_interval, False, False, 0)
         interval_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
-        typing_page.attach(key_repeat_interval_label, 0, 2, 1, 1)
-        typing_page.attach(interval_box, 1, 2, 1, 1)
+        typing_page.attach(key_repeat_interval_label, 0, 3, 1, 1)
+        typing_page.attach(interval_box, 1, 3, 1, 1)
 
         language_label = Gtk.Label(label="Language", xalign=0)
         language_combo = Gtk.ComboBoxText()
@@ -2937,20 +3022,70 @@ class VirtualKeyboard(Gtk.Window):
         system_page.attach(kwin_label, 0, 0, 1, 1)
         system_page.attach(kwin_button, 1, 0, 1, 1)
 
+        lockscreen_height_label = Gtk.Label(
+            label="Lock screen height", xalign=0
+        )
+        lockscreen_height = Gtk.SpinButton.new_with_range(
+            self.LOCKSCREEN_HEIGHT_MIN,
+            self.LOCKSCREEN_HEIGHT_MAX,
+            self.LOCKSCREEN_HEIGHT_STEP,
+        )
+        lockscreen_height.set_numeric(True)
+        lockscreen_height.set_value(self.lockscreen_height)
+        lockscreen_height.set_tooltip_text(
+            "Height of the keyboard shown above the KDE lock screen "
+            "(pixels). The normal window stays freely resizable."
+        )
+        lockscreen_height.connect(
+            "value-changed", self.on_settings_lockscreen_height_changed
+        )
+        self.settings_lockscreen_height = lockscreen_height
+        lockscreen_height_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        lockscreen_height_box.pack_start(lockscreen_height, False, False, 0)
+        lockscreen_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
+        system_page.attach(lockscreen_height_label, 0, 1, 1, 1)
+        system_page.attach(lockscreen_height_box, 1, 1, 1, 1)
+
         modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
-        typing_page.attach(modifier_section, 0, 3, 2, 1)
+        typing_page.attach(modifier_section, 0, 4, 2, 1)
         for row, (gesture, label) in enumerate(
             (
                 ("single", "Single click"),
                 ("double", "Double click"),
                 ("long", "Long press"),
             ),
-            start=4,
+            start=5,
         ):
             combo = self.create_modifier_action_combo(gesture)
             typing_page.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
             typing_page.attach(combo, 1, row, 1, 1)
             self.settings_modifier_action_combos[gesture] = combo
+
+        modifier_delay_label = Gtk.Label(label="Long-press delay", xalign=0)
+        modifier_delay = Gtk.SpinButton.new_with_range(
+            self.MODIFIER_LONG_PRESS_MIN_MS,
+            self.MODIFIER_LONG_PRESS_MAX_MS,
+            self.MODIFIER_LONG_PRESS_STEP_MS,
+        )
+        modifier_delay.set_numeric(True)
+        modifier_delay.set_value(self.modifier_long_press_delay_ms)
+        modifier_delay.set_tooltip_text(
+            "How long a modifier key must be held before its long-press "
+            "action is triggered (milliseconds)"
+        )
+        modifier_delay.connect(
+            "value-changed", self.on_settings_modifier_long_press_delay_changed
+        )
+        self.settings_modifier_long_press_delay = modifier_delay
+        modifier_delay_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        modifier_delay_box.pack_start(modifier_delay, False, False, 0)
+        modifier_delay_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
+        typing_page.attach(modifier_delay_label, 0, 8, 1, 1)
+        typing_page.attach(modifier_delay_box, 1, 8, 1, 1)
 
         notebook.append_page(general_page, Gtk.Label(label="General"))
         notebook.append_page(typing_page, Gtk.Label(label="Typing"))
@@ -2963,6 +3098,7 @@ class VirtualKeyboard(Gtk.Window):
         dialog.set_default_size(420, 420)
 
         self.settings_dialog = dialog
+        self.sync_tray_icon_controls()
         self.sync_hold_controls()
         self.sync_modifier_action_controls()
         self.sync_layout_lock_controls()
@@ -2976,13 +3112,17 @@ class VirtualKeyboard(Gtk.Window):
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
+        self.settings_tray_icon_check = None
+        self.settings_start_minimized_check = None
         self.settings_hold_priority_buttons = {}
-        self.settings_hold_off_button = None
+        self.settings_key_repeat_check = None
         self.settings_alternatives_check = None
         self.settings_altgr_values_check = None
         self.settings_shifted_values_combo = None
         self.settings_key_repeat_interval = None
+        self.settings_lockscreen_height = None
         self.settings_modifier_action_combos = {}
+        self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
         self.settings_layout_lock_check = None
         self.settings_opacity_scale = None
@@ -3027,6 +3167,11 @@ class VirtualKeyboard(Gtk.Window):
     def on_settings_start_minimized_toggled(self, widget):
         self.set_start_minimized(widget.get_active())
 
+    def on_settings_tray_icon_toggled(self, widget):
+        if self._syncing_tray_icon_controls:
+            return
+        self.set_tray_icon_enabled(widget.get_active())
+
     def on_settings_layout_lock_toggled(self, widget):
         self.set_layout_lock(widget.get_active())
 
@@ -3034,6 +3179,11 @@ class VirtualKeyboard(Gtk.Window):
         if self._syncing_hold_controls or not widget.get_active():
             return
         self.set_hold_mode(mode)
+
+    def on_settings_key_repeat_toggled(self, widget):
+        if self._syncing_hold_controls:
+            return
+        self.set_key_repeat_enabled(widget.get_active())
 
     def on_settings_alternatives_toggled(self, widget):
         if self._syncing_hold_controls:
@@ -3054,6 +3204,12 @@ class VirtualKeyboard(Gtk.Window):
 
     def on_settings_key_repeat_interval_changed(self, widget):
         self.set_key_repeat_interval(widget.get_value())
+
+    def on_settings_modifier_long_press_delay_changed(self, widget):
+        self.set_modifier_long_press_delay(widget.get_value())
+
+    def on_settings_lockscreen_height_changed(self, widget):
+        self.set_lockscreen_height(widget.get_value())
 
     def modifier_action_attribute(self, gesture):
         return {
@@ -3079,6 +3235,25 @@ class VirtualKeyboard(Gtk.Window):
             self.sync_modifier_action_controls()
         self.save_settings()
 
+    def clamp_modifier_long_press_delay(self, delay_ms):
+        return max(
+            self.MODIFIER_LONG_PRESS_MIN_MS,
+            min(
+                self.MODIFIER_LONG_PRESS_MAX_MS,
+                int(round(float(delay_ms))),
+            ),
+        )
+
+    def set_modifier_long_press_delay(self, delay_ms, sync_controls=True):
+        delay_ms = self.clamp_modifier_long_press_delay(delay_ms)
+        if delay_ms == self.modifier_long_press_delay_ms:
+            return
+
+        self.modifier_long_press_delay_ms = delay_ms
+        if sync_controls:
+            self.sync_modifier_action_controls()
+        self.save_settings()
+
     def create_modifier_action_combo(self, gesture):
         combo = Gtk.ComboBoxText()
         for action in MODIFIER_ACTIONS:
@@ -3097,6 +3272,13 @@ class VirtualKeyboard(Gtk.Window):
             action = self.get_modifier_action(gesture)
             if combo.get_active_id() != action:
                 combo.set_active_id(action)
+        if self.settings_modifier_long_press_delay is not None:
+            if int(self.settings_modifier_long_press_delay.get_value()) != (
+                self.modifier_long_press_delay_ms
+            ):
+                self.settings_modifier_long_press_delay.set_value(
+                    self.modifier_long_press_delay_ms
+                )
 
     def create_orientation_layout_combo(self, orientation):
         combo = Gtk.ComboBoxText()
@@ -3253,6 +3435,40 @@ class VirtualKeyboard(Gtk.Window):
         self.sync_tray_items()
         self.save_settings()
 
+    def set_tray_icon_enabled(self, enabled, sync_controls=True):
+        if self.lockscreen_mode:
+            return
+        enabled = bool(enabled)
+        if enabled == self.tray_icon_enabled:
+            return
+
+        self.tray_icon_enabled = enabled
+        if enabled:
+            self.create_tray_icon()
+        else:
+            self.clear_tray_icon()
+        if sync_controls:
+            self.sync_tray_icon_controls()
+        self.save_settings()
+
+    def sync_tray_icon_controls(self):
+        self._syncing_tray_icon_controls = True
+        try:
+            if self.settings_tray_icon_check is not None:
+                if (
+                    self.settings_tray_icon_check.get_active()
+                    != self.tray_icon_enabled
+                ):
+                    self.settings_tray_icon_check.set_active(
+                        self.tray_icon_enabled
+                    )
+            if self.settings_start_minimized_check is not None:
+                self.settings_start_minimized_check.set_sensitive(
+                    self.tray_icon_enabled
+                )
+        finally:
+            self._syncing_tray_icon_controls = False
+
     def on_lock_button_press_event(self, widget, event):
         if event.button != 1:
             return False
@@ -3355,22 +3571,16 @@ class VirtualKeyboard(Gtk.Window):
         self.save_settings()
 
     def get_hold_mode(self):
-        if not self.key_repeat_enabled:
-            return "off"
         return self.hold_priority
 
     def set_hold_mode(self, mode, sync_controls=True):
         mode = str(mode)
-        if mode == "off":
-            self.set_key_repeat_enabled(False, sync_controls=sync_controls)
-            return
         if mode not in HOLD_PRIORITIES:
             return
-        if mode == self.hold_priority and self.key_repeat_enabled:
+        if mode == self.hold_priority:
             return
 
         self.hold_priority = mode
-        self.key_repeat_enabled = True
         if sync_controls:
             self.sync_hold_controls()
         self.save_settings()
@@ -3429,6 +3639,13 @@ class VirtualKeyboard(Gtk.Window):
                 ):
                     self.settings_shifted_values_combo.set_active_id(
                         self.show_shifted_values
+                    )
+            if self.settings_lockscreen_height is not None:
+                if int(self.settings_lockscreen_height.get_value()) != (
+                    self.lockscreen_height
+                ):
+                    self.settings_lockscreen_height.set_value(
+                        self.lockscreen_height
                     )
         finally:
             self._syncing_display_controls = False
@@ -3493,15 +3710,54 @@ class VirtualKeyboard(Gtk.Window):
             self.sync_hold_controls()
         self.save_settings()
 
+    def set_lockscreen_height(self, height, sync_controls=True):
+        height = self.clamp_lockscreen_height(height)
+        if height == self.lockscreen_height:
+            return
+
+        self.lockscreen_height = height
+        application = self.get_application()
+        lockscreen_window = getattr(application, "lockscreen_window", None)
+        if lockscreen_window is not None:
+            lockscreen_window.place_at_bottom_full_width(height)
+        if sync_controls:
+            self.sync_display_controls()
+        self.save_settings()
+
+    def refresh_settings_ui(self):
+        """Re-render widgets that depend on settings changed in another window.
+
+        Both windows share the live values, but this window may have been
+        hidden while the user changed the language, layout or which secondary
+        key labels are shown.  This is not a data copy: it re-applies the
+        already-shared values to this window's own widgets.
+        """
+        target = self.resolve_layout_for_orientation(
+            self.language, self.current_orientation
+        )
+        if target != self.keyboard_layout:
+            self._apply_layout(target)
+        else:
+            self.update_key_labels()
+        for key_event in self.modifier_buttons:
+            self._update_modifier_button(key_event)
+        self.apply_css()
+
     def sync_hold_controls(self):
         self._syncing_hold_controls = True
         try:
             self.update_key_repeat_button_appearance()
-            hold_mode = self.get_hold_mode()
-            if hold_mode == "off":
-                target = self.settings_hold_off_button
-            else:
-                target = self.settings_hold_priority_buttons.get(hold_mode)
+            if self.settings_key_repeat_check is not None:
+                if (
+                    self.settings_key_repeat_check.get_active()
+                    != self.key_repeat_enabled
+                ):
+                    self.settings_key_repeat_check.set_active(
+                        self.key_repeat_enabled
+                    )
+            target = self.settings_hold_priority_buttons.get(
+                self.hold_priority
+            )
             if target is not None and not target.get_active():
                 target.set_active(True)
             if self.settings_alternatives_check is not None:
@@ -3527,7 +3783,7 @@ class VirtualKeyboard(Gtk.Window):
         self.suggestion_engine.start_loading()
         return False
 
-    def place_at_bottom_full_width(self):
+    def place_at_bottom_full_width(self, height=None):
         screen = self.get_screen()
         if screen is None or screen.get_n_monitors() < 1:
             return
@@ -3537,14 +3793,21 @@ class VirtualKeyboard(Gtk.Window):
         if geometry.width <= 0 or geometry.height <= 0:
             return
 
-        height = self.height if self.height > 0 else self.BASE_WINDOW_HEIGHT
-        height = max(1, min(height, workarea.height or geometry.height))
+        if height is None:
+            height = self.lockscreen_height
+        height = max(1, min(int(round(height)), workarea.height or geometry.height))
         self.width = geometry.width
         self.height = height
         self.pos_x = geometry.x
         self.pos_y = workarea.y + workarea.height - height
         self.config_pos_x = self.pos_x
         self.config_pos_y = self.pos_y
+        if self.lockscreen_mode:
+            # The lock screen surface is anchored to the bottom and its height
+            # comes from the size request. Without it the window collapses to
+            # the GTK-computed minimum when the user has resized the normal
+            # window smaller.
+            self.set_size_request(-1, height)
         self.resize(self.width, self.height)
         self.move(self.pos_x, self.pos_y)
 
@@ -3602,6 +3865,31 @@ class VirtualKeyboard(Gtk.Window):
     def apply_key_font(self):
         self._key_font_update_pending = False
         self.schedule_fit_labels()
+        return False
+
+    def schedule_sync_label_fit(self):
+        """Fit freshly rebuilt key labels before the next frame is drawn.
+
+        The normal fit idle runs after GTK has already painted the new labels
+        once with their unfitted font, which shows up as a visible flash when a
+        modifier is turned off. A high-priority idle is processed before the
+        frame draw; forcing the allocation first makes fit_text see the final
+        label geometry. This is preferred over fitting synchronously inside
+        update_key_labels because that would block the click handler.
+        """
+        if self._sync_label_fit_pending:
+            return
+        self._sync_label_fit_pending = True
+        GLib.idle_add(
+            self.apply_sync_label_fit,
+            priority=GLib.PRIORITY_HIGH_IDLE,
+        )
+
+    def apply_sync_label_fit(self):
+        self._sync_label_fit_pending = False
+        if self.grid.get_mapped():
+            self.grid.check_resize()
+            self.fit_label_sizes()
         return False
 
     def schedule_fit_labels(self):
@@ -3771,24 +4059,39 @@ class VirtualKeyboard(Gtk.Window):
             label._fit_font = new_font
             label._fit_scale *= scale
 
-    def get_key_row_height(self):
-        """Return the current height of a single key row."""
-        heights = [
-            button.get_allocation().height
-            for button in self.key_buttons.values()
-            if button.get_allocation().height > 1
-        ]
-        if heights:
-            return min(heights)
+    def compute_suggestion_bar_height(
+        self, available, rows, margin, margin_bottom
+    ):
+        """Return the strip height for the space shared with the key grid.
 
-        grid = getattr(self, "grid", None)
-        if grid is not None:
-            rows = len(self.get_active_key_rows())
-            allocation = grid.get_allocation()
-            if rows > 0 and allocation.height > 1:
-                return allocation.height / rows
+        ``available`` is the total height of the key grid plus the suggestion
+        strip. Deriving the target from that total, instead of from the grid
+        allocation that the strip itself has already reduced, keeps the
+        calculation independent of the height this method is about to
+        request. Feeding the post-allocation height back in let the strip and
+        the grid shrink and grow in response to each other during a resize.
 
-        return self.BASE_KEY_HEIGHT
+        The strip should be one ``SUGGESTION_KEY_HEIGHT_GAP`` shorter than a
+        key row, and its margins sit inside the revealer. With ``rows`` rows
+        and ``key = grid / rows``::
+
+            available = grid + strip + margins
+            strip     = key - gap - margins
+
+        Solving for ``strip`` gives the formula below.
+        """
+        rows = max(1, int(rows))
+        gap = self.SUGGESTION_KEY_HEIGHT_GAP
+        return max(
+            1,
+            int(
+                round(
+                    (available - gap * rows) / (rows + 1)
+                    - margin
+                    - margin_bottom
+                )
+            ),
+        )
 
     def update_suggestion_bar_scale(self):
         if not self.text_prediction_enabled:
@@ -3799,11 +4102,22 @@ class VirtualKeyboard(Gtk.Window):
         margin = max(1, int(round(self.BASE_SUGGESTION_MARGIN * scale)))
         margin_bottom = max(0, int(round(self.BASE_SUGGESTION_MARGIN_BOTTOM * scale)))
 
-        key_height = self.get_key_row_height()
-        field_height = max(1.0, key_height - self.SUGGESTION_KEY_HEIGHT_GAP)
-        bar_height = max(
-            1,
-            int(round(field_height - margin - margin_bottom)),
+        grid = getattr(self, "grid", None)
+        revealer = getattr(self, "suggestion_revealer", None)
+        if grid is None or revealer is None:
+            return False
+
+        available = (
+            grid.get_allocated_height() + revealer.get_allocated_height()
+        )
+        if available <= 1:
+            return False
+
+        bar_height = self.compute_suggestion_bar_height(
+            available,
+            len(self.get_active_key_rows()),
+            margin,
+            margin_bottom,
         )
 
         # Grow the font with the strip, but keep it at or below the key label
@@ -3849,8 +4163,9 @@ class VirtualKeyboard(Gtk.Window):
             # GtkRevealer does not always invalidate its parent's size cache
             # when the child's natural size changes. Queue the refresh after
             # the current allocation cycle instead of changing sizes from
-            # within it.
-            GLib.idle_add(self.refresh_suggestion_strip_layout)
+            # within it. Coalesce bursts so a resize only refreshes the strip
+            # layout once per idle turn.
+            self.schedule_suggestion_strip_refresh()
         self._last_suggestion_scale = scale_values
         self.suggestion_font_size = suggestion_font_size
         self.suggestion_bar.set_spacing(spacing)
@@ -3863,7 +4178,14 @@ class VirtualKeyboard(Gtk.Window):
             self.apply_css()
         return False
 
+    def schedule_suggestion_strip_refresh(self):
+        if self._suggestion_refresh_pending:
+            return
+        self._suggestion_refresh_pending = True
+        GLib.idle_add(self.refresh_suggestion_strip_layout)
+
     def refresh_suggestion_strip_layout(self):
+        self._suggestion_refresh_pending = False
         content = self.get_child()
         if content is not None:
             content.queue_resize()
@@ -4845,18 +5167,19 @@ class VirtualKeyboard(Gtk.Window):
         """
 
         css += f"""
-            popover#modifier-options-popover-window,
-            popover#modifier-options-popover-window > background {{
+            #modifier-options-panel {{
                 background-color: {popup_background};
                 border: {popup_border};
                 border-radius: 10px;
+                padding: 0;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
             }}
 
-            #modifier-options-popover {{
+            #modifier-options-content {{
                 padding: 6px;
             }}
 
-            #modifier-options-popover button.modifier-option {{
+            #modifier-options-content button.modifier-option {{
                 background-color: {popup_cell_background};
                 border: {popup_cell_border};
                 border-radius: 8px;
@@ -4864,23 +5187,23 @@ class VirtualKeyboard(Gtk.Window):
                 color: {popup_cell_text};
             }}
 
-            #modifier-options-popover button.modifier-option:hover {{
+            #modifier-options-content button.modifier-option:hover {{
                 background-color: {popup_hover_background};
             }}
 
-            #modifier-options-popover button.modifier-option.current {{
+            #modifier-options-content button.modifier-option.current {{
                 border: {popup_current_border};
                 background-color: {popup_selected_background};
                 color: {popup_selected_text};
             }}
 
-            #modifier-options-popover button.modifier-option label,
-            #modifier-options-popover button.modifier-option image {{
+            #modifier-options-content button.modifier-option label,
+            #modifier-options-content button.modifier-option image {{
                 color: {popup_cell_text};
             }}
 
-            #modifier-options-popover button.modifier-option.current label,
-            #modifier-options-popover button.modifier-option.current image {{
+            #modifier-options-content button.modifier-option.current label,
+            #modifier-options-content button.modifier-option.current image {{
                 color: {popup_selected_text};
             }}
         """
@@ -4902,10 +5225,15 @@ class VirtualKeyboard(Gtk.Window):
             self.css_screen = screen
 
     def on_destroy(self, widget):
+        if self._keep_above_timer_id is not None:
+            GLib.source_remove(self._keep_above_timer_id)
+            self._keep_above_timer_id = None
         self.cancel_press_session()
-        if self.modifier_options_popover is not None:
-            self.modifier_options_popover.destroy()
-            self.modifier_options_popover = None
+        panel = self.modifier_options_popover or self._modifier_options_panel
+        if panel is not None:
+            panel.destroy()
+        self.modifier_options_popover = None
+        self._modifier_options_panel = None
         if self.alternatives_popup is not None:
             self.alternatives_popup.destroy()
             self.alternatives_popup = None
@@ -5170,6 +5498,7 @@ class VirtualKeyboard(Gtk.Window):
             changed = True
         if changed:
             self.grid.queue_resize()
+            self.schedule_sync_label_fit()
 
     def update_modifier(self, key_event, value):
         self.set_modifier_state(
@@ -5335,7 +5664,9 @@ class VirtualKeyboard(Gtk.Window):
         self._modifier_last_single.pop(key_event, None)
 
         self._modifier_delay_source = GLib.timeout_add(
-            self.KEY_REPEAT_DELAY_MS, self.on_modifier_long_press, key_event
+            self.modifier_long_press_delay_ms,
+            self.on_modifier_long_press,
+            key_event,
         )
 
     def is_modifier_double_click(self, key_event, event):
@@ -5373,16 +5704,24 @@ class VirtualKeyboard(Gtk.Window):
             return False
 
         self._modifier_long_press_triggered = True
-        action = self.modifier_long_action
-        if action != MODIFIER_ACTION_PANEL:
-            self.apply_modifier_action(key_event, action)
+        # Panel actions open as soon as the hold threshold is reached, just
+        # like the state-changing actions. The panel is pinned, so it survives
+        # the release.
+        self.apply_modifier_action(key_event, self.modifier_long_action)
         return False
+
+    def ensure_modifier_options_panel(self):
+        if self._modifier_options_panel is None:
+            self._modifier_options_panel = ModifierOptionsPanel(
+                self.apply_modifier_choice,
+                self.grid_overlay,
+                tooltips=not self.lockscreen_mode,
+            )
+        return self._modifier_options_panel
 
     def ensure_modifier_options_popover(self):
         if self.modifier_options_popover is None:
-            self.modifier_options_popover = ModifierOptionsPopover(
-                self.apply_modifier_choice
-            )
+            self.modifier_options_popover = self.ensure_modifier_options_panel()
         return self.modifier_options_popover
 
     def show_modifier_options(self, key_event):
@@ -5427,8 +5766,9 @@ class VirtualKeyboard(Gtk.Window):
             return
 
         if self._modifier_long_press_triggered:
-            if self.modifier_long_action == MODIFIER_ACTION_PANEL:
-                self.show_modifier_options(key_event)
+            # The long-press action already ran when the threshold was
+            # reached; showing it again here would rebuild and reposition an
+            # open panel.
             self.cancel_modifier_session()
             return
 
@@ -6019,6 +6359,11 @@ class VirtualKeyboard(Gtk.Window):
                     "start_minimized",
                     fallback=False,
                 )
+                self.tray_icon_enabled = self.config.getboolean(
+                    "DEFAULT",
+                    "tray_icon_enabled",
+                    fallback=True,
+                )
                 self.layout_lock = self.config.getboolean(
                     "DEFAULT",
                     "layout_lock",
@@ -6039,6 +6384,12 @@ class VirtualKeyboard(Gtk.Window):
                             fallback=self.KEY_REPEAT_DEFAULT_INTERVAL_MS,
                         ),
                     ),
+                )
+                self.lockscreen_height = self.clamp_lockscreen_height(
+                    self.read_int_setting(
+                        "lockscreen_height",
+                        self.LOCKSCREEN_HEIGHT_DEFAULT,
+                    )
                 )
                 hold_priority = self.config.get(
                     "DEFAULT",
@@ -6079,6 +6430,14 @@ class VirtualKeyboard(Gtk.Window):
                     "modifier_long_action",
                     MODIFIER_GESTURE_DEFAULTS["long"],
                 )
+                self.modifier_long_press_delay_ms = (
+                    self.clamp_modifier_long_press_delay(
+                        self.read_int_setting(
+                            "modifier_long_press_delay_ms",
+                            self.MODIFIER_LONG_PRESS_DEFAULT_MS,
+                        )
+                    )
+                )
                 self.language = self.normalize_language(
                     self.config.get("DEFAULT", "language", fallback="en")
                 )
@@ -6107,6 +6466,18 @@ class VirtualKeyboard(Gtk.Window):
         value = str(value).strip().lower()
         return value if value in MODIFIER_ACTIONS else default
 
+    def clamp_lockscreen_height(self, height):
+        return max(
+            self.LOCKSCREEN_HEIGHT_MIN,
+            min(self.LOCKSCREEN_HEIGHT_MAX, int(round(float(height)))),
+        )
+
+    def read_int_setting(self, key, default):
+        try:
+            return self.config.getint("DEFAULT", key, fallback=default)
+        except ValueError:
+            return default
+
     def read_layout_preferences(self):
         preferences = {}
         for section in self.config.sections():
@@ -6134,9 +6505,11 @@ class VirtualKeyboard(Gtk.Window):
             "style_variant": self.style_variant,
             "text_prediction_enabled": str(self.text_prediction_enabled),
             "start_minimized": str(self.start_minimized),
+            "tray_icon_enabled": str(self.tray_icon_enabled),
             "layout_lock": str(self.layout_lock),
             "key_repeat_enabled": str(self.key_repeat_enabled),
             "key_repeat_interval_ms": str(self.key_repeat_interval_ms),
+            "lockscreen_height": str(self.lockscreen_height),
             "hold_priority": self.hold_priority,
             "alternatives_enabled": str(self.alternatives_enabled),
             "show_altgr_values": str(self.show_altgr_values),
@@ -6144,6 +6517,9 @@ class VirtualKeyboard(Gtk.Window):
             "modifier_single_action": self.modifier_single_action,
             "modifier_double_action": self.modifier_double_action,
             "modifier_long_action": self.modifier_long_action,
+            "modifier_long_press_delay_ms": str(
+                self.modifier_long_press_delay_ms
+            ),
             "gesture_enabled": str(self.gesture_enabled),
             "gesture_visual_feedback_enabled": str(
                 self.gesture_visual_feedback_enabled

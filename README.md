@@ -33,7 +33,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
 - **Compact interface**: Headerbar with minimal controls to save screen space
-- **Tray icon support**: Keeps viboard running in the background and you can quickly reopen it when needed
+- **Optional tray icon**: Keeps viboard running in the background and lets you quickly reopen it; the icon can be hidden in Settings
 - **uinput input backend**: Injects keys through Linux `uinput`
 - **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM)
 
@@ -131,7 +131,7 @@ sudo meson compile -C builddir uninstall-local
 
 After installation, open **System Settings**, search for **Virtual Keyboard**, and select **Viboard**.
 
-The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets viboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes viboard completely so KWin can launch it again from the lock screen.
+The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets viboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes viboard completely so KWin can launch it again from the lock screen. The lock-screen keyboard height is independent of the normal window size and can be set under **Settings → System → Lock screen height** (370 px by default).
  Closing it also clears KWin's OSK active state and destroys both viboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked.
  Log out and back in after installing/updating the desktop entry. This does not apply to the SDDM login screen.
 
@@ -175,13 +175,15 @@ When launched, viboard presents a compact keyboard with a minimal interface. The
 
 The Settings dialog is organized into five tabs:
 
-- **General** – text prediction, touch typing, visual feedback and start minimized
-- **Typing** – hold action, repeat interval, character alternatives and modifier gestures
+- **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
+- **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts and Lock Layout
 - **Appearance** – background theme, opacity, Alt Gr values and shifted values
 - **System** – KDE window rules
 
 The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in the tray menu.
+
+The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. When it is disabled the icon disappears immediately, **Start Minimized** is unavailable because there is no tray to restore the window from, and closing the window quits viboard instead of hiding it. The setting is stored as `tray_icon_enabled` in `settings.conf`.
 
 The **Show Alt Gr values** option displays the plain Alt Gr character in the lower right corner of each key. The **Shifted values** option displays the Shift character in the upper right corner and can be set to **All**, **Only non-letters** or **Off**. Without a character modifier held down the keys show these secondary hints; while Shift or Alt Gr is held, only the character that will actually be emitted is shown.
 
@@ -191,8 +193,9 @@ viboard saves its settings to `~/.config/viboard/settings.conf`. This configurat
 - Theme style
 - Text prediction enabled/disabled state
 - Gesture typing enabled/disabled state
-- Hold action mode, key repeat interval, alternatives enabled state, and modifier gesture actions
+- Key repeat state, hold priority, repeat interval, alternatives enabled state, modifier gesture actions and the modifier long-press delay
 - Alt Gr and shifted value display
+- Tray icon visibility
 - Start minimized enabled/disabled state
 - Keyboard layout
 - Opacity level
@@ -315,15 +318,14 @@ layout_lock = True
 
 ### Key Repeat
 
-The header has a repeat button next to the layout lock. It is the master switch for holding a key to repeat it. The repeat interval defaults to 100 ms and can be changed in **Settings** with the **Repeat Interval** field (20–500 ms). The interval field stays editable even when key repeat is switched off.
+The header repeat button next to the layout lock and the **Enable Key Repeat** checkbox in **Settings** are the master switch for holding a key to repeat it. The repeat interval defaults to 100 ms and can be changed in **Settings** with the **Repeat Interval** field (20–500 ms). The interval field stays editable even when key repeat is switched off.
 
-The **Hold action** selector in **Settings** controls what a long press does:
+The **Hold priority** selector in **Settings** controls what a long press does while key repeat is enabled:
 
 - **Alternatives first** – keys with alternatives open the alternatives popup; other keys repeat.
 - **Repeat first** – every repeatable key repeats, and alternatives are not shown.
-- **Repeat off** – no key repeat. Keys with alternatives still open the popup if alternatives are enabled.
 
-Turning the header repeat button off keeps the selected priority, so switching it back on restores the previous behaviour. The **Show alternatives on long press** checkbox disables character-alternative handling independently of the repeat mode. Modifier gestures are configured separately.
+When key repeat is switched off the priority is kept but has no effect: keys with alternatives still open the popup if alternatives are enabled, and other keys have no hold action. Switching repeat back on restores the selected priority. The **Show alternatives on long press** checkbox disables character-alternative handling independently of the repeat state. Modifier gestures are configured separately.
 
 When the alternatives popup opens, keep holding and drag onto a character to select it; releasing emits the selected character. If no character is selected, the key's normal character is emitted. Moving the pointer past the gesture threshold before the hold delay starts gesture typing instead of opening the popup. Once key repeat has started, movement no longer switches to gesture typing, which avoids emitting the same word twice.
 
@@ -338,6 +340,7 @@ alternatives_enabled = True
 modifier_single_action = oneshot
 modifier_double_action = panel
 modifier_long_action = locked
+modifier_long_press_delay_ms = 400
 ```
 
 ### Modifier Keys
@@ -356,7 +359,9 @@ Three gestures are configurable in **Settings → Modifier keys**:
 | Double click | Options panel | Restores the state before the first click, then applies its action |
 | Long press | Locked | Applies one key, lock, off or the options panel |
 
-The options panel is a pinned popover. It opens when the gesture finishes (on release) and stays open until you click an option or click elsewhere. It contains:
+The **Long-press delay** spin button under **Settings → Typing → Modifier keys** sets how long a modifier key must be held before its long-press action is triggered. The default is 400 ms and the value is stored as `modifier_long_press_delay_ms`. This threshold is independent of the character-alternatives and key-repeat delay used by regular keys.
+
+The options panel is a pinned popover. For a long press it opens as soon as the hold threshold is reached, while the key is still held. For a single or double click it opens on release. It stays open until you click an option or click elsewhere. It contains:
 
 - **Off**
 - **1 key**

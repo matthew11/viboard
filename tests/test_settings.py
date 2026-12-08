@@ -10,6 +10,7 @@ text_color = black
 style_variant = classic
 text_prediction_enabled = False
 start_minimized = True
+tray_icon_enabled = False
 gesture_enabled = False
 gesture_visual_feedback_enabled = False
 language = en
@@ -17,6 +18,7 @@ auto_layout = False
 layout_lock = True
 key_repeat_enabled = False
 key_repeat_interval_ms = 250
+lockscreen_height = 500
 hold_priority = repeat
 alternatives_enabled = False
 show_altgr_values = True
@@ -24,6 +26,7 @@ show_shifted_values = non_letters
 modifier_single_action = locked
 modifier_double_action = off
 modifier_long_action = panel
+modifier_long_press_delay_ms = 650
 width = 500
 height = 400
 pos_x = 11
@@ -38,12 +41,14 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.text_color == "black"
     assert keyboard.style_variant == "classic"
     assert keyboard.start_minimized is True
+    assert keyboard.tray_icon_enabled is False
     assert keyboard.text_prediction_enabled is False
     assert keyboard.language == "en"
     assert keyboard.auto_layout is False
     assert keyboard.layout_lock is True
     assert keyboard.key_repeat_enabled is False
     assert keyboard.key_repeat_interval_ms == 250
+    assert keyboard.lockscreen_height == 500
     assert keyboard.hold_priority == "repeat"
     assert keyboard.alternatives_enabled is False
     assert keyboard.show_altgr_values is True
@@ -51,6 +56,7 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.modifier_single_action == "locked"
     assert keyboard.modifier_double_action == "off"
     assert keyboard.modifier_long_action == "panel"
+    assert keyboard.modifier_long_press_delay_ms == 650
     assert (keyboard.pos_x, keyboard.pos_y) == (11, 22)
 
 
@@ -87,13 +93,16 @@ def test_malformed_boolean_does_not_crash(make_keyboard):
 def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard = make_keyboard(FULL_CONFIG)
     keyboard.layout_lock = False
+    keyboard.tray_icon_enabled = True
     keyboard.key_repeat_enabled = True
     keyboard.key_repeat_interval_ms = 50
+    keyboard.lockscreen_height = 420
     keyboard.hold_priority = "repeat"
     keyboard.alternatives_enabled = False
     keyboard.modifier_single_action = "locked"
     keyboard.modifier_double_action = "off"
     keyboard.modifier_long_action = "panel"
+    keyboard.modifier_long_press_delay_ms = 650
     keyboard.language = "hu"
     keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
     keyboard.save_settings()
@@ -102,8 +111,10 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     parser.read(isolated_home / "settings.conf")
 
     assert parser.getboolean("DEFAULT", "layout_lock") is False
+    assert parser.getboolean("DEFAULT", "tray_icon_enabled") is True
     assert parser.getboolean("DEFAULT", "key_repeat_enabled") is True
     assert parser.getint("DEFAULT", "key_repeat_interval_ms") == 50
+    assert parser.getint("DEFAULT", "lockscreen_height") == 420
     assert parser.get("DEFAULT", "hold_priority") == "repeat"
     assert parser.getboolean("DEFAULT", "alternatives_enabled") is False
     assert parser.getboolean("DEFAULT", "show_altgr_values") is True
@@ -111,6 +122,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert parser.get("DEFAULT", "modifier_single_action") == "locked"
     assert parser.get("DEFAULT", "modifier_double_action") == "off"
     assert parser.get("DEFAULT", "modifier_long_action") == "panel"
+    assert parser.getint("DEFAULT", "modifier_long_press_delay_ms") == 650
     assert parser.get("DEFAULT", "language") == "hu"
     assert parser.get("hu", "layout_portrait") == "hu"
     assert parser.get("hu", "layout_landscape") == "hu-full"
@@ -118,6 +130,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
 
 def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):
     keyboard = make_keyboard()
+    assert keyboard.tray_icon_enabled is True
     assert keyboard.key_repeat_enabled is True
     assert keyboard.key_repeat_interval_ms == 100
     assert keyboard.hold_priority == "alternatives"
@@ -127,6 +140,30 @@ def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):
     assert keyboard.modifier_single_action == "oneshot"
     assert keyboard.modifier_double_action == "panel"
     assert keyboard.modifier_long_action == "locked"
+    assert keyboard.modifier_long_press_delay_ms == 400
+
+
+def test_lockscreen_height_defaults_and_clamps(make_keyboard):
+    keyboard = make_keyboard()
+    assert keyboard.lockscreen_height == 370
+
+    too_small = make_keyboard(
+        "[DEFAULT]\nlockscreen_height = -20\nlanguage = en\nauto_layout = False\n"
+    )
+    assert too_small.lockscreen_height == 120
+
+    too_large = make_keyboard(
+        "[DEFAULT]\nlockscreen_height = 99999\nlanguage = en\nauto_layout = False\n"
+    )
+    assert too_large.lockscreen_height == 2000
+
+
+def test_malformed_lockscreen_height_falls_back(make_keyboard):
+    keyboard = make_keyboard(
+        "[DEFAULT]\nlockscreen_height = tall\n"
+        "language = en\nauto_layout = False\n"
+    )
+    assert keyboard.lockscreen_height == 370
 
 
 def test_invalid_shifted_values_mode_falls_back_to_off(make_keyboard):
@@ -185,6 +222,34 @@ def test_key_repeat_interval_is_clamped(make_keyboard):
     assert high.key_repeat_interval_ms == 500
 
 
+def test_modifier_long_press_delay_is_clamped(make_keyboard):
+    low = make_keyboard(
+        "[DEFAULT]\n"
+        "modifier_long_press_delay_ms = 5\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert low.modifier_long_press_delay_ms == 100
+
+    high = make_keyboard(
+        "[DEFAULT]\n"
+        "modifier_long_press_delay_ms = 99999\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert high.modifier_long_press_delay_ms == 2000
+
+
+def test_malformed_modifier_long_press_delay_falls_back(make_keyboard):
+    keyboard = make_keyboard(
+        "[DEFAULT]\n"
+        "modifier_long_press_delay_ms = slow\n"
+        "language = en\n"
+        "auto_layout = False\n"
+    )
+    assert keyboard.modifier_long_press_delay_ms == 400
+
+
 def test_invalid_layout_names_are_sanitised(make_keyboard):
     config = (
         "[DEFAULT]\n"
@@ -196,3 +261,80 @@ def test_invalid_layout_names_are_sanitised(make_keyboard):
     keyboard = make_keyboard(config)
     # Unknown keys are dropped, and no stray section is kept.
     assert "zz" not in keyboard.layout_preferences
+
+
+def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
+    normal = make_keyboard()
+    normal.bg_color = "10,20,30"
+    normal.text_color = "black"
+    normal.style_variant = "classic"
+    normal.show_shifted_values = "all"
+    normal.key_repeat_enabled = False
+    normal.key_repeat_interval_ms = 250
+    normal.lockscreen_height = 420
+    normal.hold_priority = "repeat"
+    normal.alternatives_enabled = False
+    normal.modifier_single_action = "locked"
+    normal.modifier_long_press_delay_ms = 700
+    normal.language = "hu"
+    normal.layout_preferences = {
+        "hu": {"portrait": "hu", "landscape": "hu-full"}
+    }
+
+    lockscreen = make_keyboard(
+        role="lockscreen",
+        keyboard_settings=normal.keyboard_settings,
+    )
+
+    assert lockscreen.keyboard_settings is normal.keyboard_settings
+    assert lockscreen.bg_color == "10,20,30"
+    assert lockscreen.text_color == "black"
+    assert lockscreen.style_variant == "classic"
+    assert lockscreen.show_shifted_values == "all"
+    assert lockscreen.key_repeat_enabled is False
+    assert lockscreen.key_repeat_interval_ms == 250
+    assert lockscreen.lockscreen_height == 420
+    assert lockscreen.hold_priority == "repeat"
+    assert lockscreen.alternatives_enabled is False
+    assert lockscreen.modifier_single_action == "locked"
+    assert lockscreen.modifier_long_press_delay_ms == 700
+    assert lockscreen.language == "hu"
+
+
+def test_lockscreen_overrides_do_not_touch_shared_settings(make_keyboard):
+    normal = make_keyboard()
+    normal.opacity = "0.55"
+    normal.text_prediction_enabled = True
+    normal.gesture_enabled = True
+    normal.gesture_visual_feedback_enabled = True
+
+    lockscreen = make_keyboard(
+        role="lockscreen",
+        keyboard_settings=normal.keyboard_settings,
+    )
+
+    assert lockscreen.opacity == "1.00"
+    assert lockscreen.text_prediction_enabled is False
+    assert lockscreen.gesture_enabled is False
+    assert lockscreen.gesture_visual_feedback_enabled is False
+
+    # The lock-screen overrides must stay local to that window.
+    assert normal.opacity == "0.55"
+    assert normal.text_prediction_enabled is True
+    assert normal.gesture_enabled is True
+    assert normal.gesture_visual_feedback_enabled is True
+
+
+def test_lockscreen_refreshes_layout_after_shared_language_change(make_keyboard):
+    normal = make_keyboard()
+    lockscreen = make_keyboard(
+        role="lockscreen",
+        keyboard_settings=normal.keyboard_settings,
+    )
+    assert lockscreen.language == "en"
+
+    normal.apply_language("hu")
+    lockscreen.refresh_settings_ui()
+
+    assert lockscreen.language == "hu"
+    assert lockscreen.keyboard_layout == normal.keyboard_layout

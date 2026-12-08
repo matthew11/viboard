@@ -1,7 +1,8 @@
 """Tests for long-press alternatives and the compact Hungarian layout."""
 
 from viboard import window as window_module
-from viboard.gtk import Gtk
+
+from helpers import pump
 
 
 class FakeEvent:
@@ -15,6 +16,10 @@ class FakeEvent:
 class RecordingBackend:
     def __init__(self):
         self.events = []
+        self.key_map = {}
+
+    def set_key_map(self, key_map):
+        self.key_map = key_map
 
     def emit_key(self, key_event, modifiers=None):
         self.events.append((key_event, dict(modifiers or {})))
@@ -56,11 +61,6 @@ class FakeGestureController:
 
     def clear_committed_text(self):
         pass
-
-
-def pump():
-    while Gtk.events_pending():
-        Gtk.main_iteration()
 
 
 def patch_timers(monkeypatch):
@@ -245,9 +245,12 @@ def test_auto_alternatives_can_use_layout_altgr_fields(keyboard, monkeypatch):
 
 
 def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
     patch_timers(monkeypatch)
     keyboard.show_all()
+    pump()
+    # Mapping the window re-applies the orientation default, so switch the
+    # layout afterwards to keep the compact alternative set under test.
+    keyboard.set_keyboard_layout("hu-compact")
     pump()
 
     press(keyboard, "O")
@@ -269,9 +272,10 @@ def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
 
 
 def test_alternative_popup_cells_refresh_with_key_size(keyboard, monkeypatch):
-    keyboard.set_keyboard_layout("hu-compact")
     patch_timers(monkeypatch)
     keyboard.show_all()
+    pump()
+    keyboard.set_keyboard_layout("hu-compact")
     pump()
 
     press(keyboard, "O")
@@ -291,8 +295,6 @@ def test_alternative_popup_cells_refresh_with_key_size(keyboard, monkeypatch):
 def test_grid_resize_refreshes_alternatives_popup(keyboard, monkeypatch):
     keyboard.set_keyboard_layout("hu-compact")
     patch_timers(monkeypatch)
-    keyboard.show_all()
-    pump()
 
     press(keyboard, "O")
     keyboard.show_alternatives_for_press("O")
@@ -464,7 +466,7 @@ def test_repeat_off_still_allows_alternatives(keyboard, monkeypatch):
     backend = RecordingBackend()
     keyboard.backend = backend
     patch_timers(monkeypatch)
-    keyboard.set_hold_mode("off")
+    keyboard.set_key_repeat_enabled(False)
     keyboard.key_alternatives = {
         "O": keyboard.get_key_alternatives("O"),
     }
@@ -564,3 +566,11 @@ def test_layout_change_closes_the_alternatives_popup(keyboard, monkeypatch):
 
     assert keyboard._press_state is None
     assert popup.grid.get_visible() is False
+
+
+def test_alternatives_popup_stays_hidden_when_window_is_shown(keyboard):
+    keyboard.show_all()
+    pump()
+
+    assert keyboard.alternatives_popup is not None
+    assert not keyboard.alternatives_popup.grid.get_visible()
