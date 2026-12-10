@@ -15,6 +15,8 @@ gesture_enabled = False
 gesture_visual_feedback_enabled = False
 language = en
 auto_layout = False
+auto_show_on_focus = False
+auto_hide_enabled = False
 layout_lock = True
 key_repeat_enabled = False
 key_repeat_interval_ms = 250
@@ -45,6 +47,8 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.suggestions_ui.text_prediction_enabled is False
     assert keyboard.language == "en"
     assert keyboard.auto_layout is False
+    assert keyboard.auto_show_on_focus is False
+    assert keyboard.auto_hide_enabled is False
     assert keyboard.layout_lock is True
     assert keyboard.key_repeat_enabled is False
     assert keyboard.key_repeat_interval_ms == 250
@@ -90,6 +94,11 @@ def test_malformed_boolean_does_not_crash(make_keyboard):
     assert isinstance(keyboard.input.gesture_enabled, bool)
 
 
+def test_malformed_auto_hide_enabled_falls_back_to_enabled(make_keyboard):
+    keyboard = make_keyboard("[DEFAULT]\nauto_hide_enabled = sometimes\n")
+    assert keyboard.auto_hide_enabled is True
+
+
 def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard = make_keyboard(FULL_CONFIG)
     keyboard.layout_lock = False
@@ -104,6 +113,8 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard.modifier_long_action = "panel"
     keyboard.modifier_long_press_delay_ms = 650
     keyboard.language = "hu"
+    keyboard.auto_show_on_focus = True
+    keyboard.auto_hide_enabled = False
     keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
     keyboard.settings_io.save_settings()
 
@@ -124,6 +135,8 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert parser.get("DEFAULT", "modifier_long_action") == "panel"
     assert parser.getint("DEFAULT", "modifier_long_press_delay_ms") == 650
     assert parser.get("DEFAULT", "language") == "hu"
+    assert parser.getboolean("DEFAULT", "auto_show_on_focus") is True
+    assert parser.getboolean("DEFAULT", "auto_hide_enabled") is False
     assert parser.get("hu", "layout_portrait") == "hu"
     assert parser.get("hu", "layout_landscape") == "hu-full"
 
@@ -141,6 +154,8 @@ def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):
     assert keyboard.modifier_double_action == "panel"
     assert keyboard.modifier_long_action == "locked"
     assert keyboard.modifier_long_press_delay_ms == 400
+    assert keyboard.auto_show_on_focus is True
+    assert keyboard.auto_hide_enabled is True
 
 
 def test_lockscreen_height_defaults_and_clamps(make_keyboard):

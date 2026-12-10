@@ -28,6 +28,9 @@ class KeyboardHost(Protocol):
     layouts: Any
     grid_ui: Any
     input: Any
+    dictionaries: Any
+    warning_banner: Any
+    dictionary_warning: Any
 
     # GTK window / lifecycle methods used by controllers.
     def get_application(self) -> Any: ...

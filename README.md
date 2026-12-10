@@ -34,7 +34,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
 - **Compact interface**: Headerbar with minimal controls to save screen space
-- **Optional tray icon**: Keeps viboard running in the background and lets you quickly reopen it; the icon can be hidden in Settings
+- **Optional tray icon**: Adds quick show/hide access while viboard keeps running in the background; the icon can be hidden in Settings without changing the window-close behavior
 - **uinput input backend**: Injects keys through Linux `uinput`
 - **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM)
 
@@ -60,7 +60,7 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-uinput gir1.
 ```
 Optional for word suggestions:
 ```bash
-sudo apt install hunspell-en-us
+sudo apt install hunspell-en-us   # or the dictionary of your language, e.g. hunspell-hu
 ```
 
 **For Fedora-based distributions:**
@@ -69,7 +69,7 @@ sudo dnf install python3-gobject python3-cairo gtk3 python3-uinput python3-setup
 ```
 Optional for word suggestions:
 ```bash
-sudo dnf install hunspell-en-US
+sudo dnf install hunspell-en-US   # or the dictionary of your language, e.g. hunspell-hu
 ```
 
 In Fedora KDE, you will also have to create a symlink for qdbus
@@ -83,8 +83,12 @@ sudo pacman -S python-gobject gtk3 python-uinput python-cairo libayatana-appindi
 ```
 Optional for word suggestions:
 ```bash
-sudo pacman -S hunspell-en_us
+sudo pacman -S hunspell-en_us     # or the dictionary of your language, e.g. hunspell-hu
 ```
+
+Word suggestions use the Hunspell dictionary of the selected keyboard language. The dictionary is chosen from the language metadata codes (for example `hu_HU`), so install the dictionary package for every language you type with. Viboard keeps the current and the previous language's word list in memory, so switching back and forth between two languages is instant. The dictionary is loaded after the keyboard window is on screen, with a spinner in the suggestion strip while it loads.
+
+If a language has no installed dictionary, Viboard hides the suggestion strip and shows a warning banner with an install hint; swipe typing cannot decode words for that language either. The warning can be dismissed for the current run. After installing the package, reselect the language (which retries the load) or restart Viboard.
 
 ### 2. Prepare uinput (required)
 
@@ -133,10 +137,23 @@ sudo meson compile -C builddir uninstall-local
 After installation, open **System Settings**, search for **Virtual Keyboard**, and select **Viboard**.
 
 The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets viboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes viboard completely so KWin can launch it again from the lock screen. The lock-screen keyboard height is independent of the normal window size and can be set under **Settings → System → Lock screen height** (370 px by default).
- Closing it also clears KWin's OSK active state and destroys both viboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked.
+ Closing it also clears KWin's OSK state (`active` and `enabled`) and destroys both viboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked. The update is sent and flushed to D-Bus without waiting for KWin's reply on every exit path (tray **Quit**, the header menu **Quit**, `Ctrl+C`/`SIGTERM`, and the lock-screen ✕), so Plasma does not keep the virtual keyboard toggled on after viboard has exited and does not freeze while viboard shuts down.
  Log out and back in after installing/updating the desktop entry. This does not apply to the SDDM login screen.
 
 On Plasma 6.6, viboard also asks KWin to activate the virtual keyboard when the screen locks. If the mouse-driven lock screen keyboard button still does not show the keyboard, set `KWIN_IM_SHOW_ALWAYS=1` in the KWin session environment and restart Plasma. Restart any already running viboard instance after updating, so the lock screen monitor is active.
+
+### Automatic show and hide on text focus
+
+On KDE Plasma, viboard can follow KWin's virtual-keyboard focus signal: it shows the keyboard when a text field gets focus and can hide it again when focus leaves. Both behaviours are configured under **Settings → General**:
+
+- **Show automatically when a text field is focused** is on by default. It requires KDE Plasma and the KWin virtual keyboard to be enabled (Viboard selected as the on-screen keyboard), and viboard must already be running in the background.
+- **Hide automatically** is a checkbox, enabled by default. It hides the keyboard whenever KWin reports that text input focus was lost: clicking outside a text field, switching to another window, or using the Plasma **On-Screen Keyboard** applet's hide button. Dropdowns, menus and dialogs opened from Viboard itself are ignored, so using the keyboard's own controls does not hide it.
+
+The focus detection uses KWin's `org.kde.kwin.VirtualKeyboard` D-Bus state and works for mouse clicks as well as touch. Applications that do not use the Wayland text-input protocol may not trigger it; use the tray **Show** action in that case. If viboard has been quit, it sets KWin's virtual keyboard back to disabled, so the next launch needs the virtual keyboard enabled again in System Settings.
+
+The popup detection is generic: every `GtkMenu`/combo popup and dialog counts, so new dropdowns need no extra wiring.
+
+Viboard also exposes a minimal transparent `zwp_input_panel_v1` overlay surface on KDE Wayland. This makes Plasma's **On-Screen Keyboard** applet switch to its hide state while the keyboard is visible and lets the applet hide Viboard. Because the applet sends the same `active=false` state as a normal focus loss, its hide button follows the **Hide automatically** checkbox. The development launcher preserves KWin's input-method socket for this; rerun `scripts/install-dev-desktop.sh` after updating an existing development setup. A manually launched build outside KWin cannot use the input-panel role and simply keeps the normal tray behaviour.
 
 ### Development desktop entry
 
@@ -184,7 +201,18 @@ The Settings dialog is organized into five tabs:
 
 The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in the tray menu.
 
-The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. When it is disabled the icon disappears immediately, **Start Minimized** is unavailable because there is no tray to restore the window from, and closing the window quits viboard instead of hiding it. The setting is stored as `tray_icon_enabled` in `settings.conf`.
+The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.conf`.
+
+**Start Minimized** is independent of the tray icon. A minimized start hides the window; without a tray icon, relaunching Viboard or `viboard --toggle` shows it again.
+
+### Application lifecycle
+
+- Closing the normal window only hides it; viboard keeps running in the background.
+- The process exits only through an explicit **Quit** action (header menu, tray menu, or Settings → Quit) or a termination signal (`SIGINT`, `SIGTERM`, `SIGHUP`).
+- The lock-screen ✕ is an explicit exception: it closes viboard completely so KWin can launch it again from the lock screen.
+- Closing the window and toggling the tray icon are independent: hiding the tray icon does not make window close quit the application.
+- `viboard --toggle` shows or hides a running instance.
+- `viboard --enable-tray` re-enables the tray icon as a failsafe if it was disabled. Run `viboard --help` for the command-line summary.
 
 The **Show Alt Gr values** option displays the plain Alt Gr character in the lower right corner of each key. The **Shifted values** option displays the Shift character in the upper right corner and can be set to **All**, **Only non-letters** or **Off**. Without a character modifier held down the keys show these secondary hints; while Shift or Alt Gr is held, only the character that will actually be emitted is shown.
 
@@ -208,6 +236,8 @@ You can manually edit this file or use the built-in interface controls to custom
 ### Docked panel mode
 
 On KDE Plasma Wayland, **Settings → System → Window placement** can dock viboard to the top or bottom edge. Docked mode uses the Wayland layer-shell protocol and an exclusive zone, so maximized windows do not cover the keyboard and the workspace shrinks by the keyboard height, similarly to a Plasma panel. Hiding the window through the tray icon or `viboard --toggle` releases the reserved space again.
+
+In floating mode the installed KWin window rule remembers the window position, so hiding and showing the keyboard does not move it back to the centre. KWin 6.1–6.6 only keeps the remembered value for the running session; Plasma 6.7 persists it across restarts. Existing installations need the **Restore KWin rule** button in Settings once to add the new rule attribute.
 
 - **Docked height** is always editable, including while the window is floating. It sets the panel height in pixels.
 - **Docked monitor** supports three policies:

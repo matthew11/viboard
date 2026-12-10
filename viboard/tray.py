@@ -9,6 +9,7 @@ from .constants import (
     APP_ID,
     VERSION,
 )
+from .environment import is_kde_environment
 from .gtk import (
     APPINDICATOR_AVAILABLE,
     APPINDICATOR_BACKEND,
@@ -435,12 +436,26 @@ class TrayController(ControllerBase):
                     self.host.settings_ui.settings_tray_icon_check.set_active(
                         self.host.tray_icon_enabled
                     )
-            if self.host.settings_ui.settings_start_minimized_check is not None:
-                self.host.settings_ui.settings_start_minimized_check.set_sensitive(
-                    self.host.tray_icon_enabled
-                )
         finally:
             self._syncing_tray_icon_controls = False
+
+    def show_tray_disabled_hint(self):
+        parent = self.host.settings_ui.settings_dialog
+        dialog = Gtk.MessageDialog(
+            transient_for=parent,
+            modal=True,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text="Tray icon disabled",
+        )
+        dialog.format_secondary_text(
+            "Viboard keeps running when you close its window. To show it "
+            "again, launch Viboard or run `viboard --toggle`. You can also "
+            "enable \"Show automatically when a text field is focused\" to "
+            "bring it back by tapping a text field."
+        )
+        dialog.run()
+        dialog.destroy()
 
     def set_tray_icon_enabled(self, enabled, sync_controls=True):
         if self.host.lockscreen_mode:
@@ -457,6 +472,15 @@ class TrayController(ControllerBase):
         if sync_controls:
             self.sync_tray_icon_controls()
         self.host.settings_io.save_settings()
+        if (
+            not enabled
+            and not self.host.get_visible()
+            and (
+                not self.host.auto_show_on_focus
+                or not is_kde_environment()
+            )
+        ):
+            self.show_tray_disabled_hint()
 
     def on_settings_tray_icon_toggled(self, widget):
         if self._syncing_tray_icon_controls:

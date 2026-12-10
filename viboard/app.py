@@ -1,8 +1,16 @@
+import signal
 import sys
 
+from .auto_show import AutoShowController
 from .constants import APP_DISPLAY_NAME, APP_ID
-from .environment import install_kwin_rule_if_needed, is_gnome_environment
+from .dictionaries import DictionaryService
+from .environment import (
+    install_kwin_rule_if_needed,
+    is_gnome_environment,
+    is_kde_environment,
+)
 from .gtk import Gio, GLib, Gtk
+from .plasma_input_panel import PlasmaInputPanel
 from .plasma_overlay import PlasmaLockscreenOverlay
 from .window import VirtualKeyboard
 
@@ -10,8 +18,9 @@ from .window import VirtualKeyboard
 USAGE = f"""Usage: viboard [OPTION]
 
 Options:
-  --toggle    Toggle the {APP_DISPLAY_NAME} window show/hide status
-  --help      Show this help message
+  --toggle        Toggle the {APP_DISPLAY_NAME} window show/hide status
+  --enable-tray   Enable the system tray icon (failsafe)
+  --help          Show this help message
 
 Bug reporting is not available yet: Viboard has no public issue tracker.
 """
@@ -32,6 +41,7 @@ class ViboardApplication(Gtk.Application):
         self.window = None
         self.lockscreen_window = None
         self.plasma_overlay = None
+        self.plasma_input_panel = None
         self.panel_backend = None
         self._recreating_window = False
         self._screen_locked = False
@@ -45,12 +55,22 @@ class ViboardApplication(Gtk.Application):
         self._language_signals_active = False
         self._gnome_settings = None
         self._gnome_settings_signal_id = None
+        self._osk_state_cleared = False
+        self._startup_active_guard_until = 0
+        self.auto_show = AutoShowController(self)
+        self.dictionaries = DictionaryService()
+
+    @property
+    def screen_locked(self):
+        return self._screen_locked
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
         GLib.set_prgname(APP_ID)
         GLib.set_application_name(APP_DISPLAY_NAME)
+        self._install_unix_signal_handlers()
         self.plasma_overlay = PlasmaLockscreenOverlay.detect()
+        self.plasma_input_panel = PlasmaInputPanel.detect()
         close_action = Gio.SimpleAction.new("close-lockscreen", None)
         close_action.connect("activate", lambda *_: self.on_lockscreen_close())
         self.add_action(close_action)
@@ -62,6 +82,24 @@ class ViboardApplication(Gtk.Application):
                 2000, self._poll_language, None
             )
 
+    def _install_unix_signal_handlers(self):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            try:
+                GLib.unix_signal_add(
+                    GLib.PRIORITY_DEFAULT,
+                    signum,
+                    self._on_unix_signal,
+                    None,
+                )
+            except (AttributeError, TypeError, GLib.Error):
+                continue
+
+    def _on_unix_signal(self, _user_data=None):
+        # Turn termination signals into a regular quit so do_shutdown() can
+        # clear the KWin virtual-keyboard state before the process exits.
+        self.quit()
+        return GLib.SOURCE_REMOVE
+
     def _poll_language(self, _user_data=None):
         if self.window is None:
             return True
@@ -70,6 +108,17 @@ class ViboardApplication(Gtk.Application):
         return True
 
     def do_shutdown(self):
+        self.auto_show.cancel()
+        self.auto_show.set_window_visible(False)
+        self.dictionaries.dispose()
+        if self.plasma_input_panel is not None:
+            self.plasma_input_panel.destroy()
+            self.plasma_input_panel = None
+        # Send the state update before the connection is torn down with the
+        # process. It is flushed, but deliberately not awaited: KWin replies
+        # only after it has terminated this very process when disabling the
+        # input method.
+        self.clear_osk_state_sync()
         connection = self._dbus_connection
         if connection is not None:
             if self._screensaver_signal_id is not None:
@@ -117,10 +166,19 @@ class ViboardApplication(Gtk.Application):
             locked = bool(result.unpack()[0])
             self.set_screen_locked(locked)
             if not locked:
-                self.deactivate_osk()
+                # Do not arm the ignore window here: a focus signal that
+                # arrives right after startup should still be able to show
+                # the keyboard automatically.
+                self._startup_active_guard_until = (
+                    GLib.get_monotonic_time() + 1_000_000
+                )
+                self.deactivate_osk(ignore=False)
         except GLib.Error:
             self.set_screen_locked(False)
-            self.deactivate_osk()
+            self._startup_active_guard_until = (
+                GLib.get_monotonic_time() + 1_000_000
+            )
+            self.deactivate_osk(ignore=False)
 
         try:
             self._screensaver_signal_id = connection.signal_subscribe(
@@ -227,12 +285,18 @@ class ViboardApplication(Gtk.Application):
     def on_kwin_virtual_keyboard_active_changed(
         self, connection, sender, path, interface, signal, parameters, user_data
     ):
-        if not self._screen_locked or self._ignoring_kwin_active():
+        if self._ignoring_kwin_active():
             return
         values = parameters.unpack()
         if values:
-            if bool(values[0]):
-                self.show_lockscreen_overlay()
+            self._apply_kwin_active(bool(values[0]))
+            return
+        # KWin 6.6 emits activeChanged without a payload.
+        self._query_kwin_active(self.on_kwin_active_property)
+
+    def _query_kwin_active(self, callback):
+        connection = self._dbus_connection
+        if connection is None:
             return
         connection.call(
             KWIN_NAME,
@@ -244,18 +308,87 @@ class ViboardApplication(Gtk.Application):
             Gio.DBusCallFlags.NONE,
             1000,
             None,
-            self.on_kwin_active_property,
+            callback,
             None,
         )
 
     def on_kwin_active_property(self, connection, result, user_data):
+        active = self._read_kwin_active_result(connection, result)
+        if active is None:
+            return
+        self._apply_kwin_active(active)
+
+    def _read_kwin_active_result(self, connection, result):
         try:
             value = connection.call_finish(result).unpack()[0]
-            active = bool(value.unpack())
         except (GLib.Error, ValueError, IndexError, AttributeError):
+            return None
+        # PyGObject unwraps a nested variant to its plain value when the
+        # reply is unpacked, but older bindings may hand back a GLib.Variant.
+        if isinstance(value, GLib.Variant):
+            return bool(value.unpack())
+        return bool(value)
+
+    def _apply_kwin_active(self, active):
+        if self._ignoring_kwin_active():
             return
-        if active and self._screen_locked and not self._ignoring_kwin_active():
-            self.show_lockscreen_overlay()
+        if self._screen_locked:
+            if active:
+                self.show_lockscreen_overlay()
+            return
+        if (
+            not active
+            and GLib.get_monotonic_time() < self._startup_active_guard_until
+        ):
+            return
+        self.auto_show.handle_active(active)
+
+    def refresh_auto_show(self):
+        """Re-check KWin's focus state after startup or a setting change."""
+        self.auto_show.cancel()
+        if self._screen_locked:
+            return
+        self._query_kwin_active(self.on_refresh_auto_show_property)
+
+    def on_refresh_auto_show_property(self, connection, result, user_data):
+        if self._ignoring_kwin_active():
+            return
+        active = self._read_kwin_active_result(connection, result)
+        if active:
+            self.auto_show.handle_active(True)
+
+    def _on_normal_window_shown(self, window):
+        if not self.auto_show.applying:
+            self.auto_show.cancel_hide()
+
+    def _on_normal_window_hidden(self, window):
+        if not self.auto_show.applying:
+            self.auto_show.cancel_show()
+
+    def _on_normal_window_mapped(self, window, event):
+        self.auto_show.set_window_visible(True)
+        if self.plasma_input_panel is not None:
+            self.plasma_input_panel.show()
+            self._sync_osk_active_for_visibility(True)
+        return False
+
+    def _on_normal_window_unmapped(self, window, event):
+        self.auto_show.set_window_visible(False)
+        if self.plasma_input_panel is not None:
+            self.plasma_input_panel.hide()
+            self._sync_osk_active_for_visibility(False)
+        return False
+
+    def _sync_osk_active_for_visibility(self, visible):
+        """Keep KWin's active state in sync with the visible keyboard.
+
+        The Plasma applet hides the keyboard by setting ``active=false``.  If
+        the keyboard was visible while no text field was focused, active was
+        already false and the click would otherwise be a no-op.
+        """
+        if self.plasma_input_panel is None:
+            return
+        self.set_osk_property("active", bool(visible), ignore=False)
 
     def _ignoring_kwin_active(self):
         return GLib.get_monotonic_time() < self._ignore_kwin_active_until
@@ -274,6 +407,9 @@ class ViboardApplication(Gtk.Application):
 
         self._screen_locked = locked
         if locked:
+            self.auto_show.cancel()
+            if self.plasma_input_panel is not None:
+                self.plasma_input_panel.hide()
             if self.window is not None:
                 self._normal_visibility_before_lock = self.window.get_visible()
             else:
@@ -285,9 +421,13 @@ class ViboardApplication(Gtk.Application):
         self.deactivate_osk()
         if self.window is not None:
             if self._normal_visibility_before_lock and not self.window.get_visible():
-                self.show_normal_window()
+                self.show_normal_window(force=True)
             elif not self._normal_visibility_before_lock and self.window.get_visible():
                 self.window.hide()
+            if self.plasma_input_panel is not None and self.window.get_visible():
+                self.plasma_input_panel.show()
+                self._sync_osk_active_for_visibility(True)
+        self.refresh_auto_show()
 
     def build_normal_window(self, backend=None, keyboard_settings=None):
         window = VirtualKeyboard(
@@ -296,12 +436,17 @@ class ViboardApplication(Gtk.Application):
             backend=backend,
             keyboard_settings=keyboard_settings,
             panel_backend=self.panel_backend,
+            dictionaries=self.dictionaries,
         )
         window.connect(
             "destroy", lambda w: w.settings_io.save_settings()
         )
         window.connect("destroy", self.on_window_destroy)
         window.connect("configure-event", window.on_resize)
+        window.connect("show", self._on_normal_window_shown)
+        window.connect("hide", self._on_normal_window_hidden)
+        window.connect("map-event", self._on_normal_window_mapped)
+        window.connect("unmap-event", self._on_normal_window_unmapped)
         if self.panel_backend is None:
             self.panel_backend = window.panel_mode.panel_backend
         return window
@@ -324,17 +469,27 @@ class ViboardApplication(Gtk.Application):
         self.show_normal_window()
         return window
 
-    def show_normal_window(self):
+    def show_normal_window(self, force=False):
         if self._screen_locked:
             return
         window = self.get_or_create_normal_window()
+        if window.panel_mode.is_docked:
+            window.panel_mode.apply_dock_monitor_policy()
         window.show_all()
         if not window.panel_mode.is_docked:
             window.present()
         window.panel_mode.request_keep_above()
-        if window.start_minimized and window.tray.tray_icon is not None:
+        if not force and window.start_minimized:
             window.hide()
             window.panel_mode.update_active_tracking(False)
+        window.tray.update_tray_menu()
+
+    def hide_normal_window_for_focus(self):
+        window = self.window
+        if window is None:
+            return
+        window.hide()
+        window.panel_mode.update_active_tracking(False)
         window.tray.update_tray_menu()
 
     def rebuild_normal_window(self):
@@ -374,10 +529,11 @@ class ViboardApplication(Gtk.Application):
         window.panel_mode._active_tracking_started = False
         window.panel_mode.update_active_tracking()
         if was_visible and not self._screen_locked:
-            self.show_normal_window()
+            self.show_normal_window(force=True)
         else:
             window.hide()
         window.tray.update_tray_menu()
+        self.refresh_auto_show()
 
     def show_lockscreen_overlay(self):
         if not self._screen_locked:
@@ -391,6 +547,7 @@ class ViboardApplication(Gtk.Application):
                 plasma_overlay=self.plasma_overlay,
                 on_lockscreen_close=self.on_lockscreen_close,
                 keyboard_settings=state_window.keyboard_settings,
+                dictionaries=self.dictionaries,
             )
             self.lockscreen_window.connect(
                 "destroy", self.on_lockscreen_window_destroy
@@ -424,7 +581,7 @@ class ViboardApplication(Gtk.Application):
             lockscreen_window.destroy()
         if self.window is not None:
             self.window.destroy()
-        self.disable_osk()
+        self.clear_osk_state_sync()
         self.quit()
         return False
 
@@ -432,11 +589,64 @@ class ViboardApplication(Gtk.Application):
         if self.lockscreen_window is window:
             self.lockscreen_window = None
 
-    def set_osk_property(self, name, value):
+    def _send_osk_property(self, name, value):
+        connection = self._dbus_connection
+        if connection is None or not is_kde_environment():
+            return False
+        message = Gio.DBusMessage.new_method_call(
+            KWIN_NAME,
+            KWIN_VIRTUAL_KEYBOARD_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Set",
+        )
+        message.set_body(
+            GLib.Variant(
+                "(ssv)",
+                (
+                    KWIN_VIRTUAL_KEYBOARD_INTERFACE,
+                    name,
+                    GLib.Variant("b", value),
+                ),
+            )
+        )
+        try:
+            connection.send_message(message, Gio.DBusSendMessageFlags.NONE)
+            return True
+        except GLib.Error:
+            return False
+
+    def clear_osk_state_sync(self):
+        """Tell KWin that the on-screen keyboard is no longer active.
+
+        Both ``active`` and ``enabled`` are cleared: leaving ``enabled`` set
+        makes Plasma keep the input method toggled on, so the keyboard cannot
+        be summoned again without first disabling it.
+
+        The messages are only sent and flushed to the socket, never awaited.
+        A synchronous call would deadlock: KWin handles ``enabled=false`` by
+        terminating the viboard input-method process and waits for it to exit
+        before it replies, while viboard would be waiting for that reply.
+        """
+        if self._osk_state_cleared:
+            return
+        connection = self._dbus_connection
+        if connection is None or not is_kde_environment():
+            return
+        sent = self._send_osk_property("active", False)
+        sent = self._send_osk_property("enabled", False) or sent
+        if not sent:
+            return
+        try:
+            connection.flush_sync(None)
+        except GLib.Error:
+            return
+        self._osk_state_cleared = True
+
+    def set_osk_property(self, name, value, ignore=True):
         connection = self._dbus_connection
         if connection is None:
             return
-        if name == "active" and not value:
+        if ignore and name == "active" and not value:
             self._ignore_kwin_active_for(2_000_000)
         connection.call(
             KWIN_NAME,
@@ -465,12 +675,8 @@ class ViboardApplication(Gtk.Application):
         except GLib.Error:
             pass
 
-    def deactivate_osk(self):
-        self.set_osk_property("active", False)
-
-    def disable_osk(self):
-        self.set_osk_property("active", False)
-        self.set_osk_property("enabled", False)
+    def deactivate_osk(self, ignore=True):
+        self.set_osk_property("active", False, ignore=ignore)
 
     def force_activate_osk(self):
         connection = self._dbus_connection
@@ -498,7 +704,13 @@ class ViboardApplication(Gtk.Application):
             pass
 
     def do_activate(self):
-        self.ensure_window()
+        # The first activation honors "Start Minimized"; activating an
+        # already-running instance is an explicit request to show the window.
+        if self.window is None:
+            self.ensure_window()
+        else:
+            self.show_normal_window(force=True)
+        self.refresh_auto_show()
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()[1:]
@@ -513,6 +725,15 @@ class ViboardApplication(Gtk.Application):
                 self.window.tray.toggle_visibility()
             return 0
 
+        if args == ["--enable-tray"]:
+            window = self.get_or_create_normal_window()
+            if not window.tray_icon_enabled:
+                window.tray.set_tray_icon_enabled(True)
+            elif window.tray.tray_icon is None:
+                window.tray.create_tray_icon()
+            window.tray.update_tray_menu()
+            return 0
+
         if not args:
             self.activate()
             return 0
@@ -525,10 +746,17 @@ class ViboardApplication(Gtk.Application):
             self.window = None
         if self._recreating_window:
             return
+        self.auto_show.cancel()
+        self.auto_show.set_window_visible(False)
         self.quit()
 
 
 def main(argv=None):
     install_kwin_rule_if_needed()
     app = ViboardApplication()
-    return app.run(argv or sys.argv)
+    try:
+        return app.run(argv or sys.argv)
+    finally:
+        # Safety net for exits that bypass Gtk.Application's shutdown (for
+        # example an unhandled exception or KeyboardInterrupt in the loop).
+        app.clear_osk_state_sync()

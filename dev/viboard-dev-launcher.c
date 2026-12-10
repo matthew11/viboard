@@ -13,6 +13,14 @@
 
 int main(int argc, char **argv)
 {
+    /* GTK must connect to the normal session display, but the
+     * zwp_input_panel_v1 global is only exposed on KWin's input-method
+     * connection.  Preserve that socket for the input-panel visibility
+     * proxy before hiding it from GTK. */
+    const char *wayland_socket = getenv("WAYLAND_SOCKET");
+    if (wayland_socket != NULL && wayland_socket[0] != '\0') {
+        setenv("VIBOARD_IM_SOCKET_FD", wayland_socket, 1);
+    }
     unsetenv("WAYLAND_SOCKET");
     setenv("VIBOARD_APP_ID", VIBOARD_DEV_APP_ID, 1);
 

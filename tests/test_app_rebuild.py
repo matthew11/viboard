@@ -63,6 +63,7 @@ def test_rebuild_builds_replacement_before_destroying_old_window():
     app.build_normal_window = lambda **kwargs: (
         events.append("build") or new
     )
+    app.refresh_auto_show = lambda: events.append("refresh_auto_show")
 
     ViboardApplication.rebuild_normal_window(app)
 

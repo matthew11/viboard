@@ -29,6 +29,13 @@ class GestureDecoder:
         self.words_by_start_end = {}
         self.word_route_cache = {}
 
+    def set_suggestion_engine(self, suggestion_engine):
+        """Use the dictionary of the newly selected language."""
+        self.suggestion_engine = suggestion_engine
+        self._indexed_words = None
+        self.words_by_start_end = {}
+        self.word_route_cache = {}
+
     def get_suggestions(
         self,
         path_points,
@@ -37,6 +44,8 @@ class GestureDecoder:
         observed_route=None,
         limit=SUGGESTION_LIMIT,
     ):
+        if self.suggestion_engine is None:
+            return []
         self.suggestion_engine.ensure_loaded()
         self.ensure_index()
         words = self.suggestion_engine.words
@@ -376,7 +385,7 @@ class GestureTypingController:
     def can_start_gesture(self, key_event):
         if key_event_to_gesture_char(key_event) is None:
             return False
-        if self.keyboard.has_active_command_modifier():
+        if self.keyboard.suggestions_ui.has_active_command_modifier():
             return False
         return True
 
@@ -535,14 +544,14 @@ class GestureTypingController:
     def finish_gesture(self, fallback_key_event):
         active_gesture = self.active_gesture
         self.active_gesture = None
-        self.keyboard.stop_key_repeat()
+        self.keyboard.input.stop_key_repeat()
 
         if active_gesture is None:
             return
 
         self.show_gesture_feedback(active_gesture["points"], immediate=True)
         if not self.should_commit_gesture_from_state(active_gesture):
-            self.keyboard.emit_key(fallback_key_event)
+            self.keyboard.input.emit_key(fallback_key_event)
             self.schedule_gesture_feedback_clear()
             return
 
@@ -554,7 +563,7 @@ class GestureTypingController:
             limit=SUGGESTION_LIMIT,
         )
         if not suggestions:
-            self.keyboard.emit_key(fallback_key_event)
+            self.keyboard.input.emit_key(fallback_key_event)
             self.schedule_gesture_feedback_clear()
             return
 
@@ -564,13 +573,13 @@ class GestureTypingController:
         if self.auto_space_pending:
             text_to_emit = f" {committed_text}"
 
-        self.keyboard.emit_text(text_to_emit)
+        self.keyboard.input.emit_text(text_to_emit)
         self.keyboard.suggestions_ui.current_word = committed_text
         self.keyboard.suggestions_ui.suggestion_override = formatted_suggestions
         self.gesture_committed_text = committed_text
         self.auto_space_pending = True
-        self.keyboard.update_suggestions()
-        self.keyboard.consume_modifiers()
+        self.keyboard.suggestions_ui.update_suggestions()
+        self.keyboard.input.consume_modifiers()
         self.schedule_gesture_feedback_clear()
 
     def should_commit_gesture_from_state(self, gesture_state):
@@ -597,7 +606,7 @@ class GestureTypingController:
         for _ in self.gesture_committed_text:
             self.keyboard.input.backend.emit_key("Backspace", empty_modifiers)
 
-        self.keyboard.emit_text(suggestion)
+        self.keyboard.input.emit_text(suggestion)
         self.keyboard.suggestions_ui.current_word = suggestion
         self.gesture_committed_text = suggestion
         if self.keyboard.suggestions_ui.suggestion_override is not None:
@@ -605,7 +614,7 @@ class GestureTypingController:
                 word for word in self.keyboard.suggestions_ui.suggestion_override if word != suggestion
             ]
             self.keyboard.suggestions_ui.suggestion_override = [suggestion] + remaining
-        self.keyboard.update_suggestions()
+        self.keyboard.suggestions_ui.update_suggestions()
         return True
 
     def cancel_gesture_feedback_clear(self):

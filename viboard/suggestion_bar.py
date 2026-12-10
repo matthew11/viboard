@@ -8,6 +8,11 @@ from .widgets import ShrinkableLabel, SuggestionHeightSpacer
 from .context import ControllerBase
 
 
+# Give the spinner one frame before the loader thread starts competing for the
+# GIL. Without this delay the dictionary can finish before the first paint.
+DICTIONARY_LOAD_START_DELAY_MS = 100
+
+
 class SuggestionBarController(ControllerBase):
     """Suggestion buttons, sizing, visibility and word tracking."""
 
@@ -20,22 +25,33 @@ class SuggestionBarController(ControllerBase):
         self.suggestion_override = None
         self.suggestion_revealer = None
         self.suggestion_bar = None
+        self.suggestion_spinner = None
         self.suggestion_height_spacer = None
         self.suggestion_font_size = host.BASE_SUGGESTION_FONT_SIZE
         self.suggestion_bar_height = 0
         self._last_suggestion_scale = None
         self._suggestion_refresh_pending = False
-        # Imported lazily to keep the controller module independent of the
-        # optional Hunspell dependency at import time.
-        from .suggestions import HunspellSuggestionEngine
-
-        self.suggestion_engine = HunspellSuggestionEngine()
+        self._dictionary_loading = False
+        self._suggestions_unavailable = False
+        self._dictionary_listener_engine = None
+        self._preload_scheduled = False
+        self._load_start_source_id = None
+        self._disposed = False
 
     def create_suggestion_buttons(self):
         self.suggestion_height_spacer = SuggestionHeightSpacer()
         self.suggestion_bar.pack_start(
             self.suggestion_height_spacer, False, False, 0
         )
+        self.suggestion_spinner = Gtk.Spinner()
+        self.suggestion_spinner.set_no_show_all(True)
+        self.suggestion_spinner.set_halign(Gtk.Align.CENTER)
+        self.suggestion_spinner.set_valign(Gtk.Align.CENTER)
+        self.suggestion_spinner.set_hexpand(True)
+        self.suggestion_bar.pack_start(
+            self.suggestion_spinner, True, True, 0
+        )
+        self.suggestion_spinner.hide()
         for _ in range(SUGGESTION_LIMIT):
             button = Gtk.Button()
             button.set_name("suggestion-button")
@@ -54,8 +70,12 @@ class SuggestionBarController(ControllerBase):
             button.set_label(text)
 
     def update_suggestion_bar_visibility(self):
-        self.suggestion_revealer.set_reveal_child(self.text_prediction_enabled)
-        if self.text_prediction_enabled:
+        visible = (
+            self.text_prediction_enabled
+            and not self._suggestions_unavailable
+        )
+        self.suggestion_revealer.set_reveal_child(visible)
+        if visible:
             self.suggestion_revealer.show()
             self.suggestion_bar.show_all()
         else:
@@ -63,6 +83,7 @@ class SuggestionBarController(ControllerBase):
         self._last_suggestion_scale = None
         self.suggestion_bar_height = 0
         self.update_suggestion_bar_scale()
+        self._apply_suggestion_display_state()
 
     def set_text_prediction_enabled(self, enabled):
         if self.host.lockscreen_mode:
@@ -76,15 +97,264 @@ class SuggestionBarController(ControllerBase):
         self.clear_suggestion_override(update=False)
         self.update_suggestion_bar_visibility()
         self.update_suggestions()
-        if self.text_prediction_enabled:
-            GLib.idle_add(self.preload_suggestions)
+        self.refresh_dictionary_needs()
         self.host.tray.sync_tray_items()
 
         self.host.settings_io.save_settings()
 
-    def preload_suggestions(self):
-        self.suggestion_engine.start_loading()
+    def schedule_preload(self):
+        """Start loading after the window is visible, without blocking it."""
+        if self._disposed or self._preload_scheduled:
+            return
+        self._preload_scheduled = True
+        GLib.idle_add(self._preload_after_show, priority=GLib.PRIORITY_DEFAULT)
+
+    def _preload_after_show(self):
+        self._preload_scheduled = False
+        if not self._disposed and self._needs_dictionary():
+            self.preload_suggestions()
         return False
+
+    def preload_suggestions(self):
+        if self._disposed:
+            return False
+        if self.suggestion_engine is None:
+            self.set_language(
+                getattr(self.host, "language", None) or "en",
+                preload=False,
+            )
+        if self.suggestion_engine is not None and self._needs_dictionary():
+            self._start_dictionary_load(self.suggestion_engine)
+        return False
+
+    def set_language(self, language, system_codes=None, preload=True):
+        """Switch the suggestion strip to the dictionary of ``language``."""
+        if not language or self._disposed:
+            return
+
+        if system_codes is None:
+            metadata = getattr(self.host.layouts, "language_metadata", {})
+            system_codes = metadata.get(language, {}).get("system_codes", ())
+
+        engine = self.host.dictionaries.get(language, system_codes)
+        if engine is self.suggestion_engine:
+            if engine.loaded:
+                if (
+                    preload
+                    and self._needs_dictionary()
+                    and engine.load_error is not None
+                ):
+                    self._start_dictionary_load(engine, retry=True)
+                else:
+                    self._apply_dictionary_state(engine)
+            elif preload and self._needs_dictionary():
+                self._start_dictionary_load(engine)
+            return
+
+        self.suggestion_engine = engine
+        self._cancel_pending_load_start()
+        self._dictionary_listener_engine = None
+        self._dictionary_loading = False
+        self._suggestions_unavailable = False
+        self.current_word = ""
+        self.clear_suggestion_override(update=False)
+        self._sync_gesture_engine(engine)
+        self._hide_dictionary_warning(immediate=True)
+        self.update_suggestion_bar_visibility()
+        self.update_suggestions()
+        if engine.loaded:
+            self._apply_dictionary_state(engine)
+        elif preload and self._needs_dictionary():
+            self.preload_suggestions()
+
+    def refresh_dictionary_needs(self):
+        """React to text prediction / gesture typing being toggled."""
+        if not self._needs_dictionary():
+            self._dictionary_loading = False
+            self._cancel_pending_load_start()
+            self._hide_dictionary_warning(immediate=True)
+            self.update_suggestion_bar_visibility()
+            self.update_suggestions()
+            return
+        if self.suggestion_engine is not None and self.host.get_visible():
+            self.preload_suggestions()
+
+    def _cancel_pending_load_start(self):
+        if self._load_start_source_id is not None:
+            GLib.source_remove(self._load_start_source_id)
+            self._load_start_source_id = None
+
+    def _start_dictionary_load(self, engine, retry=False):
+        if self._disposed or engine is not self.suggestion_engine:
+            return
+        if not self._needs_dictionary():
+            self._apply_dictionary_state(engine)
+            return
+
+        if retry and not engine.retry():
+            return
+        if engine.loaded:
+            self._apply_dictionary_state(engine)
+            return
+
+        self._dictionary_loading = True
+        self._suggestions_unavailable = False
+        self._hide_dictionary_warning(immediate=True)
+        self.update_suggestion_bar_visibility()
+        self.update_suggestions()
+
+        if self._dictionary_listener_engine is not engine:
+            self._dictionary_listener_engine = engine
+            if engine.add_loaded_listener(
+                self._on_dictionary_loaded_from_thread
+            ):
+                self._dictionary_listener_engine = None
+                self._on_dictionary_loaded(engine)
+                return
+        if self._load_start_source_id is None:
+            self._load_start_source_id = GLib.timeout_add(
+                DICTIONARY_LOAD_START_DELAY_MS,
+                self._start_engine_load,
+                engine,
+            )
+
+    def _start_engine_load(self, engine):
+        self._load_start_source_id = None
+        if self._disposed or engine is not self.suggestion_engine:
+            return GLib.SOURCE_REMOVE
+        if not engine.loaded:
+            engine.start_loading()
+        return GLib.SOURCE_REMOVE
+
+    def _on_dictionary_loaded_from_thread(self, engine):
+        GLib.idle_add(self._on_dictionary_loaded, engine)
+
+    def _on_dictionary_loaded(self, engine):
+        if self._disposed or engine is not self.suggestion_engine:
+            return False
+        if self._dictionary_listener_engine is engine:
+            self._dictionary_listener_engine = None
+        self._dictionary_loading = False
+        self._apply_dictionary_state(engine)
+        return False
+
+    def _apply_dictionary_state(self, engine):
+        if self._disposed or engine is not self.suggestion_engine:
+            return
+        if not engine.loaded:
+            return
+
+        self._dictionary_loading = False
+        if not self._needs_dictionary():
+            self._suggestions_unavailable = False
+            self._hide_dictionary_warning(immediate=True)
+            self.update_suggestion_bar_visibility()
+            self.update_suggestions()
+            return
+
+        if engine.words:
+            self._suggestions_unavailable = False
+            self.host.dictionaries.clear_dismissed_warning(engine.language)
+            self._hide_dictionary_warning(immediate=True)
+        else:
+            self._suggestions_unavailable = True
+            self._show_dictionary_warning(engine)
+        self.update_suggestion_bar_visibility()
+        self.update_suggestions()
+
+    def _show_dictionary_warning(self, engine):
+        error_kind = "missing" if engine.load_error == "missing" else "error"
+        if self.host.dictionaries.warning_dismissed(
+            engine.language, error_kind
+        ):
+            self._hide_dictionary_warning(immediate=True)
+            return
+
+        banner = getattr(self.host, "dictionary_warning", None)
+        if banner is None:
+            return
+
+        label = self._language_label(engine.language)
+        if error_kind == "missing":
+            message = f"No Hunspell dictionary for {label}"
+            detail = (
+                f"Install the matching hunspell-{engine.language} package, "
+                "then reselect the language or restart Viboard to enable "
+                "suggestions and swipe typing."
+            )
+        else:
+            message = f"Could not load the Hunspell dictionary for {label}"
+            detail = engine.load_error or (
+                "Check the dictionary package and try again."
+            )
+
+        banner.show_warning(
+            message,
+            detail=detail,
+            dismissible=True,
+            on_dismiss=lambda: self._dictionary_warning_dismissed(
+                engine.language, error_kind
+            ),
+        )
+
+    def _dictionary_warning_dismissed(self, language, error_kind):
+        self.host.dictionaries.dismiss_warning(language, error_kind)
+        self._hide_dictionary_warning()
+
+    def _hide_dictionary_warning(self, immediate=False):
+        banner = getattr(self.host, "dictionary_warning", None)
+        if banner is not None:
+            banner.hide_warning(immediate=immediate)
+
+    def _language_label(self, language):
+        metadata = getattr(self.host.layouts, "language_metadata", {})
+        return metadata.get(language, {}).get("label", language)
+
+    def _apply_suggestion_display_state(self):
+        loading = bool(
+            self._dictionary_loading
+            and self.text_prediction_enabled
+            and not self._suggestions_unavailable
+        )
+        if self.suggestion_spinner is not None:
+            if loading:
+                self.suggestion_spinner.show()
+                self.suggestion_spinner.start()
+            else:
+                self.suggestion_spinner.stop()
+                self.suggestion_spinner.hide()
+        for button in self.suggestion_buttons:
+            if loading:
+                button.hide()
+            else:
+                button.show()
+
+    def dispose(self):
+        self._disposed = True
+        self._dictionary_loading = False
+        self._preload_scheduled = False
+        self._dictionary_listener_engine = None
+        self._cancel_pending_load_start()
+        self._hide_dictionary_warning()
+        if self.suggestion_spinner is not None:
+            self.suggestion_spinner.stop()
+
+    def _needs_dictionary(self):
+        input_controller = getattr(self.host, "input", None)
+        return bool(
+            self.text_prediction_enabled
+            or getattr(input_controller, "gesture_enabled", False)
+        )
+
+    def _sync_gesture_engine(self, engine):
+        gesture_controller = getattr(
+            getattr(self.host, "input", None),
+            "gesture_controller",
+            None,
+        )
+        decoder = getattr(gesture_controller, "decoder", None)
+        if decoder is not None and hasattr(decoder, "set_suggestion_engine"):
+            decoder.set_suggestion_engine(engine)
 
     def compute_suggestion_bar_height(
         self, available, rows, margin, margin_bottom
@@ -223,9 +493,12 @@ class SuggestionBarController(ControllerBase):
             suggestions = []
         elif self.suggestion_override is not None:
             suggestions = self.suggestion_override
-        elif not self.current_word:
-            # No input yet: don't touch the (possibly still loading) dictionary
-            # just because the layout was (re)built during startup.
+        elif (
+            self._dictionary_loading
+            or not self.current_word
+            or self.suggestion_engine is None
+        ):
+            # Do not block the UI on a dictionary that is still loading.
             suggestions = []
         else:
             suggestions = self.suggestion_engine.get_suggestions(
@@ -248,7 +521,7 @@ class SuggestionBarController(ControllerBase):
                 style_context.remove_class("has-suggestion")
             button.show()
 
-        self.suggestion_revealer.set_reveal_child(self.text_prediction_enabled)
+        self._apply_suggestion_display_state()
 
     def apply_suggestion_case(self, suggestion):
         if self.current_word.isupper():

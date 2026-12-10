@@ -118,10 +118,94 @@ def test_key_repeat_event_toggles_state(keyboard):
     assert keyboard.key_repeat_enabled is False
 
 
-def test_close_quits_when_tray_icon_is_disabled(keyboard):
+def test_close_hides_without_tray_icon(keyboard, monkeypatch):
     keyboard.tray.tray_icon = None
+    calls = []
+    monkeypatch.setattr(
+        keyboard.settings_io, "save_settings", lambda: calls.append("save")
+    )
+    monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
+    monkeypatch.setattr(
+        keyboard.tray, "update_tray_menu", lambda: calls.append("update")
+    )
 
-    assert keyboard.on_delete_event(keyboard, None) is False
+    assert keyboard.on_delete_event(keyboard, None) is True
+    assert calls == ["save", "hide", "update"]
+
+
+def test_start_minimized_is_available_without_tray_icon(keyboard):
+    keyboard.tray_icon_enabled = False
+
+    keyboard.settings_ui.open_settings_dialog()
+
+    assert keyboard.settings_ui.settings_start_minimized_check.get_sensitive()
+    keyboard.settings_ui.settings_dialog.destroy()
+
+
+def make_tray_toggle(keyboard, monkeypatch, *, visible, auto_show, kde=True):
+    from viboard import tray as tray_module
+
+    keyboard.tray_icon_enabled = True
+    keyboard.auto_show_on_focus = auto_show
+    monkeypatch.setattr(keyboard, "get_visible", lambda: visible)
+    monkeypatch.setattr(tray_module, "is_kde_environment", lambda: kde)
+    monkeypatch.setattr(
+        keyboard.tray, "clear_tray_icon", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(keyboard.settings_io, "save_settings", lambda: None)
+    hints = []
+    monkeypatch.setattr(
+        keyboard.tray, "show_tray_disabled_hint", lambda: hints.append(True)
+    )
+    return hints
+
+
+def test_disabling_tray_icon_warns_when_hidden_without_auto_show(
+    keyboard, monkeypatch
+):
+    hints = make_tray_toggle(
+        keyboard, monkeypatch, visible=False, auto_show=False
+    )
+
+    keyboard.tray.set_tray_icon_enabled(False)
+
+    assert hints == [True]
+
+
+def test_disabling_tray_icon_does_not_warn_while_window_is_visible(
+    keyboard, monkeypatch
+):
+    hints = make_tray_toggle(
+        keyboard, monkeypatch, visible=True, auto_show=False
+    )
+
+    keyboard.tray.set_tray_icon_enabled(False)
+
+    assert hints == []
+
+
+def test_disabling_tray_icon_does_not_warn_with_auto_show_enabled(
+    keyboard, monkeypatch
+):
+    hints = make_tray_toggle(
+        keyboard, monkeypatch, visible=False, auto_show=True
+    )
+
+    keyboard.tray.set_tray_icon_enabled(False)
+
+    assert hints == []
+
+
+def test_disabling_tray_icon_warns_when_auto_show_is_unavailable(
+    keyboard, monkeypatch
+):
+    hints = make_tray_toggle(
+        keyboard, monkeypatch, visible=False, auto_show=True, kde=False
+    )
+
+    keyboard.tray.set_tray_icon_enabled(False)
+
+    assert hints == [True]
 
 
 def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):

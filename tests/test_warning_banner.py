@@ -42,6 +42,47 @@ def test_non_dismissible_warning_banner_has_no_close_button(gtk):
     assert not banner.close_button.get_visible()
 
 
+def test_dismiss_callback_runs_when_the_user_closes_the_banner(gtk):
+    banner = WarningBanner()
+    calls = []
+    banner.show_warning(
+        "Something happened",
+        dismissible=True,
+        on_dismiss=lambda: calls.append("dismissed"),
+    )
+
+    banner.close_button.emit("clicked")
+
+    assert not banner.is_showing()
+    assert calls == ["dismissed"]
+
+
+def test_programmatic_hide_does_not_call_the_dismiss_callback(gtk):
+    banner = WarningBanner()
+    calls = []
+    banner.show_warning(
+        "Something happened",
+        dismissible=True,
+        on_dismiss=lambda: calls.append("dismissed"),
+    )
+
+    banner.hide_warning()
+
+    assert not banner.is_showing()
+    assert calls == []
+
+
+def test_immediate_hide_removes_the_banner_widget(gtk):
+    banner = WarningBanner()
+    banner.show_warning("Something happened", dismissible=True)
+    assert banner.get_visible()
+
+    banner.hide_warning(immediate=True)
+
+    assert not banner.is_showing()
+    assert not banner.get_visible()
+
+
 def test_window_show_all_does_not_reveal_a_dismissed_banner(gtk):
     window = Gtk.OffscreenWindow()
     banner = WarningBanner()

@@ -29,6 +29,8 @@
     ],
     "-": "KEY_SLASH"
   },
+  "alternative_include": ["accents", "digit_shift", "altgr", "altgr_shift", "rare_letters"],
+  "auto_alternatives": ["altgr"],
   "keys": {
     "Tab": {
       "label": "⇤\n⇥",

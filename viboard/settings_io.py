@@ -162,6 +162,15 @@ class SettingsIOController(ControllerBase):
                 self.host.auto_layout = self.host.config.getboolean(
                     "DEFAULT", "auto_layout", fallback=True
                 )
+                self.host.auto_show_on_focus = self.host.config.getboolean(
+                    "DEFAULT", "auto_show_on_focus", fallback=True
+                )
+                try:
+                    self.host.auto_hide_enabled = self.host.config.getboolean(
+                        "DEFAULT", "auto_hide_enabled", fallback=True
+                    )
+                except ValueError:
+                    self.host.auto_hide_enabled = True
                 self.host.layout_preferences = self.read_layout_preferences()
                 self.read_window_local_settings()
 
@@ -287,6 +296,8 @@ class SettingsIOController(ControllerBase):
             ),
             "language": self.host.language,
             "auto_layout": str(self.host.auto_layout),
+            "auto_show_on_focus": str(self.host.auto_show_on_focus),
+            "auto_hide_enabled": str(self.host.auto_hide_enabled),
             "width": self.host.width,
             "height": self.host.height,
             "pos_x": str(self.host.pos_x),

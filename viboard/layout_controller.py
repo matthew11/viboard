@@ -130,6 +130,7 @@ class LayoutController(ControllerBase):
             self._apply_layout(target)
         else:
             self.host.settings_io.save_settings()
+            self.host.suggestions_ui.set_language(self.host.language)
         self.host.settings_ui.refresh_settings_comboboxes()
         self.refresh_header_layout_selector()
 
@@ -596,6 +597,7 @@ class LayoutController(ControllerBase):
         self.layout_variant = metadata.get("variant", "default")
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
+        self.host.suggestions_ui.set_language(self.host.language)
         self.host.suggestions_ui.clear_suggestion_override(update=False)
         self.host.suggestions_ui.current_word = ""
         rebuilt = self.host.grid_ui.rebuild_keyboard_grid()

@@ -40,6 +40,8 @@ class SettingsDialogController(ControllerBase):
         self.settings_visual_feedback_check = None
         self.settings_tray_icon_check = None
         self.settings_start_minimized_check = None
+        self.settings_auto_show_check = None
+        self.settings_auto_hide_check = None
         self.settings_hold_priority_buttons = {}
         self.settings_key_repeat_check = None
         self.settings_alternatives_check = None
@@ -123,8 +125,9 @@ class SettingsDialogController(ControllerBase):
         tray_icon_check = Gtk.CheckButton(label="Show Tray Icon")
         tray_icon_check.set_active(self.host.tray_icon_enabled)
         tray_icon_check.set_tooltip_text(
-            "Keep the tray icon visible. When disabled, closing the window "
-            "quits Viboard."
+            "Keep the tray icon visible. Closing the window always hides "
+            "Viboard; without a tray icon, launch Viboard again or run "
+            "`viboard --toggle` to show it."
         )
         tray_icon_check.connect("toggled", self.host.tray.on_settings_tray_icon_toggled)
         general_page.attach(tray_icon_check, 0, 3, 2, 1)
@@ -132,12 +135,47 @@ class SettingsDialogController(ControllerBase):
 
         start_minimized_check = Gtk.CheckButton(label="Start Minimized")
         start_minimized_check.set_active(self.host.start_minimized)
-        start_minimized_check.set_sensitive(self.host.tray_icon_enabled)
+        start_minimized_check.set_tooltip_text(
+            "Start with a hidden window. Without a tray icon, launch "
+            "Viboard again or run `viboard --toggle` to show it."
+        )
         start_minimized_check.connect(
             "toggled", self.on_settings_start_minimized_toggled
         )
         general_page.attach(start_minimized_check, 0, 4, 2, 1)
         self.settings_start_minimized_check = start_minimized_check
+
+        auto_show_check = Gtk.CheckButton(
+            label="Show automatically when a text field is focused"
+        )
+        auto_show_check.set_active(self.host.auto_show_on_focus)
+        auto_show_check.set_sensitive(is_kde_environment())
+        auto_show_check.set_tooltip_text(
+            "Use KWin's virtual-keyboard focus signal to show the keyboard "
+            "when a text field gets focus. Requires KDE Plasma and the "
+            "virtual keyboard to be enabled."
+        )
+        auto_show_check.connect(
+            "toggled", self.on_settings_auto_show_toggled
+        )
+        general_page.attach(auto_show_check, 0, 5, 2, 1)
+        self.settings_auto_show_check = auto_show_check
+
+        auto_hide_check = Gtk.CheckButton(label="Hide automatically")
+        auto_hide_check.set_active(self.host.auto_hide_enabled)
+        auto_hide_check.set_sensitive(is_kde_environment())
+        auto_hide_check.set_tooltip_text(
+            "Hide the keyboard when KWin reports that text input focus was "
+            "lost: clicking outside a text field, switching to another "
+            "window, or using the Plasma on-screen keyboard applet's hide "
+            "button. Dropdowns, menus and dialogs opened from Viboard itself "
+            "are ignored."
+        )
+        auto_hide_check.connect(
+            "toggled", self.on_settings_auto_hide_toggled
+        )
+        general_page.attach(auto_hide_check, 0, 6, 2, 1)
+        self.settings_auto_hide_check = auto_hide_check
 
         key_repeat_check = Gtk.CheckButton(label="Enable Key Repeat")
         key_repeat_check.set_active(self.host.key_repeat_enabled)
@@ -511,6 +549,8 @@ class SettingsDialogController(ControllerBase):
         self.settings_visual_feedback_check = None
         self.settings_tray_icon_check = None
         self.settings_start_minimized_check = None
+        self.settings_auto_show_check = None
+        self.settings_auto_hide_check = None
         self.settings_hold_priority_buttons = {}
         self.settings_key_repeat_check = None
         self.settings_alternatives_check = None
@@ -572,6 +612,21 @@ class SettingsDialogController(ControllerBase):
 
     def on_settings_start_minimized_toggled(self, widget):
         self.host.set_start_minimized(widget.get_active())
+
+    def on_settings_auto_show_toggled(self, widget):
+        if self._syncing_display_controls:
+            return
+        self.host.auto_show_on_focus = widget.get_active()
+        self.host.settings_io.save_settings()
+        app = self.host.get_application()
+        if hasattr(app, "refresh_auto_show"):
+            app.refresh_auto_show()
+
+    def on_settings_auto_hide_toggled(self, widget):
+        if self._syncing_display_controls:
+            return
+        self.host.auto_hide_enabled = widget.get_active()
+        self.host.settings_io.save_settings()
 
     def on_settings_layout_lock_toggled(self, widget):
         self.host.header_ui.set_layout_lock(widget.get_active())
@@ -782,6 +837,22 @@ class SettingsDialogController(ControllerBase):
                 ):
                     self.settings_shifted_values_combo.set_active_id(
                         self.host.show_shifted_values
+                    )
+            if self.settings_auto_show_check is not None:
+                if (
+                    self.settings_auto_show_check.get_active()
+                    != self.host.auto_show_on_focus
+                ):
+                    self.settings_auto_show_check.set_active(
+                        self.host.auto_show_on_focus
+                    )
+            if self.settings_auto_hide_check is not None:
+                if (
+                    self.settings_auto_hide_check.get_active()
+                    != self.host.auto_hide_enabled
+                ):
+                    self.settings_auto_hide_check.set_active(
+                        self.host.auto_hide_enabled
                     )
             if self.settings_lockscreen_height is not None:
                 if int(self.settings_lockscreen_height.get_value()) != (

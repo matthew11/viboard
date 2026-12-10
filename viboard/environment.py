@@ -102,6 +102,10 @@ def get_kwin_rule_values():
         "skiptaskbarrule": "2",
         "skippager": "true",
         "skippagerrule": "2",
+        # Remember the floating window position so hiding and showing the
+        # keyboard does not move it to the centre again (Wayland clients
+        # cannot position their own toplevels).
+        "positionrule": "4",
     }
 
 

@@ -145,6 +145,7 @@ class KeyboardInputController(ControllerBase):
         )
 
         self.gesture_enabled = True
+        self.host.suggestions_ui.refresh_dictionary_needs()
         if sync_controls:
             self.host.settings_ui.sync_gesture_controls()
             self.host.settings_ui.sync_visual_feedback_controls()
@@ -164,6 +165,7 @@ class KeyboardInputController(ControllerBase):
         if had_gesture_commit:
             self.host.suggestions_ui.suggestion_override = None
             self.host.suggestions_ui.update_suggestions()
+        self.host.suggestions_ui.refresh_dictionary_needs()
 
         sys.modules.pop(f"{__package__}.gesture", None)
         if sync_controls:

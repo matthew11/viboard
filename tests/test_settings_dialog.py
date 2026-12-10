@@ -20,6 +20,28 @@ def test_settings_dialog_has_five_tabs(keyboard):
     pump()
 
 
+def test_settings_auto_hide_checkbox_toggles_the_setting(keyboard):
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    check = keyboard.settings_ui.settings_auto_hide_check
+    assert check is not None
+    assert check.get_active() is True
+
+    check.set_active(False)
+    pump()
+    assert keyboard.auto_hide_enabled is False
+    assert keyboard.config.getboolean("DEFAULT", "auto_hide_enabled") is False
+
+    keyboard.auto_hide_enabled = True
+    keyboard.settings_ui.sync_display_controls()
+    pump()
+    assert check.get_active() is True
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
     calls = []
     monkeypatch.setattr(
@@ -42,7 +64,7 @@ def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
     pump()
     assert keyboard.tray_icon_enabled is False
     assert calls == ["clear"]
-    assert start_minimized_check.get_sensitive() is False
+    assert start_minimized_check.get_sensitive() is True
 
     tray_check.set_active(True)
     pump()

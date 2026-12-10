@@ -67,13 +67,18 @@ class WarningBanner(Gtk.Revealer):
         self.content_box.pack_end(self.close_button, False, False, 0)
 
         self.add(self.content_box)
+        self._on_dismiss = None
 
-    def show_warning(self, message, detail=None, dismissible=False):
+    def show_warning(
+        self, message, detail=None, dismissible=False, on_dismiss=None
+    ):
         """Show ``message``, optionally with a smaller ``detail`` line.
 
         ``dismissible`` controls whether a close button is shown.  For a
         problem that makes the keyboard unusable, pass ``False``.
+        ``on_dismiss`` is called only when the user closes the banner.
         """
+        self._on_dismiss = on_dismiss
         self.message_label.set_text(f"⚠️ {message}")
 
         has_detail = bool(detail)
@@ -88,11 +93,20 @@ class WarningBanner(Gtk.Revealer):
         self.show()
         self.set_reveal_child(True)
 
-    def hide_warning(self):
+    def hide_warning(self, immediate=False):
+        self._on_dismiss = None
         self.set_reveal_child(False)
+        if immediate:
+            # Collapse the row before another widget takes its place (for
+            # example the suggestion spinner). The slide animation would keep
+            # both visible for a moment.
+            self.hide()
 
     def is_showing(self):
         return self.get_reveal_child()
 
     def _on_close_clicked(self, _widget):
+        callback = self._on_dismiss
         self.hide_warning()
+        if callback is not None:
+            callback()

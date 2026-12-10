@@ -24,6 +24,7 @@ from .constants import (
     SHIFTED_VALUES_NON_LETTERS,
     SHIFTED_VALUES_OFF,
 )
+from .dictionaries import DictionaryService
 from .gtk import Gdk, GLib, Gtk, Pango
 from .input_backends import (
     InputBackendUnavailable,
@@ -118,6 +119,8 @@ class VirtualKeyboard(Gtk.Window):
     language = shared_setting("language")
     auto_layout = shared_setting("auto_layout")
     layout_preferences = shared_setting("layout_preferences")
+    auto_show_on_focus = shared_setting("auto_show_on_focus")
+    auto_hide_enabled = shared_setting("auto_hide_enabled")
 
     def __init__(
         self,
@@ -128,6 +131,7 @@ class VirtualKeyboard(Gtk.Window):
         on_lockscreen_close=None,
         keyboard_settings=None,
         panel_backend=None,
+        dictionaries=None,
     ):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
         if application is not None:
@@ -139,6 +143,14 @@ class VirtualKeyboard(Gtk.Window):
         self.exiting = False
         self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
         self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.conf")
+
+        # The dictionary cache is application-wide so window rebuilds and the
+        # lock-screen window share the loaded word lists. Standalone windows
+        # (tests, direct use without an application) own their service.
+        self.dictionaries = (
+            dictionaries if dictionaries is not None else DictionaryService()
+        )
+        self._owns_dictionaries = dictionaries is None
 
         # Feature controllers. They own their feature state and use this window
         # only for shared preferences, geometry and GTK lifecycle access.
@@ -177,6 +189,7 @@ class VirtualKeyboard(Gtk.Window):
         self.connect("delete-event", self.on_delete_event)
         self.connect("destroy", self.on_destroy)
         self.connect("map-event", self.panel_mode.on_map_keep_above)
+        self.connect("map-event", self.on_map_preload_suggestions)
         self.connect("window-state-event", self.panel_mode.on_window_state_changed)
         self.connect("configure-event", self.layouts.on_configure_event_orientation)
         self.width = 0
@@ -207,6 +220,8 @@ class VirtualKeyboard(Gtk.Window):
             self.header_layout = ""
             self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
             self.alternatives_enabled = True
+            self.auto_show_on_focus = True
+            self.auto_hide_enabled = True
             self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
             self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
             self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
@@ -270,6 +285,8 @@ class VirtualKeyboard(Gtk.Window):
 
         self.warning_banner = WarningBanner()
         content.pack_start(self.warning_banner, False, False, 0)
+        self.dictionary_warning = WarningBanner()
+        content.pack_start(self.dictionary_warning, False, False, 0)
 
         self.suggestions_ui.suggestion_revealer = Gtk.Revealer()
         self.suggestions_ui.suggestion_revealer.set_transition_type(
@@ -331,12 +348,12 @@ class VirtualKeyboard(Gtk.Window):
         grid_overlay.add(grid)
         self.theme.apply_css()
         if self.suggestions_ui.text_prediction_enabled:
-            GLib.idle_add(self.suggestions_ui.preload_suggestions)
             GLib.idle_add(self.suggestions_ui.update_suggestion_bar_scale)
 
         self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(self.layouts.keyboard_layout)
         self.layouts.refresh_layout_character_lookup()
         self.layouts.apply_backend_key_map()
+        self.suggestions_ui.set_language(self.language, preload=False)
 
         # Create the overlay popup layers before the window is mapped so
         # GtkOverlay allocates them the full keyboard area. Overlay children
@@ -442,8 +459,8 @@ class VirtualKeyboard(Gtk.Window):
             self.on_lockscreen_close_clicked()
             return True
 
-        if self.tray.tray_icon is None:
-            return False
+        # Closing the normal window only hides it. The application exits only
+        # through an explicit Quit action or a termination signal.
         self.settings_io.save_settings()
         self.hide()
         self.panel_mode.update_active_tracking(False)
@@ -599,6 +616,12 @@ class VirtualKeyboard(Gtk.Window):
 
 
 
+    def on_map_preload_suggestions(self, widget, event):
+        # Loading the Hunspell dictionary competes with the main thread for
+        # the GIL, so start it only after the window is on screen.
+        self.suggestions_ui.schedule_preload()
+        return False
+
     def on_resize(self, widget, event):
         if not self.panel_mode.is_docked:
             self.width, self.height = self.get_size()
@@ -662,4 +685,7 @@ class VirtualKeyboard(Gtk.Window):
         if self.input.alternatives_popup is not None:
             self.input.alternatives_popup.destroy()
             self.input.alternatives_popup = None
+        self.suggestions_ui.dispose()
         self.theme.remove_css_provider()
+        if self._owns_dictionaries:
+            self.dictionaries.dispose()
