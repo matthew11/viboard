@@ -195,11 +195,13 @@ The Settings dialog is organized into five tabs:
 
 - **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
-- **Layout** – language, detected language, orientation layouts and Lock Layout
+- **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
 - **Appearance** – background theme, opacity, Alt Gr values and shifted values
 - **System** – KDE window rules
 
 The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in the tray menu.
+
+The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is currently runtime-only and is not written to `settings.conf`.
 
 The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.conf`.
 
@@ -270,6 +272,63 @@ User layouts can be added or overridden in:
 ```
 
 Each layout file defines an `id`, display `label`, `rows`, and optionally a `keys` map. A `keys` entry is a per-key object with attributes: `label`, `shifted`, `width`, `height`, `shape`, `altgr`, `alternatives`. Optional top-level `key_map` maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic evdev event names (`KEY_F13`, `BTN_SOUTH`); the backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
+
+Rows may carry optional metadata in `row_settings`. The keys are row indices as strings, because JSON object keys are always strings:
+
+```json
+"row_settings": {
+  "0": {
+    "id": "function_keys",
+    "label": "Function keys",
+    "hideable": true
+  },
+  "1": {
+    "label": "Number row"
+  }
+}
+```
+
+- **`id`** – stable internal identifier for the row. Defaults to `row_<index>` (zero-based, e.g. `row_0`). Keep it stable if you plan to store per-row user preferences later.
+- **`label`** – name shown in the UI. Defaults to `Row <index + 1>` (one-based).
+- **`hideable`** – whether the row may be hidden in Settings. Defaults to `false`.
+- **`takeover_rows`** – optional list of rows whose keys this row offers as long-press alternatives while they are hidden. Defaults to an empty list.
+
+Rows without an entry receive the defaults above. `row_settings` itself is optional, and unknown fields are ignored so the schema can be extended later. The metadata does not change the keyboard layout; the actual hidden state will be stored separately in the user configuration, keyed by layout and row `id`.
+
+The packaged `hu` **Compact** layout marks its number row as hideable:
+
+```json
+"row_settings": {
+  "0": {
+    "id": "number_row",
+    "label": "Number row",
+    "hideable": true
+  }
+}
+```
+
+A row can take over the keys of hidden rows through `takeover_rows`. The entry may be a plain row id, or an object with an `offset`:
+
+```json
+"row_settings": {
+  "0": {
+    "id": "number_row",
+    "label": "Number row",
+    "hideable": true
+  },
+  "1": {
+    "id": "top_row",
+    "label": "Top row",
+    "takeover_rows": [
+      {"id": "number_row", "offset": 0}
+    ]
+  }
+}
+```
+
+While the referenced row is hidden, long-pressing a key in the receiving row also offers the corresponding key from the hidden row. Pairing is index-based: `hidden_index = visible_index + offset`. An offset of `0` maps the first key to the first key; a positive offset shifts the hidden row to later positions. Spacers are ignored when indexing, so they do not consume a takeover position. Out-of-range positions are ignored.
+
+The takeover is transitive, but only through hidden rows. If `B` takes over `A`, `C` takes over `B`, and both `A` and `B` are hidden, then `C` receives keys from both `B` and `A`. If only `B` is hidden, `C` receives `B` keys only. A visible intermediate row stops the chain. Offsets add up along the chain, and cycles are guarded against.
 
 Long-press alternatives are declared per key:
 

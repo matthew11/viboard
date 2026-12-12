@@ -48,6 +48,160 @@ def test_load_keyboard_layout_flattens_keys(tmp_path):
     assert config["key_map"] == {"a": "KEY_A", "F13": "KEY_F13"}
 
 
+def test_load_keyboard_layout_default_row_settings(tmp_path):
+    path = write_layout(tmp_path, valid_layout())
+    config = layouts.load_keyboard_layout(path)
+
+    assert config["row_settings"] == (
+        {
+            "id": "row_0",
+            "label": "Row 1",
+            "hideable": False,
+            "takeover_rows": (),
+        },
+        {
+            "id": "row_1",
+            "label": "Row 2",
+            "hideable": False,
+            "takeover_rows": (),
+        },
+    )
+
+
+def test_load_keyboard_layout_normalizes_row_settings(tmp_path):
+    path = write_layout(
+        tmp_path,
+        valid_layout(
+            row_settings={
+                "0": {
+                    "id": "letters",
+                    "label": "Letters",
+                    "hideable": True,
+                },
+                "1": {"label": "Numbers"},
+            }
+        ),
+    )
+    config = layouts.load_keyboard_layout(path)
+
+    assert config["row_settings"] == (
+        {
+            "id": "letters",
+            "label": "Letters",
+            "hideable": True,
+            "takeover_rows": (),
+        },
+        {
+            "id": "row_1",
+            "label": "Numbers",
+            "hideable": False,
+            "takeover_rows": (),
+        },
+    )
+
+
+def test_load_keyboard_layout_normalizes_takeover_rows(tmp_path):
+    path = write_layout(
+        tmp_path,
+        valid_layout(
+            rows=[["a"], ["b"], ["c"]],
+            row_settings={
+                "0": {"id": "source", "hideable": True},
+                "1": {
+                    "id": "middle",
+                    "hideable": True,
+                    "takeover_rows": ["source"],
+                },
+                "2": {
+                    "id": "target",
+                    "takeover_rows": [
+                        "middle",
+                        {"id": "source", "offset": 2},
+                    ],
+                },
+            },
+        ),
+    )
+    config = layouts.load_keyboard_layout(path)
+
+    assert config["row_settings"][1]["takeover_rows"] == (
+        {"id": "source", "offset": 0},
+    )
+    assert config["row_settings"][2]["takeover_rows"] == (
+        {"id": "middle", "offset": 0},
+        {"id": "source", "offset": 2},
+    )
+
+
+def test_invalid_takeover_rows_raise():
+    def layout_with_takeover(takeover_rows):
+        return valid_layout(
+            rows=[["a"], ["b"], ["c"]],
+            row_settings={
+                "0": {"id": "source", "hideable": True},
+                "1": {"id": "other"},
+                "2": {"id": "target", "takeover_rows": takeover_rows},
+            },
+        )
+
+    for bad in (
+        "source",
+        [],
+        [123],
+        [""],
+        [{"id": ""}],
+        [{"offset": 1}],
+        [{"id": "source", "offset": "1"}],
+        [{"id": "source", "offset": True}],
+        ["source", {"id": "source", "offset": 1}],
+        ["missing"],
+        ["other"],
+        ["target"],
+    ):
+        with pytest.raises(ValueError):
+            layouts.validate_keyboard_layout(
+                layout_with_takeover(bad), "test.json"
+            )
+
+
+def test_row_settings_ignore_unknown_fields(tmp_path):
+    path = write_layout(
+        tmp_path,
+        valid_layout(row_settings={"0": {"future_option": "value"}}),
+    )
+    config = layouts.load_keyboard_layout(path)
+
+    assert config["row_settings"][0] == {
+        "id": "row_0",
+        "label": "Row 1",
+        "hideable": False,
+        "takeover_rows": (),
+    }
+
+
+def test_invalid_row_settings_raise():
+    for bad in (
+        [],
+        "row_0",
+        {"x": {}},
+        {"00": {}},
+        {"-1": {}},
+        {"2": {}},
+        {"0": []},
+        {"0": {"id": ""}},
+        {"0": {"id": 3}},
+        {"0": {"label": ""}},
+        {"0": {"label": 3}},
+        {"0": {"hideable": "yes"}},
+        {"0": {"id": "same"}, "1": {"id": "same"}},
+        {"1": {"id": "row_0"}},
+    ):
+        with pytest.raises(ValueError):
+            layouts.validate_keyboard_layout(
+                valid_layout(row_settings=bad), "test.json"
+            )
+
+
 @pytest.mark.parametrize("field", ["id", "label", "rows"])
 def test_missing_required_field_raises(field):
     layout = valid_layout()
@@ -198,6 +352,13 @@ def test_compact_hungarian_layout_declares_generated_alternatives(tmp_path):
     )
     assert config["auto_alternatives"] == ("altgr",)
     assert config["key_map"]["Ö"] == "KEY_0"
+    assert config["row_settings"][0] == {
+        "id": "number_row",
+        "label": "Number row",
+        "hideable": True,
+        "takeover_rows": (),
+    }
+    assert config["row_settings"][1]["hideable"] is False
     for digit in "0123456789":
         assert digit not in config["shifted"]
 

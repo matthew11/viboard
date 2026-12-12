@@ -56,6 +56,9 @@ class SettingsDialogController(ControllerBase):
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
         self.settings_layout_lock_check = None
+        self.settings_row_visibility_frame = None
+        self.settings_row_visibility_box = None
+        self.settings_row_visibility_checks = {}
         self.settings_opacity_scale = None
         self.kwin_rule_button = None
         self.language_combo = None
@@ -67,6 +70,7 @@ class SettingsDialogController(ControllerBase):
         self._syncing_hold_controls = False
         self._syncing_display_controls = False
         self._syncing_layout_items = False
+        self._syncing_row_visibility = False
 
     def create_settings_page(self):
         page = Gtk.Grid(column_spacing=12, row_spacing=10)
@@ -307,6 +311,19 @@ class SettingsDialogController(ControllerBase):
         layout_page.attach(layout_lock_check, 0, 4, 2, 1)
         self.settings_layout_lock_check = layout_lock_check
 
+        row_visibility_frame = Gtk.Frame(label="Hide rows")
+        row_visibility_frame.set_tooltip_text(
+            "Hide or show rows that the active layout marks as hideable."
+        )
+        row_visibility_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4
+        )
+        row_visibility_box.set_border_width(6)
+        row_visibility_frame.add(row_visibility_box)
+        layout_page.attach(row_visibility_frame, 0, 5, 2, 1)
+        self.settings_row_visibility_frame = row_visibility_frame
+        self.settings_row_visibility_box = row_visibility_box
+
         theme_label = Gtk.Label(label="Theme", xalign=0)
         color_combo = Gtk.ComboBoxText()
         color_combo.append_text("Change Background")
@@ -536,6 +553,7 @@ class SettingsDialogController(ControllerBase):
         self.sync_modifier_action_controls()
         self.host.header_ui.sync_layout_lock_controls()
         self.sync_display_controls()
+        self.refresh_row_visibility_controls()
         dialog.show_all()
 
     def on_settings_dialog_response(self, dialog, response_id):
@@ -565,6 +583,10 @@ class SettingsDialogController(ControllerBase):
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
         self.settings_layout_lock_check = None
+        self.settings_row_visibility_frame = None
+        self.settings_row_visibility_box = None
+        self.settings_row_visibility_checks = {}
+        self._syncing_row_visibility = False
         self.settings_opacity_scale = None
         self.kwin_rule_button = None
         self.language_combo = None
@@ -630,6 +652,11 @@ class SettingsDialogController(ControllerBase):
 
     def on_settings_layout_lock_toggled(self, widget):
         self.host.header_ui.set_layout_lock(widget.get_active())
+
+    def on_settings_row_visibility_toggled(self, widget, row_id):
+        if self._syncing_row_visibility:
+            return
+        self.host.layouts.set_row_hidden(row_id, widget.get_active())
 
     def on_settings_hold_mode_toggled(self, widget, mode):
         if self._syncing_hold_controls or not widget.get_active():
@@ -789,6 +816,46 @@ class SettingsDialogController(ControllerBase):
         self.populate_orientation_layout_combo(
             self.landscape_layout_combo, ORIENTATION_LANDSCAPE
         )
+        self.refresh_row_visibility_controls()
+
+    def refresh_row_visibility_controls(self):
+        if self.settings_row_visibility_box is None:
+            return
+
+        self._syncing_row_visibility = True
+        try:
+            for child in self.settings_row_visibility_box.get_children():
+                self.settings_row_visibility_box.remove(child)
+            self.settings_row_visibility_checks = {}
+
+            options = self.host.layouts.get_row_visibility_options()
+            if not options:
+                hint = Gtk.Label(
+                    label="No rows in the active layout can be hidden."
+                )
+                hint.set_xalign(0)
+                hint.set_line_wrap(True)
+                hint.set_sensitive(False)
+                self.settings_row_visibility_box.pack_start(
+                    hint, False, False, 0
+                )
+            else:
+                for option in options:
+                    check = Gtk.CheckButton(label=option["label"])
+                    check.set_active(option["hidden"])
+                    check.connect(
+                        "toggled",
+                        self.on_settings_row_visibility_toggled,
+                        option["id"],
+                    )
+                    self.settings_row_visibility_box.pack_start(
+                        check, False, False, 0
+                    )
+                    self.settings_row_visibility_checks[option["id"]] = check
+
+            self.settings_row_visibility_box.show_all()
+        finally:
+            self._syncing_row_visibility = False
 
     def on_settings_about_clicked(self, widget):
         self.host.tray.on_tray_about(widget)

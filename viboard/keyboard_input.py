@@ -24,6 +24,7 @@ from .constants import (
     MODIFIER_STATES,
 )
 from .gtk import Gdk, GLib, Gtk
+from .layouts import KeyAlternative
 from .modifier_options import ModifierOptionsPanel
 
 
@@ -729,13 +730,18 @@ class KeyboardInputController(ControllerBase):
         ):
             return False
 
-        chars = self.host.layouts.get_key_alternatives_for_display(key_event)
-        if not chars:
+        options = self.host.layouts.get_alternatives_for_press(key_event)
+        if not options:
             return False
 
         self._press_state = "alternatives"
         popup = self.ensure_alternatives_popup()
-        popup.show(self._press_widget, key_event, chars)
+        popup.show_options(
+            self._press_widget,
+            key_event,
+            options,
+            char_mode=True,
+        )
         return False
 
     def on_key_button_motion_event(self, widget, event, key_event):
@@ -809,10 +815,16 @@ class KeyboardInputController(ControllerBase):
         if state == "alternatives":
             selected = None
             if self.alternatives_popup is not None:
-                selected = self.alternatives_popup.get_selected_char()
-            if selected is not None and self.emit_character(selected):
-                pass
-            elif not self._press_primary_emitted:
+                selected = self.alternatives_popup.get_selected_value()
+
+            emitted = False
+            if isinstance(selected, KeyAlternative):
+                self.emit_key(selected.key_event)
+                emitted = True
+            elif selected is not None:
+                emitted = self.emit_character(selected)
+
+            if not emitted and not self._press_primary_emitted:
                 self.emit_key(press_key_event)
             self.cancel_press_session()
             return False

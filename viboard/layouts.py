@@ -1,7 +1,11 @@
 import json
 import os
+from collections import namedtuple
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
+
+
+KeyAlternative = namedtuple("KeyAlternative", "key_event label")
 
 
 SYSTEM_LAYOUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "languages")
@@ -202,6 +206,136 @@ def _flatten_key_attributes(keys):
     )
 
 
+def _default_row_setting(index):
+    return {
+        "id": f"row_{index}",
+        "label": f"Row {index + 1}",
+        "hideable": False,
+        "takeover_rows": (),
+    }
+
+
+def _normalize_row_settings(raw_settings, row_count):
+    """Return row metadata aligned with the rows array.
+
+    Layouts may declare settings only for some rows; every missing row gets a
+    generated id/label and is not hideable by default. The returned tuple is
+    indexed exactly like ``rows`` so consumers do not have to deal with the
+    string keys required by JSON.
+    """
+    settings = [_default_row_setting(index) for index in range(row_count)]
+    if raw_settings is None:
+        return tuple(settings)
+    if not isinstance(raw_settings, dict):
+        raise ValueError("row_settings must be an object")
+
+    seen_indices = set()
+    for key, attributes in raw_settings.items():
+        if (
+            not isinstance(key, str)
+            or not key.isascii()
+            or not key.isdigit()
+            or str(int(key)) != key
+        ):
+            raise ValueError("row_settings keys must be row indices")
+        index = int(key)
+        if index < 0 or index >= row_count:
+            raise ValueError("row_settings keys must be valid row indices")
+        if index in seen_indices:
+            raise ValueError("row_settings keys must be unique")
+        seen_indices.add(index)
+
+        if not isinstance(attributes, dict):
+            raise ValueError(f"row_settings values must be objects for row: {key}")
+
+        row_id = attributes.get("id")
+        if row_id is not None and (not isinstance(row_id, str) or not row_id):
+            raise ValueError(
+                f"row_settings id for row {key} must be a non-empty string"
+            )
+        label = attributes.get("label")
+        if label is not None and (not isinstance(label, str) or not label):
+            raise ValueError(
+                f"row_settings label for row {key} must be a non-empty string"
+            )
+        hideable = attributes.get("hideable")
+        if hideable is not None and not isinstance(hideable, bool):
+            raise ValueError(
+                f"row_settings hideable for row {key} must be a boolean"
+            )
+
+        takeover_rows = attributes.get("takeover_rows")
+        if takeover_rows is not None:
+            if not isinstance(takeover_rows, list) or not takeover_rows:
+                raise ValueError(
+                    f"row_settings takeover_rows for row {key} must be a "
+                    "non-empty list"
+                )
+            parsed_takeover_rows = []
+            seen_takeover_ids = set()
+            for reference in takeover_rows:
+                if isinstance(reference, str):
+                    reference_id = reference
+                    offset = 0
+                elif isinstance(reference, dict):
+                    reference_id = reference.get("id")
+                    offset = reference.get("offset", 0)
+                else:
+                    raise ValueError(
+                        f"row_settings takeover_rows for row {key} must "
+                        "contain strings or objects"
+                    )
+                if not isinstance(reference_id, str) or not reference_id:
+                    raise ValueError(
+                        f"row_settings takeover_rows for row {key} must use "
+                        "non-empty ids"
+                    )
+                if not isinstance(offset, int) or isinstance(offset, bool):
+                    raise ValueError(
+                        f"row_settings takeover_rows offset for row {key} "
+                        "must be an integer"
+                    )
+                if reference_id in seen_takeover_ids:
+                    raise ValueError(
+                        f"row_settings takeover_rows for row {key} must not "
+                        "repeat ids"
+                    )
+                seen_takeover_ids.add(reference_id)
+                parsed_takeover_rows.append(
+                    {"id": reference_id, "offset": offset}
+                )
+            settings[index]["takeover_rows"] = tuple(parsed_takeover_rows)
+
+        if row_id is not None:
+            settings[index]["id"] = row_id
+        if label is not None:
+            settings[index]["label"] = label
+        if hideable is not None:
+            settings[index]["hideable"] = hideable
+
+    ids = [setting["id"] for setting in settings]
+    if len(ids) != len(set(ids)):
+        raise ValueError("row_settings ids must be unique")
+
+    settings_by_id = {setting["id"]: setting for setting in settings}
+    for setting in settings:
+        for reference in setting["takeover_rows"]:
+            reference_id = reference["id"]
+            target = settings_by_id.get(reference_id)
+            if target is None:
+                raise ValueError(
+                    f"unknown takeover_rows id: {reference_id}"
+                )
+            if target is setting:
+                raise ValueError("takeover_rows must not reference the same row")
+            if not target["hideable"]:
+                raise ValueError(
+                    f"takeover_rows source must be hideable: {reference_id}"
+                )
+
+    return tuple(settings)
+
+
 def _validate_key_shapes(parts, path):
     if not isinstance(parts, list) or not parts:
         raise ValueError("key_shapes values must be non-empty lists")
@@ -250,6 +384,9 @@ def load_keyboard_layout(path):
         "label": layout["label"],
         "order": layout.get("order"),
         "rows": layout["rows"],
+        "row_settings": _normalize_row_settings(
+            layout.get("row_settings"), len(layout["rows"])
+        ),
         "language": layout.get("language", "en"),
         "variant": layout.get("variant", "default"),
         "labels": labels,
@@ -288,6 +425,8 @@ def validate_keyboard_layout(layout, path):
         for key in row:
             if not isinstance(key, str) or not key:
                 raise ValueError("each key must be a non-empty string")
+
+    _normalize_row_settings(layout.get("row_settings"), len(layout["rows"]))
 
     if "key_map" in layout:
         key_map = layout["key_map"]

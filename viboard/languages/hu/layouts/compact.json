@@ -11,6 +11,13 @@
     ["Shift_L", "Y", "X", "C", "V", "B", "N", "M", ",", ".", "Shift_R", "↑"],
     ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", "←", "↓", "→"]
   ],
+  "row_settings": {
+    "0": {
+      "id": "number_row",
+      "label": "Number row",
+      "hideable": true
+    }
+  },
   "key_map": {
     "0": "KEY_GRAVE",
     "Z": "KEY_Y",

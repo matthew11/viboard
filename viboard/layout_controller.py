@@ -12,6 +12,7 @@ from .constants import (
 from .gtk import Gdk, GLib, Gtk
 from .keymaps import merge_key_map
 from .layouts import (
+    KeyAlternative,
     discover_language_metadata,
     discover_layouts,
     get_default_layout_key,
@@ -33,6 +34,7 @@ class LayoutController(ControllerBase):
         self.language_metadata = discover_language_metadata(layout_dir)
         self.keyboard_layout_choices = get_layout_choices(self.keyboard_layouts)
         self.key_alternatives = {}
+        self.row_key_alternatives = {}
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
         self.layout_variant = "default"
         self.current_orientation = ORIENTATION_PORTRAIT
@@ -43,6 +45,7 @@ class LayoutController(ControllerBase):
         self.altgr_map = {}
         self.altgr_shift_map = {}
         self.discovered_shifted_map = {}
+        self.hidden_row_ids = set()
 
     def normalize_keyboard_layout(self, layout_key):
         if layout_key in self.keyboard_layouts:
@@ -236,7 +239,77 @@ class LayoutController(ControllerBase):
 
     def get_active_key_rows(self):
         config = self.get_layout_config()
-        return config["rows"] if config is not None else []
+        if config is None:
+            return []
+
+        rows = config["rows"]
+        if not self.hidden_row_ids:
+            return rows
+
+        row_settings = config.get("row_settings") or ()
+        if len(row_settings) != len(rows):
+            return rows
+
+        return [
+            row
+            for row, setting in zip(rows, row_settings)
+            if setting.get("id") not in self.hidden_row_ids
+        ]
+
+    def get_active_row_settings(self):
+        config = self.get_layout_config()
+        return config.get("row_settings", ()) if config is not None else ()
+
+    def get_row_visibility_options(self):
+        """Return the rows that the active layout allows hiding."""
+        return tuple(
+            {
+                "id": setting["id"],
+                "label": setting["label"],
+                "hidden": setting["id"] in self.hidden_row_ids,
+            }
+            for setting in self.get_active_row_settings()
+            if setting.get("hideable")
+        )
+
+    def set_row_hidden(self, row_id, hidden):
+        """Hide or show a row at runtime.
+
+        The state is intentionally kept in memory only; it is not written to
+        the user configuration.
+        """
+        setting = next(
+            (
+                setting
+                for setting in self.get_active_row_settings()
+                if setting["id"] == row_id
+            ),
+            None,
+        )
+        if setting is None or not setting.get("hideable"):
+            return False
+
+        hidden = bool(hidden)
+        changed = (row_id in self.hidden_row_ids) != hidden
+        if hidden:
+            self.hidden_row_ids.add(row_id)
+        else:
+            self.hidden_row_ids.discard(row_id)
+
+        if changed:
+            self._refresh_after_row_visibility_change()
+        return True
+
+    def _refresh_after_row_visibility_change(self):
+        self.host.input.cancel_press_session()
+        self.refresh_layout_character_lookup()
+        rebuilt = self.host.grid_ui.rebuild_keyboard_grid()
+        if rebuilt:
+            self.current_layout_error = None
+        self.host.suggestions_ui.update_suggestions()
+        if rebuilt and self.host.input.gesture_controller is not None:
+            self.host.input.gesture_controller.refresh_layout_cache()
+            self.host.input.gesture_controller.queue_overlay_draw()
 
     def get_active_key_labels(self):
         config = self.get_layout_config()
@@ -401,6 +474,7 @@ class LayoutController(ControllerBase):
 
         self.layout_character_lookup = lookup
         self.refresh_key_alternatives()
+        self.refresh_row_key_alternatives()
 
     def _visible_key_events(self):
         events = []
@@ -541,6 +615,100 @@ class LayoutController(ControllerBase):
                 f"'{self.keyboard_layout}': {formatted}"
             )
 
+    def _collect_hidden_row_keys(
+        self,
+        key_index,
+        source_id,
+        offset,
+        row_keys,
+        settings_by_id,
+        labels,
+        visited,
+    ):
+        """Yield the effective hidden keys of one takeover source.
+
+        A source contributes its own key at the offset position and, when it is
+        hidden too, the keys it takes over from other hidden rows. A visible
+        source contributes nothing, so a chain always stops at the first
+        visible row. Spacers are already removed from ``row_keys`` so they do
+        not consume alternative positions.
+        """
+        if source_id in visited or source_id not in self.hidden_row_ids:
+            return
+        source = settings_by_id.get(source_id)
+        if source is None:
+            return
+
+        source_index, source_setting = source
+        hidden_index = key_index + offset
+        source_keys = row_keys[source_index]
+        if 0 <= hidden_index < len(source_keys):
+            hidden_key = source_keys[hidden_index]
+            yield KeyAlternative(
+                hidden_key, labels.get(hidden_key, hidden_key)
+            )
+
+        next_visited = visited | {source_id}
+        for reference in source_setting.get("takeover_rows", ()):
+            yield from self._collect_hidden_row_keys(
+                key_index,
+                reference["id"],
+                offset + reference["offset"],
+                row_keys,
+                settings_by_id,
+                labels,
+                next_visited,
+            )
+
+    def refresh_row_key_alternatives(self):
+        config = self.get_layout_config()
+        alternatives = {}
+        if config is not None and self.hidden_row_ids:
+            rows = config["rows"]
+            settings = config.get("row_settings") or ()
+            if len(settings) == len(rows):
+                settings_by_id = {
+                    setting["id"]: (index, setting)
+                    for index, setting in enumerate(settings)
+                }
+                row_keys = [
+                    [key for key in row if not key.isspace()]
+                    for row in rows
+                ]
+                labels = self.get_active_key_labels()
+
+                for row_index, setting in enumerate(settings):
+                    if setting["id"] in self.hidden_row_ids:
+                        continue
+                    references = setting.get("takeover_rows") or ()
+                    if not references:
+                        continue
+
+                    for key_index, visible_key in enumerate(
+                        row_keys[row_index]
+                    ):
+                        seen = {visible_key}
+                        collected = []
+                        for reference in references:
+                            for alternative in self._collect_hidden_row_keys(
+                                key_index,
+                                reference["id"],
+                                reference["offset"],
+                                row_keys,
+                                settings_by_id,
+                                labels,
+                                frozenset(),
+                            ):
+                                if alternative.key_event in seen:
+                                    continue
+                                seen.add(alternative.key_event)
+                                collected.append(alternative)
+
+                        if collected:
+                            alternatives[visible_key] = tuple(collected)
+
+        self.row_key_alternatives = alternatives
+
     def apply_backend_key_map(self):
         config = self.get_layout_config()
         if config is not None:
@@ -550,6 +718,22 @@ class LayoutController(ControllerBase):
     def get_key_alternatives(self, key_event):
         """Return the alternatives defined for a key in the active layout."""
         return tuple(self.key_alternatives.get(key_event, ()))
+
+    def get_row_key_alternatives(self, key_event):
+        """Return keys taken over from hidden rows for a key."""
+        return tuple(self.row_key_alternatives.get(key_event, ()))
+
+    def get_alternatives_for_press(self, key_event):
+        """Return character and key alternatives in popup option form."""
+        options = [
+            (char, char)
+            for char in self.get_key_alternatives_for_display(key_event)
+        ]
+        options.extend(
+            (alternative.label, alternative)
+            for alternative in self.get_row_key_alternatives(key_event)
+        )
+        return tuple(options)
 
     def get_key_alternatives_for_display(self, key_event):
         """Return alternatives with the same case as the key currently shows."""
@@ -567,7 +751,10 @@ class LayoutController(ControllerBase):
         return tuple(display)
 
     def has_key_alternatives(self, key_event):
-        return bool(self.get_key_alternatives(key_event))
+        return bool(
+            self.get_key_alternatives(key_event)
+            or self.get_row_key_alternatives(key_event)
+        )
 
     def set_keyboard_layout(self, layout_key):
         if layout_key == "auto":
@@ -590,6 +777,8 @@ class LayoutController(ControllerBase):
     def _apply_layout(self, layout_key):
         self.host.input.cancel_press_session()
         normalized_layout = self.normalize_keyboard_layout(layout_key)
+        if normalized_layout != self.keyboard_layout:
+            self.hidden_row_ids = set()
         self.keyboard_layout = normalized_layout
         self._active_layout_config = None
         metadata = self.keyboard_layouts[normalized_layout]
@@ -608,6 +797,7 @@ class LayoutController(ControllerBase):
         self.host.tray.sync_tray_items()
         self.host.settings_io.save_settings()
         self.refresh_header_layout_selector()
+        self.host.settings_ui.refresh_row_visibility_controls()
         if rebuilt and self.host.input.gesture_controller is not None:
             self.host.input.gesture_controller.refresh_layout_cache()
             self.host.input.gesture_controller.queue_overlay_draw()

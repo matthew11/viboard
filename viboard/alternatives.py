@@ -12,6 +12,7 @@ keyboard session decides which cell is selected from the pointer position.
 from collections import namedtuple
 
 from .gtk import Gtk, Pango
+from .layouts import KeyAlternative
 
 
 PopupOption = namedtuple("PopupOption", "label value icon show_label")
@@ -35,6 +36,7 @@ class AlternativesPopup:
         self.current_value = None
         self.cells = []
         self.cell_labels = []
+        self.key_cell_labels = set()
         self.key_widget = None
         self.selected_index = None
         self.cell_width = MIN_CELL_SIZE
@@ -73,6 +75,7 @@ class AlternativesPopup:
         self.current_value = None
         self.cells = []
         self.cell_labels = []
+        self.key_cell_labels = set()
         self.key_widget = None
         self.selected_index = None
         self._font_size = None
@@ -114,7 +117,7 @@ class AlternativesPopup:
         for cell in self.cells:
             cell.set_size_request(cell_width, cell_height)
         for label in self.cell_labels:
-            if self.char_mode:
+            if self.char_mode and label not in self.key_cell_labels:
                 self._apply_cell_font(label)
             else:
                 self._apply_option_font(label)
@@ -162,6 +165,7 @@ class AlternativesPopup:
         self.selected_index = None
         self.cells = []
         self.cell_labels = []
+        self.key_cell_labels = set()
         self.key_widget = key_widget
         self._clear_grid()
 
@@ -199,7 +203,14 @@ class AlternativesPopup:
                 label.set_yalign(0.5)
                 label.set_hexpand(True)
                 label.set_vexpand(True)
-                self._apply_cell_font(label)
+                label.set_ellipsize(Pango.EllipsizeMode.END)
+                if isinstance(option.value, KeyAlternative):
+                    # Key labels can be longer than a single character, so
+                    # use the smaller option font and let the label ellipsize.
+                    self._apply_option_font(label)
+                    self.key_cell_labels.add(label)
+                else:
+                    self._apply_cell_font(label)
                 self.cell_labels.append(label)
                 cell.pack_start(label, True, True, 0)
             else:
