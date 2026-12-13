@@ -49,18 +49,40 @@ def test_ensure_generated_layouts_registers_czech(keyboard):
 
     ids, generated = keyboard.layouts.ensure_generated_layouts("cs", "cz")
     assert generated is True
+    assert set(ids) == {"compact"}
     for layout_id in ids.values():
         assert layout_id in keyboard.layouts.keyboard_layouts
     assert "cs" in keyboard.layouts.language_metadata
     assert keyboard.layouts.language_metadata["cs"]["xkb_layout"] == "cz"
+    assert (
+        keyboard.layouts.language_metadata["cs"]["default_portrait"]
+        == "xkb-compact"
+    )
     path = os.path.join(
-        keyboard.CONFIG_DIR, "languages", "cs", "layouts", "xkb-cz-full.json"
+        keyboard.CONFIG_DIR,
+        "languages",
+        "cs",
+        "layouts",
+        "xkb-cz-compact.json",
     )
     assert os.path.isfile(path)
+    for missing_style in ("full", "full-numpad"):
+        assert not os.path.isfile(
+            os.path.join(
+                keyboard.CONFIG_DIR,
+                "languages",
+                "cs",
+                "layouts",
+                f"xkb-cz-{missing_style}.json",
+            )
+        )
 
     packaged = keyboard.layouts.find_packaged_layout("cs", "cz", "")
-    assert packaged == "xkb-cz-full"
-    assert "generated" in keyboard.layouts.keyboard_layouts["xkb-cz-full"]["label"].lower()
+    assert packaged == "xkb-cz-compact"
+    assert (
+        "generated"
+        in keyboard.layouts.keyboard_layouts["xkb-cz-compact"]["label"].lower()
+    )
 
 
 def test_detected_packaged_layout_does_not_generate_or_warn(keyboard):
@@ -81,9 +103,11 @@ def test_detected_unknown_language_generates_and_warns(keyboard):
     pump()
 
     assert keyboard.language == "cs"
-    assert keyboard.layouts.keyboard_layout == "xkb-cz-full"
+    assert keyboard.layouts.keyboard_layout == "xkb-cz-compact"
     assert "xkb-cz-compact" in keyboard.layouts.keyboard_layouts
-    assert "xkb-cz-mini" in keyboard.layouts.keyboard_layouts
+    assert "xkb-cz-full" not in keyboard.layouts.keyboard_layouts
+    assert "xkb-cz-full-numpad" not in keyboard.layouts.keyboard_layouts
+    assert "xkb-cz-mini" not in keyboard.layouts.keyboard_layouts
     assert keyboard.generated_layout_warning.is_showing() is True
 
     # A second detection of the same layout must not hide the notice that has
@@ -97,6 +121,9 @@ def test_detected_unknown_language_generates_and_warns(keyboard):
     pump()
     assert keyboard.generated_layout_warning.is_showing() is False
 
+    keyboard.layouts.ensure_generated_layouts(
+        "cs", "cz", styles=("full", "full-numpad", "mini")
+    )
     keyboard.layouts._apply_layout("xkb-cz-mini")
     assert "1" in keyboard.layouts.get_key_alternatives("Q")
     key_event, _modifiers = keyboard.input.character_to_key_event("1")
@@ -107,6 +134,10 @@ def test_detected_unknown_language_generates_and_warns(keyboard):
 
     keyboard.layouts._apply_layout("xkb-cz-full")
     assert keyboard.layouts.get_key_alternatives("Q") == ()
+    assert "KP_Plus" not in keyboard.grid_ui.key_buttons
+    assert "F1" in keyboard.grid_ui.key_buttons
+
+    keyboard.layouts._apply_layout("xkb-cz-full-numpad")
     assert "KP_Plus" in keyboard.grid_ui.key_buttons
     assert "F1" in keyboard.grid_ui.key_buttons
 
@@ -122,7 +153,7 @@ def test_detected_known_language_unknown_variant_generates(keyboard):
     assert keyboard.generated_layout_warning.is_showing() is True
 
 
-def test_regenerate_button_updates_the_current_language(keyboard):
+def test_regenerate_button_updates_the_current_language(keyboard, monkeypatch):
     _require_xkb()
 
     keyboard.layouts.set_keyboard_layout("de")
@@ -131,17 +162,138 @@ def test_regenerate_button_updates_the_current_language(keyboard):
 
     button = keyboard.settings_ui.settings_regenerate_xkb_button
     status = keyboard.settings_ui.settings_generated_layout_status
+    checks = keyboard.settings_ui.settings_generated_layout_checks
     assert button is not None
     assert status is not None
+    assert set(checks) == {"full", "full-numpad", "compact", "mini"}
+    assert {style for style, check in checks.items() if check.get_active()} == {
+        "compact"
+    }
+    monkeypatch.setattr(
+        keyboard.settings_ui,
+        "confirm_regenerate_xkb_layouts",
+        lambda styles: True,
+    )
 
     button.clicked()
     pump()
 
     assert "Regenerated" in status.get_text()
-    assert "3 layouts" in status.get_text()
+    assert "1 layout" in status.get_text()
+    assert "xkb-de-compact" in keyboard.layouts.keyboard_layouts
+    assert "xkb-de-full" not in keyboard.layouts.keyboard_layouts
+    assert "xkb-de-full-numpad" not in keyboard.layouts.keyboard_layouts
+    assert "xkb-de-mini" not in keyboard.layouts.keyboard_layouts
+
+    checks["full"].set_active(True)
+    checks["full-numpad"].set_active(True)
+    checks["mini"].set_active(True)
+    button.clicked()
+    pump()
+
+    assert "4 layouts" in status.get_text()
     assert "xkb-de-full" in keyboard.layouts.keyboard_layouts
+    assert "xkb-de-full-numpad" in keyboard.layouts.keyboard_layouts
     assert "xkb-de-compact" in keyboard.layouts.keyboard_layouts
     assert "xkb-de-mini" in keyboard.layouts.keyboard_layouts
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_regenerate_button_can_be_cancelled_before_overwriting(
+    keyboard, monkeypatch
+):
+    _require_xkb()
+
+    keyboard.layouts.set_keyboard_layout("de")
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    asked = []
+
+    def confirm(styles):
+        asked.append(styles)
+        return False
+
+    monkeypatch.setattr(
+        keyboard.settings_ui, "confirm_regenerate_xkb_layouts", confirm
+    )
+    button = keyboard.settings_ui.settings_regenerate_xkb_button
+    status = keyboard.settings_ui.settings_generated_layout_status
+    button.clicked()
+    pump()
+
+    assert asked == [("compact",)]
+    assert "cancelled" in status.get_text().lower()
+    assert "xkb-de-compact" not in keyboard.layouts.keyboard_layouts
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_regenerate_confirmation_warns_about_overwriting(
+    keyboard, monkeypatch
+):
+    from viboard import settings_dialog
+
+    calls = {}
+
+    class FakeDialog:
+        def __init__(self, **kwargs):
+            calls["text"] = kwargs.get("text")
+
+        def add_buttons(self, *args):
+            calls["buttons"] = args
+
+        def set_default_response(self, response):
+            calls["default"] = response
+
+        def format_secondary_text(self, text):
+            calls["secondary"] = text
+
+        def run(self):
+            return settings_dialog.Gtk.ResponseType.CANCEL
+
+        def destroy(self):
+            calls["destroyed"] = True
+
+    monkeypatch.setattr(
+        settings_dialog.Gtk, "MessageDialog", FakeDialog
+    )
+    controller = keyboard.settings_ui
+    assert (
+        controller.confirm_regenerate_xkb_layouts(("full", "compact"))
+        is False
+    )
+    assert "overwrite" in calls["text"].lower()
+    assert "full" in calls["secondary"].lower()
+    assert "compact" in calls["secondary"].lower()
+    assert "manual changes" in calls["secondary"].lower()
+    assert (
+        calls["default"] == settings_dialog.Gtk.ResponseType.CANCEL
+    )
+    assert calls["destroyed"] is True
+
+
+def test_regenerate_button_requires_a_selected_variant(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.set_keyboard_layout("de")
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    button = keyboard.settings_ui.settings_regenerate_xkb_button
+    status = keyboard.settings_ui.settings_generated_layout_status
+    checks = keyboard.settings_ui.settings_generated_layout_checks
+    for check in checks.values():
+        check.set_active(False)
+
+    button.clicked()
+    pump()
+
+    assert "Select at least one" in status.get_text()
+    assert "xkb-de-compact" not in keyboard.layouts.keyboard_layouts
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -150,7 +302,9 @@ def test_regenerate_button_updates_the_current_language(keyboard):
 def test_generated_mini_numbers_follow_the_layout(keyboard):
     _require_xkb()
 
-    keyboard.layouts.ensure_generated_layouts("hu", "hu")
+    keyboard.layouts.ensure_generated_layouts(
+        "hu", "hu", styles=("mini",)
+    )
     keyboard.layouts._apply_layout("xkb-hu-mini")
     key_event, _modifiers = keyboard.input.character_to_key_event("0")
     assert key_event == "`"
@@ -165,7 +319,9 @@ def test_generated_mini_numbers_follow_the_layout(keyboard):
         set(keyboard.layouts.get_key_alternatives("U"))
     )
 
-    keyboard.layouts.ensure_generated_layouts("cs", "cz")
+    keyboard.layouts.ensure_generated_layouts(
+        "cs", "cz", styles=("mini",)
+    )
     keyboard.layouts._apply_layout("xkb-cz-mini")
     key_event, modifiers = keyboard.input.character_to_key_event("0")
     assert key_event == "0"
@@ -173,11 +329,29 @@ def test_generated_mini_numbers_follow_the_layout(keyboard):
     assert "0" in keyboard.layouts.get_key_alternatives("P")
 
 
-def test_hu_full_builds_with_function_and_numpad_keys(keyboard):
+def test_hu_full_builds_with_function_keys_without_numpad(keyboard):
     keyboard.layouts.set_keyboard_layout("hu-full")
     pump()
 
     assert keyboard.layouts.keyboard_layout == "hu-full"
+    assert "F1" in keyboard.grid_ui.key_buttons
+    assert "KP_Plus" not in keyboard.grid_ui.key_buttons
+    assert "KP_Enter" not in keyboard.grid_ui.key_buttons
+    assert "LSGT" in keyboard.grid_ui.key_buttons
+    assert keyboard.grid_ui.get_key_metrics("\\")[0] == 3
+    assert keyboard.layouts.get_active_row_settings()[0]["gap_bottom"] == 50
+    gaps = keyboard.grid_ui._gap_placements
+    assert any(gap["col"] == 30 for gap in gaps)
+
+    assert keyboard.input.character_to_key_event("ö")[0] == "0"
+    assert keyboard.input.character_to_key_event("í")[0] == "LSGT"
+
+
+def test_hu_full_numpad_builds_with_function_and_numpad_keys(keyboard):
+    keyboard.layouts.set_keyboard_layout("hu-full-numpad")
+    pump()
+
+    assert keyboard.layouts.keyboard_layout == "hu-full-numpad"
     assert "F1" in keyboard.grid_ui.key_buttons
     assert "KP_Plus" in keyboard.grid_ui.key_buttons
     assert "KP_Enter" in keyboard.grid_ui.key_buttons
@@ -194,12 +368,16 @@ def test_hu_full_builds_with_function_and_numpad_keys(keyboard):
 def test_regenerate_generated_language_keeps_the_selected_variant(keyboard):
     _require_xkb()
 
-    keyboard.layouts.ensure_generated_layouts("cs", "cz")
+    keyboard.layouts.ensure_generated_layouts(
+        "cs",
+        "cz",
+        styles=("full", "full-numpad", "compact", "mini"),
+    )
     keyboard.layouts._apply_layout("xkb-cz-mini")
     message = keyboard.layouts.regenerate_current_language()
     pump()
 
-    assert "Regenerated 3 layouts" in message
+    assert "Regenerated 1 layout" in message
     assert keyboard.layouts.keyboard_layout == "xkb-cz-mini"
 
 

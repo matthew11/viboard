@@ -59,6 +59,15 @@ def is_wayland_session():
     return bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
+def supports_focus_reporting():
+    """Whether the desktop currently reports text input focus changes.
+
+    Only KDE Plasma is wired up today; keeping the check here lets other
+    backends be added without changing the settings UI or the controllers.
+    """
+    return is_kde_environment()
+
+
 def configure_gdk_backend():
     if os.environ.get("GDK_BACKEND"):
         return

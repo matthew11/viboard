@@ -416,11 +416,22 @@ def test_invalid_json_raises(tmp_path):
 
 def test_discover_packaged_layouts(tmp_path):
     found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
-    for expected in ("en", "de", "fr", "hu", "hu-compact", "hu-full", "ru", "sv"):
+    for expected in (
+        "en",
+        "de",
+        "fr",
+        "hu",
+        "hu-compact",
+        "hu-full",
+        "hu-full-numpad",
+        "ru",
+        "sv",
+    ):
         assert expected in found
     assert found["en"]["language"] == "en"
     assert found["hu-compact"]["variant"] == "compact"
     assert found["hu-full"]["variant"] == "full"
+    assert found["hu-full-numpad"]["variant"] == "full-numpad"
     assert found["en"]["path"].endswith(".json")
 
 

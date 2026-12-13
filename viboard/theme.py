@@ -3,7 +3,6 @@
 from .constants import (
     COLOR_CHOICES,
     ENHANCED_BACKGROUND_PRESET,
-    LIGHT_BACKGROUND_COLORS,
     ONBOARD_BACKGROUND_PRESET,
 )
 from .environment import DESKTOP_ENV
@@ -36,11 +35,7 @@ class ThemeController(ControllerBase):
         if "GNOME" in DESKTOP_ENV:
             gnome_specific = "background-image: none;"
         theme_opacity = max(0.0, min(1.0, float(self.opacity)))
-        command_modifier_rgb = (
-            (0, 0, 0)
-            if self.host.style_variant == "classic" and self.host.bg_color == "255,0,0"
-            else (194, 40, 40)
-        )
+        command_modifier_rgb = (194, 40, 40)
 
         def rgba(rgb_values, alpha_scale=1.0):
             red, green, blue = rgb_values
@@ -105,7 +100,15 @@ class ThemeController(ControllerBase):
         lock_key_border = "1px solid transparent"
         lock_key_background = "transparent"
         lock_key_image = "none"
-        lock_key_color = self.host.text_color
+        lock_key_color = "white"
+        header_text = "white"
+        menu_background = "black"
+        menu_text = "white"
+        menu_border = "transparent"
+        menu_hover_background = "black"
+        menu_hover_border = "transparent"
+        menu_hover_text = "white"
+        menu_separator = "transparent"
         # The resting (unlocked) look is deliberately flat: only the icon is
         # visible, so an inactive toggle cannot be mistaken for the filled
         # checked state. The high-specificity selector also keeps the theme's
@@ -131,6 +134,14 @@ class ThemeController(ControllerBase):
                 f"{rgba((75, 86, 109), 1.0)}, {rgba((42, 51, 69), 1.0)})"
             )
             lock_key_color = rgba((244, 247, 251), 1.0)
+            header_text = rgba((239, 243, 250), 1.0)
+            menu_background = rgba((31, 39, 53), 1.0)
+            menu_text = header_text
+            menu_border = rgba((13, 21, 33), 1.0)
+            menu_hover_background = rgba((49, 59, 79), 1.0)
+            menu_hover_border = "#00CACB"
+            menu_hover_text = header_text
+            menu_separator = rgba((255, 255, 255), 0.12)
             css = f"""
             #viboard-main {{
                 background-color: {rgba((18, 24, 33), 1.0)};
@@ -212,6 +223,9 @@ class ThemeController(ControllerBase):
                 min-width: 70px;
                 min-height: 18px;
                 color: {rgba((239, 243, 250), 1.0)};
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
                 margin: 0px 2px;
             }}
 
@@ -223,8 +237,17 @@ class ThemeController(ControllerBase):
 
             #viboard-main #opacity-scale trough {{
                 min-height: 6px;
+                border: 1px solid {rgba((13, 21, 33), 1.0)};
                 border-radius: 3px;
                 background-color: {rgba((13, 21, 33), 1.0)};
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            #viboard-main #opacity-scale highlight {{
+                border-radius: 3px;
+                background-color: {rgba((239, 243, 250), 0.35)};
+                background-image: none;
             }}
 
             #viboard-main #opacity-scale slider {{
@@ -233,6 +256,14 @@ class ThemeController(ControllerBase):
                 border: 1px solid {rgba((13, 21, 33), 1.0)};
                 border-radius: 12px;
                 background-color: {rgba((239, 243, 250), 1.0)};
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            #viboard-main #opacity-scale value {{
+                color: {rgba((239, 243, 250), 1.0)};
+                background-color: transparent;
+                background-image: none;
             }}
 
             #viboard-main #headbar-button,
@@ -313,11 +344,6 @@ class ThemeController(ControllerBase):
                 color: {rgba((247, 248, 251), 1.0)};
             }}
 
-            #viboard-main tooltip {{
-                color: white;
-                padding: 5px;
-            }}
-
             #viboard-main #combobox button.combo {{
                 color: {rgba((239, 243, 250), 1.0)};
                 padding: 5px;
@@ -376,7 +402,17 @@ class ThemeController(ControllerBase):
             pressed_rgb = adjust_rgb(base_rgb, 78)
             suggestion_rgb = adjust_rgb(base_rgb, 18)
             text_rgb = contrast_text_rgb(key_rgb)
+            header_text_rgb = contrast_text_rgb(header_rgb)
+            header_text = f"rgb({rgb_css(header_text_rgb)})"
+            menu_hover_rgb = adjust_rgb(header_rgb, 24)
+            menu_background = rgba(header_rgb, 1.0)
+            menu_text = header_text
             accent = accent_color(base_rgb)
+            menu_border = accent
+            menu_hover_background = rgba(menu_hover_rgb, 1.0)
+            menu_hover_border = accent
+            menu_hover_text = f"rgb({rgb_css(contrast_text_rgb(menu_hover_rgb))})"
+            menu_separator = rgba(adjust_rgb(header_rgb, 18), 0.6)
             lock_key_border = "1px solid transparent"
             lock_key_background = rgba(key_rgb, 1.0)
             lock_key_image = "none"
@@ -411,7 +447,7 @@ class ThemeController(ControllerBase):
                 border: 1px solid transparent;
                 border-radius: 6px;
                 margin: 0px 2px;
-                color: rgb({rgb_css(text_rgb)});
+                color: {header_text};
                 background-color: transparent;
                 background-image: none;
                 {gnome_specific};
@@ -431,25 +467,28 @@ class ThemeController(ControllerBase):
 
             #viboard-main headerbar button:active,
             #viboard-main #combobox button.combo:active {{
-                border: 1px solid rgb({rgb_css(text_rgb)});
+                border: 1px solid {header_text};
                 background-color: {rgba(pressed_rgb, 1.0)};
                 background-image: none;
             }}
 
             #viboard-main headerbar button label,
             #viboard-main headerbar .title {{
-                color: rgb({rgb_css(text_rgb)});
+                color: {header_text};
             }}
 
             #viboard-main #opacity-scale {{
                 min-width: 70px;
                 min-height: 18px;
-                color: rgb({rgb_css(text_rgb)});
+                color: {header_text};
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
                 margin: 0px 2px;
             }}
 
             #viboard-main #opacity-icon {{
-                color: rgb({rgb_css(text_rgb)});
+                color: {header_text};
                 font-size: 10px;
                 min-width: 12px;
             }}
@@ -459,6 +498,14 @@ class ThemeController(ControllerBase):
                 border: 1px solid {accent};
                 border-radius: 3px;
                 background-color: {rgba(key_rgb, 0.55)};
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            #viboard-main #opacity-scale highlight {{
+                border-radius: 3px;
+                background-color: {accent};
+                background-image: none;
             }}
 
             #viboard-main #opacity-scale slider {{
@@ -466,7 +513,15 @@ class ThemeController(ControllerBase):
                 min-height: 16px;
                 border: 1px solid {accent};
                 border-radius: 12px;
-                background-color: rgb({rgb_css(text_rgb)});
+                background-color: {header_text};
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            #viboard-main #opacity-scale value {{
+                color: {header_text};
+                background-color: transparent;
+                background-image: none;
             }}
 
             #viboard-main #headbar-button,
@@ -525,11 +580,6 @@ class ThemeController(ControllerBase):
                 color: white;
             }}
 
-            #viboard-main tooltip {{
-                color: white;
-                padding: 5px;
-            }}
-
             #viboard-main #combobox button.combo {{
                 color: rgb({rgb_css(text_rgb)});
                 padding: 5px;
@@ -567,161 +617,105 @@ class ThemeController(ControllerBase):
                 background-color: {rgba(hover_rgb, 1.0)};
             }}
             """
-        else:
-            lock_key_border = f"1px solid {self.host.text_color}"
-            lock_key_background = f"alpha({self.host.text_color}, 0.16)"
-            lock_key_image = "none"
-            lock_key_color = self.host.text_color
-            popup_background = f"rgb({self.host.bg_color})"
-            popup_border = f"1px solid {self.host.text_color}"
-            popup_cell_background = "transparent"
-            popup_cell_border = f"1px solid {self.host.text_color}"
-            popup_cell_text = self.host.text_color
-            popup_hover_background = f"alpha({self.host.text_color}, 0.16)"
-            popup_current_border = "1px solid #00CACB"
-            popup_selected_background = f"alpha({self.host.text_color}, 0.25)"
-            popup_selected_text = self.host.text_color
-            css = f"""
-            #viboard-main {{
-                background-color: rgba({self.host.bg_color}, {self.opacity});
+
+        css += f"""
+            #viboard-main #header-title {{
+                color: {header_text};
             }}
 
-            #viboard-main headerbar {{
-                background-color: rgba({self.host.bg_color}, {self.opacity});
-                border: 0px;
+            #viboard-main #layout-selector,
+            #viboard-main #layout-selector label {{
+                color: {header_text};
+            }}
+
+            tooltip {{
+                background-color: {menu_background};
+                border: 1px solid {menu_border};
+                border-radius: 4px;
+                color: {menu_text};
+                background-image: none;
                 box-shadow: none;
-                padding: 0px 2px;
-                min-height: 18px;
-            }}
-
-            #viboard-main headerbar button {{
-                min-width: 1px;
-                padding: 0px;
-                border: 0px;
-                margin: 0px;
-                {gnome_specific}
-            }}
-
-            #viboard-main headerbar .titlebutton {{
-                min-width: 16px;
-                min-height: 16px;
-            }}
-
-            #viboard-main headerbar button label {{
-                color: {self.host.text_color};
-            }}
-
-            #viboard-main #opacity-scale {{
-                min-width: 70px;
-                min-height: 18px;
-                color: {self.host.text_color};
-                margin: 0px 2px;
-            }}
-
-            #viboard-main #opacity-icon {{
-                color: {self.host.text_color};
-                font-size: 10px;
-                min-width: 12px;
-            }}
-
-            #viboard-main #opacity-scale trough {{
-                min-height: 6px;
-                border: 1px solid {self.host.text_color};
-                border-radius: 3px;
-                background-color: transparent;
-            }}
-
-            #viboard-main #opacity-scale slider {{
-                min-width: 16px;
-                min-height: 16px;
-                border: 1px solid {self.host.text_color};
-                border-radius: 12px;
-                background-color: {self.host.text_color};
-            }}
-
-            #viboard-main #headbar-button,
-            #viboard-main #combobox button.combo {{
-                background-image: none;
-            }}
-
-            #viboard-main #grid button label {{
-                color: {self.host.text_color};
-            }}
-
-            #viboard-main #grid button {{
-                min-width: 1px;
-                border: 1px solid {self.host.text_color};
-                background-image: none;
-                padding: 1px;
-                margin: 1px;
-            }}
-
-            #viboard-main button {{
-                background-color: transparent;
-                color: {self.host.text_color};
-            }}
-
-            #viboard-main #grid button:hover {{
-                border: 1px solid #00CACB;
-            }}
-
-            #viboard-main #grid button.pressed,
-            #viboard-main #grid button.pressed:hover {{
-                border: 1px solid {self.host.text_color};
-            }}
-
-            #viboard-main #grid button.active-modifier {{
-                border: 1px solid #00CACB;
-                {gnome_specific}
-            }}
-
-            #viboard-main #grid button.active-command-modifier {{
-                border: 1px solid rgb{command_modifier_rgb};
-                color: white;
-                background-color: {rgba(command_modifier_rgb, 1.0)};
-                background-image: none;
-                {gnome_specific}
-            }}
-
-            #viboard-main #grid button.active-command-modifier label {{
-                color: white;
-            }}
-
-            #viboard-main tooltip {{
-                color: white;
                 padding: 5px;
             }}
 
-            #viboard-main #combobox button.combo {{
-                color: {self.host.text_color};
-                padding: 5px;
-            }}
-
-            #viboard-main #suggestion-bar {{
+            tooltip label {{
+                color: {menu_text};
                 background-color: transparent;
+                background-image: none;
             }}
 
-            #viboard-main #suggestion-button {{
+            menu.viboard-menu {{
+                background-color: {menu_background};
+                border: 1px solid {menu_border};
+                color: {menu_text};
+                padding: 4px;
+            }}
+
+            menu.viboard-menu menuitem {{
+                color: {menu_text};
+                padding: 4px 8px;
                 border: 1px solid transparent;
+                border-radius: 4px;
                 background-image: none;
-                min-height: 0px;
-                padding: 2px 8px;
+                box-shadow: none;
+                outline: none;
             }}
 
-            #viboard-main #suggestion-button label,
-            #viboard-main #suggestion-button:disabled label {{
-                color: {self.host.text_color};
-                font-size: {self.host.suggestions_ui.suggestion_font_size}px;
+            menu.viboard-menu menuitem label {{
+                color: {menu_text};
             }}
 
-            #viboard-main #suggestion-button.has-suggestion {{
-                border: 1px solid {self.host.text_color};
+            menu.viboard-menu menuitem radio {{
+                min-width: 14px;
+                min-height: 14px;
+                border: 1px solid {menu_text};
+                border-radius: 50%;
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                color: {menu_text};
+                -gtk-icon-source: none;
             }}
 
-            #viboard-main #suggestion-button.has-suggestion:hover {{
-                border: 1px solid #00CACB;
+            menu.viboard-menu menuitem radio:checked {{
+                border-color: {menu_hover_border};
+                background-color: {menu_hover_border};
+                box-shadow: inset 0 0 0 4px {menu_background};
+                color: {menu_hover_text};
             }}
-            """
+
+            menu.viboard-menu menuitem:hover radio {{
+                border-color: {menu_hover_border};
+            }}
+
+            menu.viboard-menu menuitem check {{
+                color: {menu_text};
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            menu.viboard-menu menuitem:hover,
+            menu.viboard-menu menuitem:selected {{
+                border: 1px solid {menu_hover_border};
+                background-color: {menu_hover_background};
+                background-image: none;
+                box-shadow: none;
+                color: {menu_hover_text};
+            }}
+
+            menu.viboard-menu menuitem:hover label,
+            menu.viboard-menu menuitem:selected label,
+            menu.viboard-menu menuitem:hover radio,
+            menu.viboard-menu menuitem:selected radio,
+            menu.viboard-menu menuitem:hover check,
+            menu.viboard-menu menuitem:selected check {{
+                color: {menu_hover_text};
+            }}
+
+            menu.viboard-menu separator {{
+                background-color: {menu_separator};
+            }}
+        """
 
         css += f"""
             #viboard-main #lockscreen-bar {{
@@ -733,7 +727,7 @@ class ThemeController(ControllerBase):
                 border: 1px solid rgba(255, 255, 255, 0.45);
                 border-radius: 4px;
                 background-color: rgba(0, 0, 0, 0.55);
-                color: {self.host.text_color};
+                color: {lock_key_color};
                 font-size: 14px;
                 padding: 0px;
                 min-width: 28px;
@@ -781,7 +775,8 @@ class ThemeController(ControllerBase):
 
         css += f"""
             #viboard-main #layout-lock-button,
-            #viboard-main #key-repeat-button {{
+            #viboard-main #key-repeat-button,
+            #viboard-main #auto-visibility-button {{
                 min-width: 20px;
                 min-height: 20px;
                 padding: 3px;
@@ -794,7 +789,8 @@ class ThemeController(ControllerBase):
             }}
 
             #viboard-main #layout-lock-button.checked,
-            #viboard-main #key-repeat-button.checked {{
+            #viboard-main #key-repeat-button.checked,
+            #viboard-main #auto-visibility-button.checked {{
                 border: {lock_key_border};
                 background-color: {lock_key_background};
                 background-image: {lock_key_image};
@@ -961,14 +957,6 @@ class ThemeController(ControllerBase):
             ):
                 self.host.style_variant = "enhanced"
                 self.host.bg_color = selected_color[1]
-            else:
-                self.host.style_variant = "classic"
-                self.host.bg_color = selected_color
-
-        if self.host.bg_color in LIGHT_BACKGROUND_COLORS:
-            self.host.text_color = "#1C1C1C"
-        else:
-            self.host.text_color = "white"
         self.apply_css()
 
     def get_color_active_index(self):
@@ -985,16 +973,10 @@ class ThemeController(ControllerBase):
                 ):
                     active_label = label
                     break
-        else:
-            for label, color in COLOR_CHOICES:
-                if color == self.host.bg_color:
-                    active_label = label
-                    break
 
-        active_index = 0
-        if active_label is not None:
-            for index, (label, _color) in enumerate(COLOR_CHOICES, start=1):
-                if label == active_label:
-                    active_index = index
-                    break
-        return active_index
+        if active_label is None:
+            return -1
+        for index, (label, _color) in enumerate(COLOR_CHOICES):
+            if label == active_label:
+                return index
+        return -1

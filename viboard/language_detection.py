@@ -177,7 +177,11 @@ class LanguageDetectionController(ControllerBase):
                 preferred = self.host.layouts.get_preferred_layout(
                     language, self.host.layouts.current_orientation
                 )
-                target = preferred or ids.get("full")
+                target = (
+                    preferred
+                    or ids.get("compact")
+                    or next(iter(ids.values()), None)
+                )
         except Exception as exc:
             print(
                 "Warning: Could not use the system keyboard layout "
@@ -229,9 +233,9 @@ class LanguageDetectionController(ControllerBase):
             f"Generated layout for {label}",
             detail=(
                 f"No built-in layout matches the system keyboard layout "
-                f"'{source}', so viboard generated full, compact and mini "
-                "layouts from XKB. You can refresh them in Settings → "
-                "Layout."
+                f"'{source}', so viboard generated a compact layout from "
+                "XKB. You can generate the full and mini variants in "
+                "Settings → Layout."
             ),
             dismissible=True,
         )

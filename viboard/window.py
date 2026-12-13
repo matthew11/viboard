@@ -94,7 +94,6 @@ class VirtualKeyboard(Gtk.Window):
     # writing them goes through ``self.keyboard_settings``; the lock-screen
     # overrides (opacity, prediction and gestures) stay window-local below.
     bg_color = shared_setting("bg_color")
-    text_color = shared_setting("text_color")
     style_variant = shared_setting("style_variant")
     start_minimized = shared_setting("start_minimized")
     tray_icon_enabled = shared_setting("tray_icon_enabled")
@@ -121,6 +120,7 @@ class VirtualKeyboard(Gtk.Window):
     layout_states = shared_setting("layout_states")
     auto_show_on_focus = shared_setting("auto_show_on_focus")
     auto_hide_enabled = shared_setting("auto_hide_enabled")
+    auto_visibility_enabled = shared_setting("auto_visibility_enabled")
 
     def __init__(
         self,
@@ -206,7 +206,6 @@ class VirtualKeyboard(Gtk.Window):
         self.warning_banner = None
         if keyboard_settings is None:
             self.bg_color = "0,0,0"
-            self.text_color = "white"
             self.style_variant = "onboard"
             self.start_minimized = False
             self.tray_icon_enabled = True
@@ -222,6 +221,7 @@ class VirtualKeyboard(Gtk.Window):
             self.alternatives_enabled = True
             self.auto_show_on_focus = True
             self.auto_hide_enabled = True
+            self.auto_visibility_enabled = True
             self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
             self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
             self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
@@ -285,10 +285,14 @@ class VirtualKeyboard(Gtk.Window):
 
         self.warning_banner = WarningBanner()
         content.pack_start(self.warning_banner, False, False, 0)
+        self.theme_warning_banner = WarningBanner()
+        content.pack_start(self.theme_warning_banner, False, False, 0)
         self.dictionary_warning = WarningBanner()
         content.pack_start(self.dictionary_warning, False, False, 0)
         self.generated_layout_warning = WarningBanner()
         content.pack_start(self.generated_layout_warning, False, False, 0)
+        if getattr(self, "theme_warning", None):
+            GLib.idle_add(self.show_theme_warning)
 
         self.suggestions_ui.suggestion_revealer = Gtk.Revealer()
         self.suggestions_ui.suggestion_revealer.set_transition_type(
@@ -618,6 +622,17 @@ class VirtualKeyboard(Gtk.Window):
 
 
 
+
+    def show_theme_warning(self):
+        message = getattr(self, "theme_warning", None)
+        if not message:
+            return False
+        self.theme_warning = None
+        self.theme_warning_banner.show_warning(
+            message,
+            dismissible=True,
+        )
+        return False
 
     def on_map_preload_suggestions(self, widget, event):
         # Loading the Hunspell dictionary competes with the main thread for

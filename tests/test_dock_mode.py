@@ -7,7 +7,6 @@ DOCK_CONFIG = """\
 [DEFAULT]
 bg_color = 0,0,0
 opacity = 0.90
-text_color = white
 style_variant = onboard
 text_prediction_enabled = False
 gesture_enabled = False

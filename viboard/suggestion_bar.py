@@ -69,11 +69,15 @@ class SuggestionBarController(ControllerBase):
         else:
             button.set_label(text)
 
-    def update_suggestion_bar_visibility(self):
-        visible = (
+    def _suggestion_bar_allowed(self):
+        return bool(
             self.text_prediction_enabled
             and not self._suggestions_unavailable
+            and getattr(self.host.layouts, "current_layout_error", None) is None
         )
+
+    def update_suggestion_bar_visibility(self):
+        visible = self._suggestion_bar_allowed()
         self.suggestion_revealer.set_reveal_child(visible)
         if visible:
             self.suggestion_revealer.show()
@@ -148,7 +152,7 @@ class SuggestionBarController(ControllerBase):
                 else:
                     self._apply_dictionary_state(engine)
             elif preload and self._needs_dictionary():
-                self._start_dictionary_load(engine)
+                self.preload_suggestions()
             return
 
         self.suggestion_engine = engine
@@ -312,9 +316,7 @@ class SuggestionBarController(ControllerBase):
 
     def _apply_suggestion_display_state(self):
         loading = bool(
-            self._dictionary_loading
-            and self.text_prediction_enabled
-            and not self._suggestions_unavailable
+            self._dictionary_loading and self._suggestion_bar_allowed()
         )
         if self.suggestion_spinner is not None:
             if loading:

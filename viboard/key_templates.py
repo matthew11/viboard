@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 
 
 MAIN_WIDTH = 30
-FULL_WIDTH = 46
+FULL_WIDTH = 37
+FULL_NUMPAD_WIDTH = 46
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,7 @@ def _main_placements(
         _add(placements, key, row_offset + 1, 3 + index * 2, 2)
     _add(placements, "[", row_offset + 1, 23, 2)
     _add(placements, "]", row_offset + 1, 25, 2)
-    _add(placements, "\\", row_offset + 1, 27, 2)
+    _add(placements, "\\", row_offset + 1, 27, 3)
 
     # Home row.
     _add(placements, "CapsLock", row_offset + 2, 0, 4)
@@ -176,8 +177,12 @@ def compact_template(include_lsgt=True):
     )
 
 
-def full_template(include_lsgt=True):
-    """A 104/105-key PC-style keyboard."""
+def full_template(include_lsgt=True, include_numpad=False):
+    """A six-row PC-style keyboard.
+
+    The default full style omits the numpad; ``include_numpad`` adds the
+    five-column numeric block and widens the template accordingly.
+    """
     placements = list(
         _main_placements(
             include_lsgt=include_lsgt,
@@ -210,32 +215,38 @@ def full_template(include_lsgt=True):
     _add(placements, "End", 2, 33, 2)
     _add(placements, "PageDown", 2, 35, 2)
 
-    # Numpad.
-    _add(placements, "NumLock", 1, 38, 2)
-    _add(placements, "KP_Divide", 1, 40, 2)
-    _add(placements, "KP_Multiply", 1, 42, 2)
-    _add(placements, "KP_Minus", 1, 44, 2)
-    _add(placements, "KP_7", 2, 38, 2)
-    _add(placements, "KP_8", 2, 40, 2)
-    _add(placements, "KP_9", 2, 42, 2)
-    _add(placements, "KP_Plus", 2, 44, 2, height=2)
-    _add(placements, "KP_4", 3, 38, 2)
-    _add(placements, "KP_5", 3, 40, 2)
-    _add(placements, "KP_6", 3, 42, 2)
-    _add(placements, "KP_1", 4, 38, 2)
-    _add(placements, "KP_2", 4, 40, 2)
-    _add(placements, "KP_3", 4, 42, 2)
-    _add(placements, "KP_Enter", 4, 44, 2, height=2)
-    _add(placements, "KP_0", 5, 38, 4)
-    _add(placements, "KP_Dot", 5, 42, 2)
+    # Numpad.  The full style is available both with and without this block.
+    if include_numpad:
+        _add(placements, "NumLock", 1, 38, 2)
+        _add(placements, "KP_Divide", 1, 40, 2)
+        _add(placements, "KP_Multiply", 1, 42, 2)
+        _add(placements, "KP_Minus", 1, 44, 2)
+        _add(placements, "KP_7", 2, 38, 2)
+        _add(placements, "KP_8", 2, 40, 2)
+        _add(placements, "KP_9", 2, 42, 2)
+        _add(placements, "KP_Plus", 2, 44, 2, height=2)
+        _add(placements, "KP_4", 3, 38, 2)
+        _add(placements, "KP_5", 3, 40, 2)
+        _add(placements, "KP_6", 3, 42, 2)
+        _add(placements, "KP_1", 4, 38, 2)
+        _add(placements, "KP_2", 4, 40, 2)
+        _add(placements, "KP_3", 4, 42, 2)
+        _add(placements, "KP_Enter", 4, 44, 2, height=2)
+        _add(placements, "KP_0", 5, 38, 4)
+        _add(placements, "KP_Dot", 5, 42, 2)
 
     return Template(
-        name="full",
+        name="full-numpad" if include_numpad else "full",
         rows=6,
-        width=FULL_WIDTH,
+        width=FULL_NUMPAD_WIDTH if include_numpad else FULL_WIDTH,
         placements=tuple(placements),
         row_settings={0: {"gap_bottom": 50}},
     )
+
+
+def full_numpad_template(include_lsgt=True):
+    """The full style with a numeric keypad."""
+    return full_template(include_lsgt=include_lsgt, include_numpad=True)
 
 
 MINI_HIDDEN = (
@@ -335,6 +346,8 @@ def mini_template(include_lsgt=False):
 def get_template(name, include_lsgt=True):
     if name == "full":
         return full_template(include_lsgt=include_lsgt)
+    if name == "full-numpad":
+        return full_numpad_template(include_lsgt=include_lsgt)
     if name == "compact":
         return compact_template(include_lsgt=include_lsgt)
     if name == "mini":

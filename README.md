@@ -33,7 +33,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
-- **Automatic XKB layout import**: Generates full, compact and mini layouts from the system keyboard layout when no packaged language package exists
+- **Automatic XKB layout import**: Generates a compact layout from the system keyboard layout when no packaged language package exists; full, full + numpad and mini variants can be generated from Settings
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Optional tray icon**: Adds quick show/hide access while viboard keeps running in the background; the icon can be hidden in Settings without changing the window-close behavior
 - **uinput input backend**: Injects keys through Linux `uinput`
@@ -145,10 +145,13 @@ On Plasma 6.6, viboard also asks KWin to activate the virtual keyboard when the 
 
 ### Automatic show and hide on text focus
 
-On KDE Plasma, viboard can follow KWin's virtual-keyboard focus signal: it shows the keyboard when a text field gets focus and can hide it again when focus leaves. Both behaviours are configured under **Settings → General**:
+On KDE Plasma, viboard can follow KWin's virtual-keyboard focus signal: it shows the keyboard when a text field gets focus and can hide it again when focus leaves. Both behaviours are configured under **Settings → General** in the **Automatic visibility** group:
 
-- **Show automatically when a text field is focused** is on by default. It requires KDE Plasma and the KWin virtual keyboard to be enabled (Viboard selected as the on-screen keyboard), and viboard must already be running in the background.
+- **Follow text input focus** is the master switch for the whole feature. It is on by default. Turning it off ignores focus reports completely (including the D-Bus property queries) until it is enabled again; the two options below are disabled while the master is off.
+- **Show automatically when a text field is focused** is on by default. It requires a desktop that reports focus changes (currently KDE Plasma) and the KWin virtual keyboard to be enabled (Viboard selected as the on-screen keyboard), and viboard must already be running in the background.
 - **Hide automatically** is a checkbox, enabled by default. It hides the keyboard whenever KWin reports that text input focus was lost: clicking outside a text field, switching to another window, or using the Plasma **On-Screen Keyboard** applet's hide button. Dropdowns, menus and dialogs opened from Viboard itself are ignored, so using the keyboard's own controls does not hide it.
+
+The master switch is also available as a header button next to the layout lock and repeat buttons. It is stored as `auto_visibility_enabled` in `settings.json`. Turning it off does not change the individual show/hide preferences and does not hide an already visible keyboard; manual show/hide through the tray, header menu or `--toggle` keeps working. The lock-screen overlay remains independent of this switch.
 
 The focus detection uses KWin's `org.kde.kwin.VirtualKeyboard` D-Bus state and works for mouse clicks as well as touch. Applications that do not use the Wayland text-input protocol may not trigger it; use the tray **Show** action in that case. If viboard has been quit, it sets KWin's virtual keyboard back to disabled, so the next launch needs the virtual keyboard enabled again in System Settings.
 
@@ -185,7 +188,7 @@ When launched, viboard presents a compact keyboard with a minimal interface. The
 - **Options** - Open in-app options for typing, startup, layout, about, homepage and bug reports
 - `+ -` Increase opacity
 - `- -` Decrease opacity
-- **Background dropdown** - Change the keyboard background color or pick an enhanced color theme
+- **Background dropdown** - Change the keyboard background color or pick a color theme
 - **Right-click a key** - Send Shift + that key once
 - **Tray icon click** - Hide or show viboard
 - **Tray icon right-click** - Open tray controls when the tray backend supports a separate context menu
@@ -250,7 +253,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
 }
 ```
 
-- **`settings`** stores the global and window settings: background color, theme style, text prediction, gesture typing, key repeat, modifier gestures, Alt Gr/shifted display, tray icon, start minimized, language, opacity, text color and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the structured header layout (`header_layout`).
+- **`settings`** stores the global and window settings: background color, theme style, text prediction, gesture typing, key repeat, modifier gestures, Alt Gr/shifted display, tray icon, start minimized, language, opacity and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the structured header layout (`header_layout`).
 - **`languages`** groups everything tied to a language.
   - **`layout_preferences`** stores the portrait and landscape layout choices.
   - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
@@ -455,20 +458,23 @@ The language defaults can be overridden per language in **Settings** with the **
 
 ### Generated layouts from XKB
 
-When the active system keyboard layout has no matching language package, Viboard imports it from the system XKB configuration. The import creates three variants for the language:
+When the active system keyboard layout has no matching language package, Viboard imports it from the system XKB configuration. The import creates a **Compact** variant by default; the **Full**, **Full + Numpad** and **Mini** variants can be generated on demand from Settings:
 
-- **Full** – a 104/105-key PC layout with the function row, navigation cluster and numpad.
+- **Full** – a six-row PC layout with the function row and navigation cluster, without a numeric keypad.
+- **Full + Numpad** – the same layout with a numeric keypad.
 - **Compact** – the five-row main block: letters, numbers, punctuation, arrows and modifiers.
 - **Mini** – a four-row layout; the number row and rare punctuation are available through long-press on the visible keys.
 
-The generated files are stored under `~/.config/viboard/languages/<language>/layouts/` with IDs such as `xkb-cz-full`, `xkb-cz-compact` and `xkb-cz-mini`. They are normal layout files: you can inspect them, select them in the layout pickers, or set one as the orientation default. The first time a layout is generated a dismissible warning banner explains where it came from. Because the file remains on disk, the warning is not shown again for the same layout.
+The generated files are stored under `~/.config/viboard/languages/<language>/layouts/` with IDs such as `xkb-cz-full`, `xkb-cz-full-numpad`, `xkb-cz-compact` and `xkb-cz-mini`. They are normal layout files: you can inspect them, select them in the layout pickers, or set one as the orientation default. The first time a layout is generated a dismissible warning banner explains where it came from. Because the file remains on disk, the warning is not shown again for the same layout.
 
-**Settings → Layout → Regenerate XKB layouts** rebuilds the generated layouts for the currently selected language. It refreshes existing generated files and creates the generated mirrors for a packaged language too, but it never overwrites the packaged layouts. Generated layouts only mirror what the system keymap can type; characters that require an input method (for example CJK conversion or Vietnamese tone input) are not provided by this import.
+**Settings → Layout → Generated layouts** has a checkbox for each variant. **Regenerate selected layouts** rebuilds only the checked variants for the currently selected language, after a confirmation because existing generated files and any manual changes in them will be overwritten. The default is Compact. It refreshes existing files and creates the generated mirror for a packaged language too, but it never overwrites the packaged layouts or removes unchecked generated files. Generated layouts only mirror what the system keymap can type; characters that require an input method (for example CJK conversion or Vietnamese tone input) are not provided by this import.
 
 
 ### Locking the Layout
 
 The header has a pin button next to the layout selector. When it is enabled the layout is locked and no longer follows screen orientation changes, so rotating the device keeps the current layout. While the lock is active the button is filled with the same colour as the keyboard keys, so it follows the selected theme; clicking it again unlocks the layout and returns to the layout for the current orientation.
+
+The header also has an **Automatic visibility** button next to the pin and repeat buttons. It is the master switch for following text input focus: when checked, Viboard can show and hide itself automatically; when unchecked, all focus reports are ignored and the two options in **Settings → General → Automatic visibility** are disabled. The setting is stored as `auto_visibility_enabled`.
 
 The same toggle is available in the tray menu and in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.json`:
 
@@ -551,7 +557,7 @@ viboard follows the active system keyboard layout by default. You can also choos
 - Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources`) for the active layout.
 - Match it to the corresponding language package.
 - Switch the on-screen layout accordingly.
-- If no package matches the detected language or variant, generate full, compact and mini layouts from the system XKB configuration and show a one-time warning banner. If XKB import is unavailable, fall back to **English**.
+- If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a one-time warning banner. The full, full + numpad and mini variants can be generated from Settings. If XKB import is unavailable, fall back to **English**.
 
 To add a new language without modifying source code:
 1. Create `~/.config/viboard/languages/<lang>/layouts/default.json`.

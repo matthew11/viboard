@@ -80,13 +80,18 @@ class SettingsIOController(ControllerBase):
         if not isinstance(languages, dict):
             languages = {}
 
+        self.host.theme_warning = None
         self.host.bg_color = self._read_str(settings, "bg_color", "0,0,0").replace(
             " ", ""
         )
-        self.host.text_color = self._read_str(settings, "text_color", "white")
-        self.host.style_variant = self._read_str(
-            settings, "style_variant", "classic"
-        )
+        style_variant = self._read_str(settings, "style_variant", "onboard")
+        if style_variant not in ("onboard", "enhanced"):
+            self.host.theme_warning = (
+                f'Unknown theme "{style_variant}" in settings.json; '
+                "using the default Onboard theme."
+            )
+            style_variant = "onboard"
+        self.host.style_variant = style_variant
         self.host.start_minimized = self._read_bool(
             settings, "start_minimized", False
         )
@@ -190,6 +195,9 @@ class SettingsIOController(ControllerBase):
         )
         self.host.auto_hide_enabled = self._read_bool(
             settings, "auto_hide_enabled", True
+        )
+        self.host.auto_visibility_enabled = self._read_bool(
+            settings, "auto_visibility_enabled", True
         )
         self.host.layout_preferences = self._read_layout_preferences(languages)
         self.host.layout_states = self._read_layout_states(languages)
@@ -366,7 +374,6 @@ class SettingsIOController(ControllerBase):
         return {
             "bg_color": self.host.bg_color,
             "opacity": self.host.theme.opacity,
-            "text_color": self.host.text_color,
             "style_variant": self.host.style_variant,
             "text_prediction_enabled": self.host.suggestions_ui.text_prediction_enabled,
             "start_minimized": self.host.start_minimized,
@@ -398,6 +405,7 @@ class SettingsIOController(ControllerBase):
             "auto_layout": self.host.auto_layout,
             "auto_show_on_focus": self.host.auto_show_on_focus,
             "auto_hide_enabled": self.host.auto_hide_enabled,
+            "auto_visibility_enabled": self.host.auto_visibility_enabled,
             "width": self.host.width,
             "height": self.host.height,
             "pos_x": self.host.pos_x,

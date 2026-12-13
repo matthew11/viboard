@@ -106,3 +106,11 @@ def test_write_kwin_rule_preserves_unrelated_rules(tmp_path):
     rules = [item.strip() for item in config.get("General", "rules").split(",")]
     assert rules == ["user-rule", rule_name]
     assert config.getint("General", "count") == 2
+
+
+def test_focus_reporting_support_follows_the_desktop(monkeypatch):
+    monkeypatch.setattr(environment, "is_kde_environment", lambda: True)
+    assert environment.supports_focus_reporting() is True
+
+    monkeypatch.setattr(environment, "is_kde_environment", lambda: False)
+    assert environment.supports_focus_reporting() is False

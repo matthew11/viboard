@@ -229,3 +229,53 @@ def test_window_visibility_handlers_ignore_auto_changes():
     app._on_normal_window_hidden(None)
 
     assert calls == []
+
+
+def test_apply_ignores_focus_when_master_is_disabled():
+    app = make_app()
+    app.window = type(
+        "FakeWindow", (), {"auto_visibility_enabled": False}
+    )()
+    calls = []
+    app.auto_show = type(
+        "FakeAutoShow",
+        (),
+        {"handle_active": lambda self, active: calls.append(active)},
+    )()
+
+    app._apply_kwin_active(True)
+    app._apply_kwin_active(False)
+
+    assert calls == []
+
+
+def test_lockscreen_still_reacts_when_master_is_disabled():
+    app = make_app()
+    app._screen_locked = True
+    app.window = type(
+        "FakeWindow", (), {"auto_visibility_enabled": False}
+    )()
+    calls = []
+    app.show_lockscreen_overlay = lambda: calls.append("overlay")
+
+    app._apply_kwin_active(True)
+
+    assert calls == ["overlay"]
+
+
+def test_refresh_auto_show_does_not_query_when_master_is_disabled():
+    app = make_app()
+    app.window = type(
+        "FakeWindow", (), {"auto_visibility_enabled": False}
+    )()
+    calls = []
+    app._query_kwin_active = lambda callback: calls.append(callback)
+    app.auto_show = type(
+        "FakeAutoShow",
+        (),
+        {"cancel": lambda self: calls.append("cancel")},
+    )()
+
+    app.refresh_auto_show()
+
+    assert calls == ["cancel"]

@@ -287,12 +287,18 @@ class ViboardApplication(Gtk.Application):
     ):
         if self._ignoring_kwin_active():
             return
+        if not self._screen_locked and not self._focus_following_enabled():
+            return
         values = parameters.unpack()
         if values:
             self._apply_kwin_active(bool(values[0]))
             return
         # KWin 6.6 emits activeChanged without a payload.
         self._query_kwin_active(self.on_kwin_active_property)
+
+    def _focus_following_enabled(self):
+        window = getattr(self, "window", None)
+        return bool(getattr(window, "auto_visibility_enabled", True))
 
     def _query_kwin_active(self, callback):
         connection = self._dbus_connection
@@ -336,6 +342,8 @@ class ViboardApplication(Gtk.Application):
             if active:
                 self.show_lockscreen_overlay()
             return
+        if not self._focus_following_enabled():
+            return
         if (
             not active
             and GLib.get_monotonic_time() < self._startup_active_guard_until
@@ -346,12 +354,14 @@ class ViboardApplication(Gtk.Application):
     def refresh_auto_show(self):
         """Re-check KWin's focus state after startup or a setting change."""
         self.auto_show.cancel()
-        if self._screen_locked:
+        if self._screen_locked or not self._focus_following_enabled():
             return
         self._query_kwin_active(self.on_refresh_auto_show_property)
 
     def on_refresh_auto_show_property(self, connection, result, user_data):
         if self._ignoring_kwin_active():
+            return
+        if not self._focus_following_enabled():
             return
         active = self._read_kwin_active_result(connection, result)
         if active:

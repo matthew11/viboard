@@ -31,7 +31,14 @@ except ImportError:  # pragma: no cover - python-uinput is a runtime dependency
     uinput = None
 
 
-STYLES = (("full", "Full"), ("compact", "Compact"), ("mini", "Mini"))
+STYLES = (
+    ("full", "Full"),
+    ("full-numpad", "Full + Numpad"),
+    ("compact", "Compact"),
+    ("mini", "Mini"),
+)
+STYLE_NAMES = tuple(style for style, _label in STYLES)
+DEFAULT_STYLE = "compact"
 
 CONTROL_LABELS = {
     "Escape": "Esc",
@@ -724,17 +731,36 @@ def generated_layout_ids(layout, variant=None):
     }
 
 
+def normalize_styles(styles):
+    """Return a validated, duplicate-free tuple of layout style names."""
+    if isinstance(styles, str):
+        styles = (styles,)
+    selected = []
+    for style in styles or ():
+        if style not in STYLE_NAMES:
+            raise ValueError(f"unknown layout style: {style}")
+        if style not in selected:
+            selected.append(style)
+    if not selected:
+        raise ValueError("at least one layout style is required")
+    return tuple(selected)
+
+
 def generate_layouts(
     language,
     layout,
     variant=None,
     options=(),
     model="pc105",
+    styles=(DEFAULT_STYLE,),
 ):
-    """Generate full/compact/mini layouts for one XKB source.
+    """Generate the requested layout styles for one XKB source.
 
     The returned mapping is ``style -> layout dict``.  No files are written.
+    By default only the compact style is generated; pass an explicit
+    ``styles`` tuple to produce the full or mini variants as well.
     """
+    styles = normalize_styles(styles)
     options = tuple(option for option in (options or ()) if option)
     keymap = _compile_keymap(layout, variant, options, model)
     include_lsgt = _has_lsgt(keymap)
@@ -750,6 +776,8 @@ def generate_layouts(
 
     result = {}
     for index, (style, style_label) in enumerate(STYLES):
+        if style not in styles:
+            continue
         template = get_template(style, include_lsgt=include_lsgt)
         rows, geometry = render_template(template)
         keys = {}
@@ -898,11 +926,15 @@ def write_generated_layouts(
     description,
     write_metadata,
 ):
-    """Write generated layout files and, for new languages, metadata."""
+    """Write the generated layout files and, for new languages, metadata."""
+    selected = [style for style in STYLE_NAMES if style in layouts]
+    if not selected:
+        raise ValueError("no generated layouts to write")
+
     language_dir = os.path.join(user_layout_dir, language)
     layouts_dir = os.path.join(language_dir, "layouts")
     written = []
-    for style, _label in STYLES:
+    for style in selected:
         data = layouts[style]
         path = os.path.join(layouts_dir, f"{data['id']}.json")
         _atomic_layout_write(path, data)
@@ -931,8 +963,11 @@ def write_generated_layouts(
             if isinstance(code, str) and code and code not in codes:
                 codes.append(code)
         metadata["system_codes"] = codes
-        metadata.setdefault("default_portrait", "xkb-full")
-        metadata.setdefault("default_landscape", "xkb-full")
+        default_style = (
+            DEFAULT_STYLE if DEFAULT_STYLE in selected else selected[0]
+        )
+        metadata.setdefault("default_portrait", f"xkb-{default_style}")
+        metadata.setdefault("default_landscape", f"xkb-{default_style}")
         _atomic_json_write(metadata_path, metadata)
 
     return written

@@ -6,8 +6,7 @@ FULL_CONFIG = """\
 [DEFAULT]
 bg_color = 10, 20, 30
 opacity = 0.75
-text_color = black
-style_variant = classic
+style_variant = enhanced
 text_prediction_enabled = False
 start_minimized = True
 tray_icon_enabled = False
@@ -17,6 +16,7 @@ language = en
 auto_layout = False
 auto_show_on_focus = False
 auto_hide_enabled = False
+auto_visibility_enabled = False
 layout_lock = True
 key_repeat_enabled = False
 key_repeat_interval_ms = 250
@@ -40,8 +40,7 @@ def test_reads_all_settings(make_keyboard):
     keyboard = make_keyboard(FULL_CONFIG)
     assert keyboard.bg_color == "10,20,30"
     assert keyboard.theme.opacity == "0.75"
-    assert keyboard.text_color == "black"
-    assert keyboard.style_variant == "classic"
+    assert keyboard.style_variant == "enhanced"
     assert keyboard.start_minimized is True
     assert keyboard.tray_icon_enabled is False
     assert keyboard.suggestions_ui.text_prediction_enabled is False
@@ -49,6 +48,7 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.auto_layout is False
     assert keyboard.auto_show_on_focus is False
     assert keyboard.auto_hide_enabled is False
+    assert keyboard.auto_visibility_enabled is False
     assert keyboard.layout_lock is True
     assert keyboard.key_repeat_enabled is False
     assert keyboard.key_repeat_interval_ms == 250
@@ -115,6 +115,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard.language = "hu"
     keyboard.auto_show_on_focus = True
     keyboard.auto_hide_enabled = False
+    keyboard.auto_visibility_enabled = False
     keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
     keyboard.settings_io.save_settings()
 
@@ -123,6 +124,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert data["version"] == 1
     settings = data["settings"]
 
+    assert "text_color" not in settings
     assert settings["layout_lock"] is False
     assert settings["tray_icon_enabled"] is True
     assert settings["key_repeat_enabled"] is True
@@ -139,6 +141,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert settings["language"] == "hu"
     assert settings["auto_show_on_focus"] is True
     assert settings["auto_hide_enabled"] is False
+    assert settings["auto_visibility_enabled"] is False
     assert data["languages"]["hu"]["layout_preferences"] == {
         "portrait": "hu",
         "landscape": "hu-full",
@@ -160,6 +163,7 @@ def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):
     assert keyboard.modifier_long_press_delay_ms == 400
     assert keyboard.auto_show_on_focus is True
     assert keyboard.auto_hide_enabled is True
+    assert keyboard.auto_visibility_enabled is True
 
 
 def test_lockscreen_height_defaults_and_clamps(make_keyboard):
@@ -321,8 +325,7 @@ def test_window_local_settings_survive_shared_settings_rebuild(
 def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal = make_keyboard()
     normal.bg_color = "10,20,30"
-    normal.text_color = "black"
-    normal.style_variant = "classic"
+    normal.style_variant = "enhanced"
     normal.show_shifted_values = "all"
     normal.key_repeat_enabled = False
     normal.key_repeat_interval_ms = 250
@@ -343,8 +346,7 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
 
     assert lockscreen.keyboard_settings is normal.keyboard_settings
     assert lockscreen.bg_color == "10,20,30"
-    assert lockscreen.text_color == "black"
-    assert lockscreen.style_variant == "classic"
+    assert lockscreen.style_variant == "enhanced"
     assert lockscreen.show_shifted_values == "all"
     assert lockscreen.key_repeat_enabled is False
     assert lockscreen.key_repeat_interval_ms == 250

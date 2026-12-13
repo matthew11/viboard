@@ -34,6 +34,20 @@ class AutoShowController:
         self.cancel_show()
         self.cancel_hide()
 
+    def _enabled(self):
+        window = getattr(self.app, "window", None)
+        return bool(getattr(window, "auto_visibility_enabled", True))
+
+    def set_enabled(self, enabled):
+        """Apply the automatic-visibility kill switch immediately."""
+        if not enabled:
+            self.cancel()
+            self._stop_popup_watch()
+            return
+        window = getattr(self.app, "window", None)
+        if window is not None and window.get_visible():
+            self.set_window_visible(True)
+
     def set_window_visible(self, visible):
         """Watch for the keyboard's own popups while it is visible.
 
@@ -44,7 +58,11 @@ class AutoShowController:
         GTK grab, so new dropdowns do not need their own wiring.
         """
         if visible:
-            if self._popup_watch_id is None and is_kde_environment():
+            if (
+                self._popup_watch_id is None
+                and self._enabled()
+                and is_kde_environment()
+            ):
                 self._popup_open = self._has_open_popup()
                 self._popup_watch_id = GLib.timeout_add(
                     POPUP_WATCH_INTERVAL_MS, self._watch_popups
@@ -89,6 +107,9 @@ class AutoShowController:
             self._hide_timer_id = None
 
     def handle_active(self, active):
+        if not self._enabled():
+            self.cancel()
+            return
         if not is_kde_environment() or self.app.screen_locked:
             self.cancel()
             return
@@ -132,7 +153,8 @@ class AutoShowController:
         self._show_timer_id = None
         window = self.app.window
         if (
-            window is None
+            not self._enabled()
+            or window is None
             or self.app.screen_locked
             or not getattr(window, "auto_show_on_focus", False)
             or window.get_visible()
@@ -148,7 +170,7 @@ class AutoShowController:
     def _hide_now(self):
         self._hide_timer_id = None
         window = self.app.window
-        if window is None or self.app.screen_locked:
+        if not self._enabled() or window is None or self.app.screen_locked:
             return GLib.SOURCE_REMOVE
         if not window.get_visible():
             return GLib.SOURCE_REMOVE

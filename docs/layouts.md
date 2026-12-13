@@ -83,6 +83,7 @@ languages/
     metadata.json
     layouts/
       xkb-cz-full.json
+      xkb-cz-full-numpad.json
       xkb-cz-compact.json
       xkb-cz-mini.json
 ```
@@ -696,16 +697,19 @@ detected language/variant.
 - The language detector returns `(xkb_layout, xkb_variant)`.
 - If a packaged language has exactly the same `xkb_layout` and
   `xkb_variant` (from `metadata.json`), the packaged layout is used.
-- Otherwise Viboard generates three layouts for the source:
+- Otherwise Viboard generates the **compact** layout for the source by
+  default. The Full, Full + Numpad and Mini styles are available on demand
+  from Settings:
 
   | Style | Template | Contents |
   |---|---|---|
-  | `full` | `full_template` | 6 rows, function row, main block, navigation cluster, numpad |
+  | `full` | `full_template` | 6 rows, function row, main block, navigation cluster; no numpad |
+  | `full-numpad` | `full_numpad_template` | The full layout plus the numeric keypad |
   | `compact` | `compact_template` | 5 rows, main block only |
   | `mini` | `mini_template` | 4 rows, hidden number row and rare punctuation/LSGT |
 
-  The generated full layout is 46 units wide; compact and mini are 30 units
-  wide.
+  The full layout is 37 units wide, full + numpad is 46 units wide, and
+  compact and mini are 30 units wide.
 
 - The files are written under:
 
@@ -717,45 +721,57 @@ detected language/variant.
 
   ```text
   xkb-<layout>[-<variant>]-full.json
+  xkb-<layout>[-<variant>]-full-numpad.json
   xkb-<layout>[-<variant>]-compact.json
   xkb-<layout>[-<variant>]-mini.json
   ```
 
 - For a new language, a `metadata.json` is also written with
-  `xkb_layout`, `xkb_variant`, detection codes and `xkb-full` as the initial
-  orientation default.
+  `xkb_layout`, `xkb_variant`, detection codes and `xkb-compact` as the
+  initial orientation default. If a different style is generated for a new
+  language, that style becomes the default instead.
 
-- The generated layout's `label` ends with `, generated)`, for example:
+- The generated layout's `label` ends with `, generated)`. The compact layout
+  is generated automatically; the others use the same convention when they
+  are created from Settings, for example:
 
   ```text
-  Czech (Full, generated)
   Czech (Compact, generated)
+  Czech (Full, generated)
+  Czech (Full + Numpad, generated)
   Czech (Mini, generated)
   ```
 
-- A dismissible warning banner is shown the first time the layouts are
-  generated. No dismissal state is persisted: because the files stay on
-  disk, later runs do not generate again and therefore do not show the banner
-  again.
+- A dismissible warning banner is shown the first time a generated layout is
+  written. No dismissal state is persisted: because the compact file stays
+  on disk, later runs do not generate again and therefore do not show the
+  banner again.
 
 ### Template geometry
 
 The generated layouts use the language-independent templates in
-`viboard/key_templates.py`:
+`viboard/key_templates.py`. In the shared main block, the last QWERTY-row key
+(the physical `\` position, 3 units wide) reaches the same column as Backspace
+and Enter, so the row ends flush at column 30.
 
 - **Full**
   - F-row groups: `Esc`, F1–F4, F5–F8, F9–F12, then Print Screen / Scroll
     Lock / Pause. F1 starts above the `2` key; the Esc–F1 gap is a full key
     and the gaps inside/between the four-key groups are half a key.
   - Print Screen is above Insert, Scroll Lock above Home, Pause above Page Up.
-  - Navigation cluster and numpad are separated by a half-key gap on both
-    sides.
+  - Navigation cluster follows the main block with a half-key gap on the
+    left and a matching margin on the right. There is no numeric keypad.
   - Arrow keys are under the navigation cluster: Up under End, Left under
     Delete, Down under End, Right under Page Down.
   - Bottom row: Ctrl/Super/Alt/AltGr/Super/Ctrl are 1.5 keys wide; Space is
     6 keys; the right Shift is wide enough to align with Enter.
   - `row_settings` gives the function row `gap_bottom: 50`.
   - No `alternative_include` groups are added to the full style.
+  - The template is 37 units wide.
+- **Full + Numpad**
+  - Identical to Full, plus the numeric keypad. The numpad is separated from
+    the navigation cluster by a half-key gap on both sides.
+  - The template is 46 units wide.
 - **Compact**
   - Five-row main block.
   - Uses `alternative_include: ["altgr", "altgr_shift", "rare_letters"]` to
@@ -789,14 +805,24 @@ uses it to find files that may be overwritten.
 
 ### Regeneration
 
-**Settings → Layout → Regenerate XKB layouts** rebuilds the generated layouts
-for the **currently selected language only**:
+**Settings → Layout → Generated layouts** shows a checkbox for each style
+(Full, Full + Numpad, Compact, Mini) and a **Regenerate selected layouts**
+button. Regeneration works on the **currently selected language only** and:
 
-- refresh existing generated files for that language,
-- create the generated mirror for a packaged language source,
-- never overwrite packaged JSON files,
-- do not change the orientation defaults; the user can select a generated
+- rebuilds only the checked styles,
+- starts with only Compact checked, matching automatic generation,
+- asks for confirmation before writing, because existing generated files and
+  any manual changes in them are overwritten,
+- refreshes existing generated files for the selected styles,
+- creates the generated mirror for a packaged language source,
+- never overwrites packaged JSON files,
+- leaves unchecked generated files on disk instead of deleting them,
+- does not change the orientation defaults; the user can select a generated
   variant in the Portrait/Landscape selectors if desired.
+
+After upgrading from a version where `full` still meant the layout with a
+numpad, regenerating `full` replaces it with the numpadless version. Select
+**Full + Numpad** as well if you want to keep a numpadded generated layout.
 
 Old generated files should be refreshed this way after upgrading if you want
 the latest template geometry, labels or alternative groups.
@@ -889,7 +915,7 @@ Useful files when modifying the layout system:
 | `viboard/layout_controller.py` | Language/layout selection, orientation defaults, AltGr maps, character lookup, alternative groups, row visibility/takeover. |
 | `viboard/keyboard_grid.py` | Grid geometry, widths/heights/shapes, labels, Shift/AltGr display, gap spacers, row gaps. |
 | `viboard/keymaps.py` | Built-in friendly key ID → symbolic evdev map. |
-| `viboard/key_templates.py` | Language-independent full/compact/mini geometry used by generated layouts. |
+| `viboard/key_templates.py` | Language-independent full/full-numpad/compact/mini geometry used by generated layouts. |
 | `viboard/xkb_layouts.py` | XKB import, layout generation, generated file/metadata writing, template use. |
 | `viboard/language_detection.py` | KDE/GNOME system layout detection and XKB language resolution. |
 | `viboard/settings_io.py` | Language/layout preferences, hidden row state, settings persistence. |

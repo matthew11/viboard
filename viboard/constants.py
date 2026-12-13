@@ -64,20 +64,10 @@ COLOR_PRESETS = [
 COLOR_CHOICES = [
     ("Onboard Droid Theme", ONBOARD_BACKGROUND_PRESET),
     *[
-        (f"Enhanced {label}", (ENHANCED_BACKGROUND_PRESET, color))
+        (label, (ENHANCED_BACKGROUND_PRESET, color))
         for label, color in COLOR_PRESETS
     ],
-    *COLOR_PRESETS,
 ]
-
-LIGHT_BACKGROUND_COLORS = {
-    "255,255,255",
-    "0,255,0",
-    "255,255,0",
-    "245,245,220",
-    "230,230,250",
-    "255,215,0",
-}
 
 KEY_WIDTHS = {
     "Space": 12,

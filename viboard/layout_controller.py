@@ -9,7 +9,7 @@ from .constants import (
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
 )
-from .gtk import Gdk, GLib, Gtk
+from .gtk import Gdk, GLib
 from .keymaps import merge_key_map
 from .layouts import (
     KeyAlternative,
@@ -38,7 +38,6 @@ class LayoutController(ControllerBase):
         self.keyboard_layout = DEFAULT_KEYBOARD_LAYOUT
         self.layout_variant = "default"
         self.current_orientation = ORIENTATION_PORTRAIT
-        self._syncing_layout_items = False
         self._active_layout_config = None
         self.current_layout_error = None
         self.layout_character_lookup = {}
@@ -174,15 +173,18 @@ class LayoutController(ControllerBase):
         xkb_variant=None,
         options=(),
         model="pc105",
+        styles=("compact",),
     ):
-        """Generate the three XKB styles for a language when missing.
+        """Generate the requested XKB styles for a language when missing.
 
         Returns ``(ids, generated)`` where ``ids`` maps style names to layout
         keys and ``generated`` is true when files had to be written.
         """
         from . import xkb_layouts
 
-        ids = xkb_layouts.generated_layout_ids(xkb_layout, xkb_variant)
+        styles = xkb_layouts.normalize_styles(styles)
+        all_ids = xkb_layouts.generated_layout_ids(xkb_layout, xkb_variant)
+        ids = {style: all_ids[style] for style in styles}
         if all(layout_id in self.keyboard_layouts for layout_id in ids.values()):
             return ids, False
 
@@ -192,6 +194,7 @@ class LayoutController(ControllerBase):
             xkb_variant or None,
             options=options,
             model=model,
+            styles=styles,
         )
         description = xkb_layouts.description_for(
             xkb_layout, xkb_variant, language
@@ -230,9 +233,16 @@ class LayoutController(ControllerBase):
         self._apply_layout(target)
         self.host.settings_ui.refresh_settings_comboboxes()
 
-    def regenerate_current_language(self, options=(), model="pc105"):
-        """Regenerate generated XKB layouts for the active language only."""
+    def regenerate_current_language(
+        self, styles=("compact",), options=(), model="pc105"
+    ):
+        """Regenerate selected XKB layouts for the active language only."""
         from . import xkb_layouts
+
+        try:
+            styles = xkb_layouts.normalize_styles(styles)
+        except ValueError:
+            return "Select at least one layout variant to regenerate."
 
         language = self.host.language
         sources = set()
@@ -269,11 +279,13 @@ class LayoutController(ControllerBase):
         generated_count = 0
         new_count = 0
         for xkb_layout, xkb_variant in sorted(sources):
-            ids = xkb_layouts.generated_layout_ids(
+            all_ids = xkb_layouts.generated_layout_ids(
                 xkb_layout, xkb_variant
             )
             new_count += sum(
-                1 for layout_id in ids.values() if layout_id not in existing
+                1
+                for style in styles
+                if all_ids[style] not in existing
             )
             layouts = xkb_layouts.generate_layouts(
                 language,
@@ -281,6 +293,7 @@ class LayoutController(ControllerBase):
                 xkb_variant or None,
                 options=options,
                 model=model,
+                styles=styles,
             )
             description = xkb_layouts.description_for(
                 xkb_layout, xkb_variant, language
@@ -298,8 +311,9 @@ class LayoutController(ControllerBase):
             generated_count += len(layouts)
 
         self.reload_layouts()
+        noun = "layout" if generated_count == 1 else "layouts"
         return (
-            f"Regenerated {generated_count} layouts for "
+            f"Regenerated {generated_count} {noun} for "
             f"{self.language_label(language)} ({new_count} new)."
         )
 
@@ -1186,21 +1200,13 @@ class LayoutController(ControllerBase):
 
     def refresh_header_layout_selector(self):
         self.host.tray.populate_tray_layout_menu()
-        if getattr(self.host.header_ui, "layout_selector", None) is None:
+        selector = getattr(self.host.header_ui, "layout_selector", None)
+        if selector is None:
             return
-        self._syncing_layout_items = True
-        try:
-            if self.host.header_ui.layout_selector.get_model() is None:
-                self.host.header_ui.layout_selector.set_model(Gtk.ListStore(str, str))
-            self.host.header_ui.layout_selector.remove_all()
-            choices = self.get_layout_choices_for_language(self.host.language)
-            if not choices:
-                choices = self.keyboard_layout_choices
-            for layout_key, layout_name in choices:
-                self.host.header_ui.layout_selector.append(layout_key, layout_name)
-            self.host.header_ui.layout_selector.set_active_id(self.keyboard_layout)
-        finally:
-            self._syncing_layout_items = False
+        choices = self.get_layout_choices_for_language(self.host.language)
+        if not choices:
+            choices = self.keyboard_layout_choices
+        self.host.header_ui.set_layout_choices(choices, self.keyboard_layout)
 
     def on_configure_event_orientation(self, widget, event):
         self.refresh_orientation()

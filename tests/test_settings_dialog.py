@@ -101,6 +101,29 @@ def test_settings_layout_lock_checkbox_syncs_with_tray_state(keyboard):
     pump()
 
 
+def test_theme_combobox_has_no_placeholder(keyboard):
+    from viboard.constants import COLOR_CHOICES
+
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    combo = keyboard.settings_ui.color_combobox
+    assert combo is not None
+    model = combo.get_model()
+    labels = [model[index][0] for index in range(len(model))]
+    assert "Change Background" not in labels
+    assert labels == [label for label, _color in COLOR_CHOICES]
+    assert combo.get_active_text() == "Onboard Droid Theme"
+
+    combo.set_active(1)
+    pump()
+    assert keyboard.style_variant == "enhanced"
+    assert keyboard.bg_color == COLOR_CHOICES[1][1][1]
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_settings_opacity_scale_shares_the_header_adjustment(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -173,6 +196,45 @@ def test_settings_lockscreen_height_control(keyboard):
     keyboard.set_lockscreen_height(400)
     pump()
     assert spin.get_value() == 400
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_auto_visibility_master_controls_the_group(
+    keyboard, monkeypatch
+):
+    from viboard import settings_dialog as settings_dialog_module
+
+    monkeypatch.setattr(
+        settings_dialog_module, "supports_focus_reporting", lambda: True
+    )
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    master = keyboard.settings_ui.settings_auto_visibility_check
+    show = keyboard.settings_ui.settings_auto_show_check
+    hide = keyboard.settings_ui.settings_auto_hide_check
+    assert master is not None
+    assert master.get_active() is True
+    assert show.get_sensitive() is True
+    assert hide.get_sensitive() is True
+
+    master.set_active(False)
+    pump()
+
+    assert keyboard.auto_visibility_enabled is False
+    assert keyboard.config["settings"]["auto_visibility_enabled"] is False
+    assert show.get_sensitive() is False
+    assert hide.get_sensitive() is False
+
+    keyboard.auto_visibility_enabled = True
+    keyboard.settings_ui.sync_display_controls()
+    pump()
+
+    assert master.get_active() is True
+    assert show.get_sensitive() is True
+    assert hide.get_sensitive() is True
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()

@@ -1,5 +1,7 @@
 """Tests for long-press alternatives and the compact Hungarian layout."""
 
+import time
+
 from viboard import window as window_module
 
 from helpers import pump
@@ -533,8 +535,12 @@ def test_popup_uses_real_allocations_when_the_window_is_mapped(
 
     press(keyboard, "O")
     keyboard.input.show_alternatives_for_press("O")
-    pump()
     popup = keyboard.input.alternatives_popup
+    for _ in range(20):
+        pump()
+        if popup.cells and popup.cells[0].get_allocated_width() > 1:
+            break
+        time.sleep(0.01)
     rects = [popup._get_cell_rect(cell) for cell in popup.cells]
 
     assert all(rect is not None for rect in rects)

@@ -13,10 +13,12 @@ class FakeWindow:
         visible=False,
         auto_show=True,
         auto_hide=True,
+        auto_visibility=True,
     ):
         self.visible = visible
         self.auto_show_on_focus = auto_show
         self.auto_hide_enabled = auto_hide
+        self.auto_visibility_enabled = auto_visibility
 
     def get_visible(self):
         return self.visible
@@ -62,9 +64,9 @@ def pump_timeouts():
 
 
 def make_controller(
-    visible=False, auto_show=True, auto_hide=True
+    visible=False, auto_show=True, auto_hide=True, auto_visibility=True
 ):
-    window = FakeWindow(visible, auto_show, auto_hide)
+    window = FakeWindow(visible, auto_show, auto_hide, auto_visibility)
     app = FakeApp(window)
     return AutoShowController(app), app, window
 
@@ -366,3 +368,44 @@ def test_non_kde_sessions_are_ignored(monkeypatch):
     controller.handle_active(False)
     pump_timeouts()
     assert app.hidden == 0
+
+
+def test_master_switch_disables_automatic_visibility(monkeypatch):
+    enable_focus(monkeypatch)
+    controller, app, window = make_controller(
+        visible=True, auto_visibility=False
+    )
+
+    controller.handle_active(False)
+    pump_timeouts()
+
+    assert app.hidden == 0
+    assert controller._hide_timer_id is None
+
+    window.visible = False
+    controller.handle_active(True)
+    pump_timeouts()
+
+    assert app.shown == 0
+    assert controller._show_timer_id is None
+
+
+def test_disabling_master_cancels_pending_timers(monkeypatch):
+    enable_focus(monkeypatch)
+    controller, app, window = make_controller(visible=True)
+
+    controller.handle_active(False)
+    assert controller._hide_timer_id is not None
+
+    controller.set_enabled(False)
+    assert controller._hide_timer_id is None
+
+    window.visible = False
+    controller.handle_active(True)
+    assert controller._show_timer_id is not None
+
+    controller.set_enabled(False)
+    assert controller._show_timer_id is None
+    pump_timeouts()
+    assert app.hidden == 0
+    assert app.shown == 0

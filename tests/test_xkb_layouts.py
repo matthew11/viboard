@@ -28,10 +28,23 @@ def test_resolve_language_maps_xkb_codes_to_iso_codes():
     assert xkb_layouts.resolve_language("il") == "he"
 
 
-def test_generate_layouts_returns_three_valid_styles():
+def test_generate_layouts_defaults_to_compact():
     _require_xkb()
     generated = xkb_layouts.generate_layouts("de", "de")
-    assert set(generated) == {"full", "compact", "mini"}
+    assert set(generated) == {"compact"}
+    layouts.validate_keyboard_layout(generated["compact"], "<generated>")
+    with pytest.raises(ValueError):
+        xkb_layouts.generate_layouts("de", "de", styles=())
+
+
+def test_generate_layouts_returns_requested_styles():
+    _require_xkb()
+    generated = xkb_layouts.generate_layouts(
+        "de",
+        "de",
+        styles=("full", "full-numpad", "compact", "mini"),
+    )
+    assert set(generated) == {"full", "full-numpad", "compact", "mini"}
     for style, data in generated.items():
         assert data["variant"] == f"xkb-{style}"
         assert data["language"] == "de"
@@ -42,13 +55,19 @@ def test_generate_layouts_returns_three_valid_styles():
         assert list(data).index("generated") < list(data).index("rows")
 
     full = generated["full"]
+    full_numpad = generated["full-numpad"]
     compact = generated["compact"]
     mini = generated["mini"]
     assert len(full["rows"]) == 6
+    assert len(full_numpad["rows"]) == 6
     assert len(compact["rows"]) == 5
     assert len(mini["rows"]) == 4
     assert "F1" in full["rows"][0]
-    assert "KP_Plus" in full["keys"]
+    assert "F1" in full_numpad["rows"][0]
+    assert "KP_Plus" not in full["keys"]
+    assert "KP_Plus" in full_numpad["keys"]
+    assert full["keys"]["\\"]["width"] == 3
+    assert full_numpad["keys"]["\\"]["width"] == 3
     assert "F1" not in compact["keys"]
     assert "1" in mini["keys"]
     assert "1" not in {key for row in mini["rows"] for key in row}
@@ -60,8 +79,10 @@ def test_generate_layouts_returns_three_valid_styles():
         "rare_letters",
     ]
     assert "alternative_include" not in full
+    assert "alternative_include" not in full_numpad
     assert "alternatives" not in mini["keys"]["Q"]
     assert full["row_settings"] == {"0": {"gap_bottom": 50}}
+    assert full_numpad["row_settings"] == {"0": {"gap_bottom": 50}}
     assert "row_settings" not in compact
     assert "row_settings" not in mini
 
@@ -75,7 +96,9 @@ def test_generate_layouts_returns_three_valid_styles():
 
 def test_mini_declares_hidden_alternatives_and_accent_groups():
     _require_xkb()
-    mini = xkb_layouts.generate_layouts("hu", "hu")["mini"]
+    mini = xkb_layouts.generate_layouts(
+        "hu", "hu", styles=("mini",)
+    )["mini"]
     assert mini["alternative_include"] == ["accents", "hidden"]
     assert mini["hidden_alternatives"]["Q"] == ["1"]
     assert mini["hidden_alternatives"]["P"] == ["`"]
@@ -97,14 +120,20 @@ def test_layout_json_keeps_one_row_per_line():
 
 def test_generate_layouts_uses_lsgt_when_the_keymap_defines_it():
     _require_xkb()
-    generated = xkb_layouts.generate_layouts("hu", "hu")
+    generated = xkb_layouts.generate_layouts(
+        "hu", "hu", styles=("full",)
+    )
     assert "LSGT" in generated["full"]["keys"]
     assert generated["full"]["keys"]["LSGT"]["label"] == "í"
 
 
 def test_write_generated_layouts_and_discover(tmp_path):
     _require_xkb()
-    generated = xkb_layouts.generate_layouts("cs", "cz")
+    generated = xkb_layouts.generate_layouts(
+        "cs",
+        "cz",
+        styles=("full", "full-numpad", "compact", "mini"),
+    )
     written = xkb_layouts.write_generated_layouts(
         str(tmp_path),
         "cs",
@@ -114,13 +143,14 @@ def test_write_generated_layouts_and_discover(tmp_path):
         description="Czech",
         write_metadata=True,
     )
-    assert len(written) == 3
+    assert len(written) == 4
     for path in written:
         assert os.path.isfile(path)
     discovered = layouts.discover_layouts(
         user_layout_dir=str(tmp_path)
     )
     assert "xkb-cz-full" in discovered
+    assert "xkb-cz-full-numpad" in discovered
     assert "xkb-cz-compact" in discovered
     assert "xkb-cz-mini" in discovered
     metadata = layouts.discover_language_metadata(
@@ -128,11 +158,42 @@ def test_write_generated_layouts_and_discover(tmp_path):
     )
     assert metadata["cs"]["label"] == "Czech"
     assert metadata["cs"]["xkb_layout"] == "cz"
-    assert metadata["cs"]["default_portrait"] == "xkb-full"
+    assert metadata["cs"]["default_portrait"] == "xkb-compact"
     with open(written[0], "r", encoding="utf-8") as source:
         stored = json.load(source)
     assert stored["generated"]["source"] == "xkb"
     assert stored["generated"]["layout"] == "cz"
+
+
+def test_write_generated_layouts_writes_only_selected_styles(tmp_path):
+    _require_xkb()
+    generated = xkb_layouts.generate_layouts(
+        "cs", "cz", styles=("mini",)
+    )
+    written = xkb_layouts.write_generated_layouts(
+        str(tmp_path),
+        "cs",
+        "cz",
+        "",
+        generated,
+        description="Czech",
+        write_metadata=True,
+    )
+    assert len(written) == 1
+    assert os.path.basename(written[0]) == "xkb-cz-mini.json"
+    discovered = layouts.discover_layouts(
+        user_layout_dir=str(tmp_path)
+    )
+    generated_ids = {
+        layout_id
+        for layout_id in discovered
+        if layout_id.startswith("xkb-cz-")
+    }
+    assert generated_ids == {"xkb-cz-mini"}
+    metadata = layouts.discover_language_metadata(
+        user_layout_dir=str(tmp_path)
+    )
+    assert metadata["cs"]["default_portrait"] == "xkb-mini"
 
 
 def test_variant_language_does_not_claim_the_base_layout_code(tmp_path):
@@ -157,26 +218,39 @@ def test_variant_language_does_not_claim_the_base_layout_code(tmp_path):
 
 def test_full_geometry_is_shared_across_languages():
     _require_xkb()
-    expected_rows, _geometry = key_templates.render_template(
-        key_templates.full_template()
-    )
+    expected_rows = {
+        style: key_templates.render_template(
+            key_templates.get_template(style)
+        )[0]
+        for style in ("full", "full-numpad")
+    }
     for language, layout in (("de", "de"), ("cs", "cz"), ("fr", "fr")):
-        generated = xkb_layouts.generate_layouts(language, layout)["full"]
-        assert generated["rows"] == expected_rows
-        assert generated["row_settings"] == {"0": {"gap_bottom": 50}}
-        assert generated["keys"]["Ctrl_L"]["width"] == 3
-        assert generated["keys"]["Shift_R"]["width"] == 5
-        assert generated["keys"]["PrintScreen"]["label"] == "PrtSc"
+        generated = xkb_layouts.generate_layouts(
+            language,
+            layout,
+            styles=("full", "full-numpad"),
+        )
+        for style in ("full", "full-numpad"):
+            data = generated[style]
+            assert data["rows"] == expected_rows[style]
+            assert data["row_settings"] == {"0": {"gap_bottom": 50}}
+            assert data["keys"]["Ctrl_L"]["width"] == 3
+            assert data["keys"]["Shift_R"]["width"] == 5
+            assert data["keys"]["PrintScreen"]["label"] == "PrtSc"
+        assert "KP_Plus" not in generated["full"]["keys"]
+        assert "KP_Plus" in generated["full-numpad"]["keys"]
 
 
 def test_generated_ids_are_deterministic():
     assert xkb_layouts.generated_layout_ids("cz") == {
         "full": "xkb-cz-full",
+        "full-numpad": "xkb-cz-full-numpad",
         "compact": "xkb-cz-compact",
         "mini": "xkb-cz-mini",
     }
     assert xkb_layouts.generated_layout_ids("de", "nodeadkeys") == {
         "full": "xkb-de-nodeadkeys-full",
+        "full-numpad": "xkb-de-nodeadkeys-full-numpad",
         "compact": "xkb-de-nodeadkeys-compact",
         "mini": "xkb-de-nodeadkeys-mini",
     }

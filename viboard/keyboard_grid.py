@@ -98,12 +98,13 @@ class KeyboardGridController(ControllerBase):
             message.set_valign(Gtk.Align.CENTER)
             self.grid.add(message)
             message.show()
+            self.host.suggestions_ui.update_suggestion_bar_visibility()
             return False
 
         self.create_keys(self.grid)
 
         self.grid.show_all()
-        self.host.suggestions_ui.update_suggestion_bar_scale()
+        self.host.suggestions_ui.update_suggestion_bar_visibility()
         return True
 
     def on_grid_size_allocate(self, widget, allocation):

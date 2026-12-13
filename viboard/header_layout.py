@@ -27,6 +27,7 @@ HEADER_LAYOUT_MODES = (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED)
 HEADER_ITEM_SECTIONS = {
     "layout_lock": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
     "key_repeat": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
+    "auto_visibility": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
     "layout_selector": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
     "opacity": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
     "menu": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
@@ -50,6 +51,7 @@ def _default_mode_layout():
         "left": [
             _item("layout_lock"),
             _item("key_repeat"),
+            _item("auto_visibility"),
             _item("layout_selector"),
         ],
         "center": [_item("title")],
@@ -77,11 +79,24 @@ def normalize_item(entry):
         options = {}
     elif isinstance(entry, dict):
         item_id = str(entry.get("id", "")).strip()
-        options = {
-            key: value
-            for key, value in entry.items()
-            if key != "id"
-        }
+        if "options" in entry:
+            options = entry.get("options")
+            # Older versions wrapped the options dict in itself on every
+            # save; unwrap those layers while reading.
+            while (
+                isinstance(options, dict)
+                and set(options) == {"options"}
+                and isinstance(options["options"], dict)
+            ):
+                options = options["options"]
+            if not isinstance(options, dict):
+                options = {}
+        else:
+            options = {
+                key: value
+                for key, value in entry.items()
+                if key != "id"
+            }
     else:
         return None
     if not item_id:
@@ -123,6 +138,13 @@ def _normalize_mode(raw):
         # show_close) from accidentally removing every control.
         entries = raw[section] if section in raw else default[section]
         layout[section] = _normalize_section(entries, section, seen)
+
+    # Layouts saved before the automatic-visibility button existed contain
+    # exactly the old default left section. Insert the new item so existing
+    # installations see it without losing a customised layout.
+    left_ids = [item["id"] for item in layout["left"]]
+    if left_ids == ["layout_lock", "key_repeat", "layout_selector"]:
+        layout["left"].insert(2, _item("auto_visibility"))
     return layout
 
 

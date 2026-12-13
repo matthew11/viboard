@@ -148,7 +148,6 @@ def test_lock_button_hover_matches_resting_style(make_keyboard):
         "[DEFAULT]\n"
         "bg_color = 0,0,0\n"
         "opacity = 0.9\n"
-        "text_color = white\n"
         "style_variant = enhanced\n"
         "gesture_enabled = False\n"
         "text_prediction_enabled = False\n"

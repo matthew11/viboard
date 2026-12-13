@@ -25,10 +25,13 @@ class HeaderController(ControllerBase):
         self.opacity_control = None
         self.lock_button = None
         self.key_repeat_button = None
+        self.auto_visibility_button = None
         self.layout_selector = None
+        self.layout_selector_menu = None
         self.menu_button = None
         self._lock_press_active = False
         self._key_repeat_press_active = False
+        self._auto_visibility_press_active = False
         self._content_header = False
         self._syncing_layout_items = False
         self._header_layouts = None
@@ -37,6 +40,7 @@ class HeaderController(ControllerBase):
         if self.header is None:
             return
         self.title_label = self.host.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
+        self.title_label.set_name("header-title")
         self.header.set_custom_title(self.title_label)
 
         self.opacity_adjustment = Gtk.Adjustment.new(
@@ -109,25 +113,83 @@ class HeaderController(ControllerBase):
         )
         self.update_key_repeat_button_appearance()
 
-        self.layout_selector = Gtk.ComboBoxText()
+        self.auto_visibility_button = Gtk.Button()
+        self.auto_visibility_button.set_name("auto-visibility-button")
+        self.auto_visibility_button.set_relief(Gtk.ReliefStyle.NONE)
+        self.auto_visibility_button.set_valign(Gtk.Align.CENTER)
+        self.auto_visibility_button.set_can_focus(False)
+        self.auto_visibility_button.set_tooltip_text(
+            "Automatic show and hide on text focus"
+        )
+        self.auto_visibility_button.set_image(
+            self.create_auto_visibility_icon()
+        )
+        self.auto_visibility_button.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+        )
+        self.auto_visibility_button.connect(
+            "button-press-event",
+            self.on_auto_visibility_button_press_event,
+        )
+        self.auto_visibility_button.connect(
+            "button-release-event",
+            self.on_auto_visibility_button_release_event,
+        )
+        self.update_auto_visibility_button_appearance()
+
+        self.layout_selector = Gtk.MenuButton()
         self.layout_selector.set_tooltip_text("Layout for the current orientation")
         self.layout_selector.set_name("layout-selector")
-        for layout_key, layout_name in self.host.layouts.get_layout_choices_for_language(
+        self.layout_selector.set_can_focus(False)
+        self.layout_selector.get_style_context().add_class("header-button")
+        self.layout_selector.get_style_context().add_class("titlebutton")
+        self.layout_selector_menu = Gtk.Menu()
+        self.layout_selector_menu.get_style_context().add_class("viboard-menu")
+        self.layout_selector.set_popup(self.layout_selector_menu)
+
+        choices = self.host.layouts.get_layout_choices_for_language(
             self.host.language
-        ):
-            self.layout_selector.append(layout_key, layout_name)
-        if not self.layout_selector.get_model() or len(
-            self.layout_selector.get_model()
-        ) == 0:
+        )
+        if not choices:
             # Fallback: show all layouts if none match current language.
-            for layout_key, layout_name in self.host.layouts.keyboard_layout_choices:
-                self.layout_selector.append(layout_key, layout_name)
-        # Set active based on current layout
-        self.layout_selector.set_active_id(self.host.layouts.keyboard_layout)
-        self.layout_selector.connect("changed", self.on_header_layout_changed)
+            choices = self.host.layouts.keyboard_layout_choices
+        self.set_layout_choices(choices, self.host.layouts.keyboard_layout)
 
         self.menu_button = self.create_hamburger_menu()
         self.apply_header_layout()
+
+    def set_layout_choices(self, choices, active_layout):
+        if self.layout_selector is None or self.layout_selector_menu is None:
+            return
+
+        self._syncing_layout_items = True
+        try:
+            for child in list(self.layout_selector_menu.get_children()):
+                self.layout_selector_menu.remove(child)
+
+            group = None
+            active_label = None
+            for layout_key, layout_name in choices:
+                item = Gtk.RadioMenuItem.new_with_label_from_widget(
+                    group, layout_name
+                )
+                if group is None:
+                    group = item
+                item.connect(
+                    "activate", self.on_header_layout_changed, layout_key
+                )
+                self.layout_selector_menu.append(item)
+                if layout_key == active_layout:
+                    item.set_active(True)
+                    active_label = layout_name
+
+            self.layout_selector_menu.show_all()
+            if active_label is not None:
+                self.layout_selector.set_label(active_label)
+            elif choices:
+                self.layout_selector.set_label(choices[0][1])
+        finally:
+            self._syncing_layout_items = False
 
     def create_lock_icon(self):
         theme = Gtk.IconTheme.get_default()
@@ -151,11 +213,23 @@ class HeaderController(ControllerBase):
                 return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
         return Gtk.Label(label="↻")
 
+    def create_auto_visibility_icon(self):
+        theme = Gtk.IconTheme.get_default()
+        for name in (
+            "preferences-desktop-accessibility-symbolic",
+            "input-keyboard-symbolic",
+            "view-reveal-symbolic",
+        ):
+            if theme is not None and theme.has_icon(name):
+                return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
+        return Gtk.Label(label="◉")
+
     def create_header_item(self, item):
         item_id = item.get("id") if isinstance(item, dict) else item
         widgets = {
             "layout_lock": self.lock_button,
             "key_repeat": self.key_repeat_button,
+            "auto_visibility": self.auto_visibility_button,
             "layout_selector": self.layout_selector,
             "opacity": self.opacity_control,
             "menu": self.menu_button,
@@ -257,6 +331,7 @@ class HeaderController(ControllerBase):
 
     def create_hamburger_menu(self):
         menu = Gtk.Menu()
+        menu.get_style_context().add_class("viboard-menu")
 
         settings_item = Gtk.MenuItem(label="Settings")
         settings_item.connect("activate", self.host.settings_ui.open_settings_dialog)
@@ -393,6 +468,63 @@ class HeaderController(ControllerBase):
             self.host.settings_ui.sync_hold_controls()
         self.host.settings_io.save_settings()
 
+    def on_auto_visibility_button_press_event(self, widget, event):
+        if event.button != 1:
+            return False
+        self._auto_visibility_press_active = True
+        widget.unset_state_flags(Gtk.StateFlags.FOCUSED)
+        return False
+
+    def on_auto_visibility_button_release_event(self, widget, event):
+        if event.button != 1:
+            return False
+        if self._auto_visibility_press_active:
+            self._auto_visibility_press_active = False
+            allocation = widget.get_allocation()
+            inside = allocation.width <= 1 or (
+                0 <= event.x <= allocation.width
+                and 0 <= event.y <= allocation.height
+            )
+            if inside:
+                self.set_auto_visibility_enabled(
+                    not self.host.auto_visibility_enabled
+                )
+        return False
+
+    def update_auto_visibility_button_appearance(self):
+        if self.auto_visibility_button is None:
+            return
+        style = self.auto_visibility_button.get_style_context()
+        if self.host.auto_visibility_enabled:
+            style.add_class("checked")
+        else:
+            style.remove_class("checked")
+        self.auto_visibility_button.reset_style()
+        self.auto_visibility_button.queue_draw()
+
+    def set_auto_visibility_enabled(self, enabled, sync_controls=True):
+        enabled = bool(enabled)
+        if enabled == self.host.auto_visibility_enabled:
+            if sync_controls:
+                self.sync_auto_visibility_controls()
+            return
+
+        self.host.auto_visibility_enabled = enabled
+        app = self.host.get_application()
+        if app is not None and hasattr(app, "auto_show"):
+            app.auto_show.set_enabled(enabled)
+        if sync_controls:
+            self.sync_auto_visibility_controls()
+        self.host.settings_io.save_settings()
+
+    def sync_auto_visibility_controls(self):
+        self.update_auto_visibility_button_appearance()
+        check = self.host.settings_ui.settings_auto_visibility_check
+        if check is not None:
+            if check.get_active() != self.host.auto_visibility_enabled:
+                check.set_active(self.host.auto_visibility_enabled)
+        self.host.settings_ui.update_auto_visibility_sensitivity()
+
     def set_hold_mode(self, mode, sync_controls=True):
         mode = str(mode)
         if mode not in HOLD_PRIORITIES:
@@ -405,9 +537,11 @@ class HeaderController(ControllerBase):
             self.host.settings_ui.sync_hold_controls()
         self.host.settings_io.save_settings()
 
-    def on_header_layout_changed(self, widget):
+    def on_header_layout_changed(self, widget, layout_key):
         if self._syncing_layout_items:
             return
-        layout_key = widget.get_active_id()
-        if layout_key is not None and layout_key != self.host.layouts.keyboard_layout:
+        if (
+            layout_key is not None
+            and layout_key != self.host.layouts.keyboard_layout
+        ):
             self.host.layouts.set_keyboard_layout(layout_key)

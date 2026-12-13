@@ -4,6 +4,7 @@ import json
 
 from helpers import pump
 
+from viboard.gtk import Gtk
 from viboard.header_layout import (
     HEADER_LAYOUT_DOCKED,
     HEADER_LAYOUT_FLOATING,
@@ -24,6 +25,7 @@ def test_default_layout_reproduces_current_header():
         assert [item["id"] for item in layout["left"]] == [
             "layout_lock",
             "key_repeat",
+            "auto_visibility",
             "layout_selector",
         ]
         assert [item["id"] for item in layout["center"]] == ["title"]
@@ -84,6 +86,7 @@ def test_partial_mode_config_inherits_default_sections():
     assert [item["id"] for item in layout["left"]] == [
         "layout_lock",
         "key_repeat",
+        "auto_visibility",
         "layout_selector",
     ]
     assert [item["id"] for item in layout["right"]] == ["opacity", "menu"]
@@ -116,6 +119,38 @@ def test_header_layout_can_be_reapplied_without_duplicates(keyboard):
     assert children.count(keyboard.header_ui.menu_button) == 1
     assert children.count(keyboard.header_ui.opacity_control) == 1
     assert children.count(keyboard.header_ui.layout_selector) == 1
+    assert children.count(keyboard.header_ui.auto_visibility_button) == 1
+
+
+def test_header_title_has_a_theme_hook(keyboard):
+    assert keyboard.header_ui.title_label.get_name() == "header-title"
+
+
+def test_layout_selector_and_hamburger_menu_are_themed(keyboard):
+    selector = keyboard.header_ui.layout_selector
+    assert isinstance(selector, Gtk.MenuButton)
+    assert selector.get_label()
+
+    layout_menu = keyboard.header_ui.layout_selector_menu
+    assert "viboard-menu" in layout_menu.get_style_context().list_classes()
+    assert layout_menu.get_children()
+
+    hamburger = keyboard.header_ui.menu_button.get_popup()
+    assert "viboard-menu" in hamburger.get_style_context().list_classes()
+
+
+def test_layout_menu_item_switches_layout(keyboard):
+    keyboard.layouts.set_keyboard_layout("hu")
+    pump()
+
+    menu = keyboard.header_ui.layout_selector_menu
+    items = menu.get_children()
+    active = next(item for item in items if item.get_active())
+    target = next(item for item in items if item is not active)
+    target.activate()
+    pump()
+
+    assert keyboard.header_ui.layout_selector.get_label() == target.get_label()
 
 
 def test_disabled_header_removes_the_titlebar(make_keyboard):
@@ -147,3 +182,59 @@ header_layout = {"version":1,"modes":{"floating":{"show_close":false}}}
 
     assert keyboard.header_ui.header is not None
     assert keyboard.header_ui.header.get_show_close_button() is False
+
+
+def test_legacy_default_layout_gains_the_auto_visibility_item():
+    raw = {
+        "version": 1,
+        "modes": {
+            "floating": {
+                "left": [
+                    {"id": "layout_lock", "options": {"options": {}}},
+                    {"id": "key_repeat", "options": {"options": {}}},
+                    {"id": "layout_selector", "options": {"options": {}}},
+                ],
+                "center": ["title"],
+                "right": ["opacity", "menu"],
+            }
+        },
+    }
+
+    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
+
+    assert [item["id"] for item in layout["left"]] == [
+        "layout_lock",
+        "key_repeat",
+        "auto_visibility",
+        "layout_selector",
+    ]
+    assert all(item["options"] == {} for item in layout["left"])
+
+
+def test_custom_left_section_does_not_gain_the_auto_visibility_item():
+    raw = {
+        "version": 1,
+        "modes": {
+            "floating": {
+                "left": ["layout_lock"],
+                "center": ["title"],
+                "right": ["opacity", "menu"],
+            }
+        },
+    }
+
+    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
+
+    assert [item["id"] for item in layout["left"]] == ["layout_lock"]
+
+
+def test_parse_dump_roundtrip_does_not_nest_item_options():
+    layouts = parse_header_layout(default_header_layouts())
+
+    dumped = dump_header_layout(layouts)
+    reparsed = parse_header_layout(dumped)
+
+    for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
+        for section in ("left", "center", "right"):
+            for item in reparsed[mode][section]:
+                assert item["options"] == {}
