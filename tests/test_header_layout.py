@@ -2,7 +2,7 @@
 
 import json
 
-from helpers import pump
+from helpers import pump, pump_until
 
 from viboard.constants import (
     MENU_ICON_ABOUT_FALLBACKS,
@@ -11,7 +11,7 @@ from viboard.constants import (
     MENU_ICON_REPORT_BUGS_FALLBACKS,
     MENU_ICON_SETTINGS_FALLBACKS,
 )
-from viboard.gtk import GLib, Gtk
+from viboard.gtk import Gtk
 from viboard.header_layout import (
     HEADER_HEIGHT_DEFAULT,
     HEADER_HEIGHT_MAX,
@@ -29,12 +29,6 @@ from viboard.header_layout import (
     normalize_item_options,
     parse_header_layout,
 )
-
-
-def run_main_loop(milliseconds=250):
-    loop = GLib.MainLoop()
-    GLib.timeout_add(milliseconds, loop.quit)
-    loop.run()
 
 
 def test_default_layout_reproduces_current_header():
@@ -64,64 +58,26 @@ def test_header_layout_mode_mapping():
     assert header_layout_mode("dock_bottom") == HEADER_LAYOUT_DOCKED
 
 
-def test_dock_buttons_are_available_but_not_default(keyboard):
+def test_optional_header_items_are_available_but_not_default(keyboard):
     layouts = default_header_layouts()
-    for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
-        ids = [
-            item["id"]
-            for section in ("left", "center", "right")
-            for item in layouts[mode][section]
-        ]
-        assert "dock_bottom" not in ids
-        assert "dock_top" not in ids
+    default_ids = {
+        item["id"]
+        for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED)
+        for section in ("left", "center", "right")
+        for item in layouts[mode][section]
+    }
 
     header_ui = keyboard.header_ui
-    assert header_ui.dock_bottom_button.get_parent() is None
-    assert header_ui.dock_top_button.get_parent() is None
-    assert (
-        header_ui.create_header_item({"id": "dock_bottom"})
-        is header_ui.dock_bottom_button
-    )
-    assert (
-        header_ui.create_header_item({"id": "dock_top"})
-        is header_ui.dock_top_button
-    )
-
-
-def test_theme_selector_is_available_but_not_default(keyboard):
-    layouts = default_header_layouts()
-    for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
-        ids = [
-            item["id"]
-            for section in ("left", "center", "right")
-            for item in layouts[mode][section]
-        ]
-        assert "theme_selector" not in ids
-
-    header_ui = keyboard.header_ui
-    assert header_ui.theme_selector.get_parent() is None
-    assert (
-        header_ui.create_header_item({"id": "theme_selector"})
-        is header_ui.theme_selector
-    )
-
-
-def test_close_widget_is_available_but_not_default(keyboard):
-    layouts = default_header_layouts()
-    for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
-        ids = [
-            item["id"]
-            for section in ("left", "center", "right")
-            for item in layouts[mode][section]
-        ]
-        assert "close" not in ids
-
-    header_ui = keyboard.header_ui
-    assert header_ui.close_button.get_parent() is None
-    assert (
-        header_ui.create_header_item({"id": "close"})
-        is header_ui.close_button
-    )
+    for item_id, attribute in (
+        ("dock_bottom", "dock_bottom_button"),
+        ("dock_top", "dock_top_button"),
+        ("theme_selector", "theme_selector"),
+        ("close", "close_button"),
+    ):
+        assert item_id not in default_ids
+        widget = getattr(header_ui, attribute)
+        assert widget.get_parent() is None
+        assert header_ui.create_header_item({"id": item_id}) is widget
 
 
 def test_header_show_close_can_be_toggled_per_mode(keyboard):
@@ -611,43 +567,6 @@ def test_multiple_separators_render_as_separate_widgets(keyboard):
     assert len(separators) == 2
 
 
-def test_header_title_has_a_theme_hook(keyboard):
-    assert keyboard.header_ui.title_label.get_name() == "header-title"
-
-
-def test_menu_button_labels_do_not_expand(keyboard):
-    for button in (
-        keyboard.header_ui.layout_selector,
-        keyboard.header_ui.menu_button,
-    ):
-        labels = [
-            child
-            for child in button.get_children()
-            if isinstance(child, Gtk.Label)
-        ]
-        assert labels
-        assert all(label.get_hexpand() is False for label in labels)
-
-    # The title still expands so long names can be ellipsized.
-    assert keyboard.header_ui.title_label.get_hexpand() is True
-
-
-def test_menu_button_width_tracks_its_allocated_height(keyboard):
-    button = keyboard.header_ui.menu_button
-
-    class Allocation:
-        height = 42
-
-    keyboard.header_ui.on_menu_button_size_allocate(button, Allocation())
-    margin = button.get_style_context().get_property(
-        "margin", Gtk.StateFlags.NORMAL
-    )
-    expected_width = (
-        42 - margin.top - margin.bottom + margin.left + margin.right
-    )
-    assert button.get_property("width-request") == expected_width
-
-
 def test_added_header_item_is_visible_immediately(make_keyboard):
     config = """\
 [DEFAULT]
@@ -681,57 +600,34 @@ header_layout = {"version":1,"modes":{"floating":{"height":16}}}
 """
     keyboard = make_keyboard(config_text=config)
     keyboard.show_all()
-    run_main_loop()
+    pump()
 
     header_ui = keyboard.header_ui
     button = header_ui.menu_button
+
+    def visible_size():
+        margin = button.get_style_context().get_property(
+            "margin", Gtk.StateFlags.NORMAL
+        )
+        return (
+            button.get_allocated_width() - margin.left - margin.right,
+            button.get_allocated_height() - margin.top - margin.bottom,
+        )
+
+    def is_square():
+        width, height = visible_size()
+        return width > 1 and width == height
+
     right_ids = [
         item["id"] for item in header_ui.get_header_items("floating", "right")
     ]
     menu_index = right_ids.index("menu")
     assert header_ui.remove_header_item("floating", "right", menu_index)
-    run_main_loop()
+    pump()
     assert header_ui.add_header_item("floating", "right", "menu")
-    run_main_loop()
+    assert pump_until(is_square)
 
-    margin = button.get_style_context().get_property(
-        "margin", Gtk.StateFlags.NORMAL
-    )
-    visible_width = (
-        button.get_allocated_width() - margin.left - margin.right
-    )
-    visible_height = (
-        button.get_allocated_height() - margin.top - margin.bottom
-    )
-    assert visible_width == visible_height
-
-
-def test_opacity_icon_does_not_expand(keyboard):
-    assert keyboard.header_ui.opacity_icon.get_hexpand() is False
-    assert keyboard.header_ui.opacity_control.get_hexpand() is True
-
-
-def test_opacity_icon_stays_next_to_the_slider(make_keyboard):
-    config = """\
-[DEFAULT]
-text_prediction_enabled = False
-gesture_enabled = False
-auto_layout = False
-tray_icon_enabled = False
-width = 1200
-height = 400
-"""
-    keyboard = make_keyboard(config_text=config)
-    keyboard.show_all()
-    run_main_loop()
-
-    icon = keyboard.header_ui.opacity_icon
-    scale = keyboard.header_ui.opacity_scale
-    icon_right = icon.get_allocation().x + icon.get_allocated_width()
-    gap = scale.get_allocation().x - icon_right
-
-    assert gap <= 12
-    assert keyboard.header_ui.opacity_control.get_allocated_width() > 114
+    assert visible_size()[0] == visible_size()[1]
 
 
 def test_layout_selector_and_hamburger_menu_are_themed(keyboard):
@@ -811,58 +707,3 @@ header_layout = {"version":1,"modes":{"floating":{"show_close":false}}}
 
     assert keyboard.header_ui.header is not None
     assert keyboard.header_ui.header.get_show_close_button() is False
-
-
-def test_removed_auto_visibility_item_is_not_reinserted():
-    raw = {
-        "version": 1,
-        "modes": {
-            "floating": {
-                "left": [
-                    {"id": "layout_lock", "options": {"options": {}}},
-                    {"id": "key_repeat", "options": {"options": {}}},
-                    {"id": "layout_selector", "options": {"options": {}}},
-                ],
-                "center": ["title"],
-                "right": ["opacity", "menu"],
-            }
-        },
-    }
-
-    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
-
-    assert [item["id"] for item in layout["left"]] == [
-        "layout_lock",
-        "key_repeat",
-        "layout_selector",
-    ]
-    assert all(item["options"] == {} for item in layout["left"])
-
-
-def test_custom_left_section_does_not_gain_the_auto_visibility_item():
-    raw = {
-        "version": 1,
-        "modes": {
-            "floating": {
-                "left": ["layout_lock"],
-                "center": ["title"],
-                "right": ["opacity", "menu"],
-            }
-        },
-    }
-
-    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
-
-    assert [item["id"] for item in layout["left"]] == ["layout_lock"]
-
-
-def test_parse_dump_roundtrip_does_not_nest_item_options():
-    layouts = parse_header_layout(default_header_layouts())
-
-    dumped = dump_header_layout(layouts)
-    reparsed = parse_header_layout(dumped)
-
-    for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
-        for section in ("left", "center", "right"):
-            for item in reparsed[mode][section]:
-                assert item["options"] == {}

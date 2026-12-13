@@ -168,3 +168,11 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
 @pytest.fixture
 def keyboard(make_keyboard):
     return make_keyboard()
+
+
+def pytest_collection_modifyitems(config, items):
+    """Mark tests that build a real GTK keyboard window."""
+    gui_fixtures = {"keyboard", "make_keyboard"}
+    for item in items:
+        if gui_fixtures.intersection(item.fixturenames):
+            item.add_marker(pytest.mark.gui)

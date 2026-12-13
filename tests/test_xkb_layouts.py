@@ -1,5 +1,6 @@
 """Tests for importing layouts from the system XKB configuration."""
 
+import functools
 import json
 import os
 
@@ -8,6 +9,7 @@ import pytest
 from viboard import key_templates, layouts, xkb_layouts
 
 
+@functools.lru_cache(maxsize=None)
 def _require_xkb():
     try:
         if not xkb_layouts.available_layouts():

@@ -246,7 +246,7 @@ def test_auto_alternatives_can_use_layout_altgr_fields(keyboard, monkeypatch):
     assert "~" in keyboard.layouts.get_key_alternatives("W")
 
 
-def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
+def test_alternative_popup_layout_follows_key_size(keyboard, monkeypatch):
     patch_timers(monkeypatch)
     keyboard.show_all()
     pump()
@@ -260,7 +260,6 @@ def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
     popup = keyboard.input.alternatives_popup
 
     key_allocation = keyboard.grid_ui.key_buttons["O"].get_allocation()
-
     cell = popup.cells[0]
     width_request, height_request = cell.get_size_request()
     assert width_request == key_allocation.width
@@ -270,44 +269,20 @@ def test_alternative_cells_match_a_standard_key_size(keyboard, monkeypatch):
     assert label.get_xalign() == 0.5
     assert label.get_yalign() == 0.5
 
-    keyboard.input.cancel_press_session()
-
-
-def test_alternative_popup_cells_refresh_with_key_size(keyboard, monkeypatch):
-    patch_timers(monkeypatch)
-    keyboard.show_all()
-    pump()
-    keyboard.layouts.set_keyboard_layout("hu-compact")
-    pump()
-
-    press(keyboard, "O")
-    keyboard.input.show_alternatives_for_press("O")
-    popup = keyboard.input.alternatives_popup
-
-    old_width, old_height = popup.cells[0].get_size_request()
+    old_width, old_height = cell.get_size_request()
     new_size = (old_width + 20, old_height + 20)
     monkeypatch.setattr(popup, "_get_cell_size", lambda widget: new_size)
-
     popup.refresh()
-
     assert popup.cells[0].get_size_request() == new_size
-    keyboard.input.cancel_press_session()
 
-
-def test_grid_resize_refreshes_alternatives_popup(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
-    patch_timers(monkeypatch)
-
-    press(keyboard, "O")
-    keyboard.input.show_alternatives_for_press("O")
-    popup = keyboard.input.alternatives_popup
     monkeypatch.setattr(keyboard.layouts, "refresh_orientation", lambda: None)
     calls = []
     monkeypatch.setattr(popup, "refresh", lambda: calls.append(True))
-
-    keyboard.grid_ui.on_grid_size_allocate(keyboard.grid_ui.grid, keyboard.grid_ui.grid.get_allocation())
-
+    keyboard.grid_ui.on_grid_size_allocate(
+        keyboard.grid_ui.grid, keyboard.grid_ui.grid.get_allocation()
+    )
     assert calls
+
     keyboard.input.cancel_press_session()
 
 

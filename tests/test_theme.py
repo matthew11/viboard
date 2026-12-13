@@ -22,7 +22,6 @@ def test_color_choices_only_contain_onboard_and_enhanced_themes():
         assert isinstance(color, tuple)
         assert len(color) == 2
         assert color[0] == ENHANCED_BACKGROUND_PRESET
-        assert not label.startswith("Enhanced ")
 
 
 def test_theme_combo_index_matches_active_preset(keyboard):

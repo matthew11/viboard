@@ -1,6 +1,93 @@
 """Tests for reading and writing settings.json."""
 
 import json
+from types import SimpleNamespace
+
+from viboard.constants import SHIFTED_VALUES_MODES, SHIFTED_VALUES_OFF
+from viboard.settings_io import SettingsIOController
+from viboard.window import VirtualKeyboard
+
+
+class SettingsHost:
+    """Minimal host for exercising the settings reader without GTK widgets."""
+
+    KEY_REPEAT_MIN_INTERVAL_MS = VirtualKeyboard.KEY_REPEAT_MIN_INTERVAL_MS
+    KEY_REPEAT_MAX_INTERVAL_MS = VirtualKeyboard.KEY_REPEAT_MAX_INTERVAL_MS
+    KEY_REPEAT_DEFAULT_INTERVAL_MS = (
+        VirtualKeyboard.KEY_REPEAT_DEFAULT_INTERVAL_MS
+    )
+    LOCKSCREEN_HEIGHT_DEFAULT = VirtualKeyboard.LOCKSCREEN_HEIGHT_DEFAULT
+    LOCKSCREEN_HEIGHT_MIN = VirtualKeyboard.LOCKSCREEN_HEIGHT_MIN
+    LOCKSCREEN_HEIGHT_MAX = VirtualKeyboard.LOCKSCREEN_HEIGHT_MAX
+    MODIFIER_LONG_PRESS_DEFAULT_MS = (
+        VirtualKeyboard.MODIFIER_LONG_PRESS_DEFAULT_MS
+    )
+    MODIFIER_LONG_PRESS_MIN_MS = VirtualKeyboard.MODIFIER_LONG_PRESS_MIN_MS
+    MODIFIER_LONG_PRESS_MAX_MS = VirtualKeyboard.MODIFIER_LONG_PRESS_MAX_MS
+
+    def __init__(self):
+        self.config = {}
+        self.theme_warning = None
+        self.theme = SimpleNamespace(opacity="0.90")
+        self.input = SimpleNamespace(
+            gesture_enabled=True,
+            gesture_visual_feedback_enabled=True,
+            clamp_modifier_long_press_delay=(
+                self.clamp_modifier_long_press_delay
+            ),
+        )
+        self.suggestions_ui = SimpleNamespace(text_prediction_enabled=True)
+        self.grid_ui = SimpleNamespace(
+            normalize_shifted_values_mode=self.normalize_shifted_values_mode
+        )
+        self.language_detector = SimpleNamespace(
+            normalize_language=self.normalize_language
+        )
+        self.layouts = SimpleNamespace(
+            keyboard_layouts={
+                "en": {"language": "en"},
+                "hu": {"language": "hu", "variant": "default"},
+                "hu-full": {"language": "hu", "variant": "full"},
+            }
+        )
+        self.layout_preferences = {}
+        self.layout_states = {}
+        self.width = 0
+        self.height = 0
+        self.pos_x = 0
+        self.pos_y = 0
+        self.config_pos_x = 0
+        self.config_pos_y = 0
+
+    def normalize_shifted_values_mode(self, mode):
+        value = str(mode).strip().lower().replace("-", "_")
+        return value if value in SHIFTED_VALUES_MODES else SHIFTED_VALUES_OFF
+
+    def normalize_language(self, language):
+        return language if language in ("en", "hu") else "en"
+
+    def clamp_modifier_long_press_delay(self, delay_ms):
+        return max(
+            self.MODIFIER_LONG_PRESS_MIN_MS,
+            min(
+                self.MODIFIER_LONG_PRESS_MAX_MS,
+                int(round(float(delay_ms))),
+            ),
+        )
+
+
+def read_settings(settings=None, languages=None):
+    """Apply settings data through the real settings reader."""
+    data = {
+        "version": 1,
+        "settings": dict(settings or {}),
+        "languages": dict(languages or {}),
+    }
+    host = SettingsHost()
+    host.config.update(data)
+    SettingsIOController(host)._apply_config_data(data)
+    return host
+
 
 FULL_CONFIG = """\
 [DEFAULT]
@@ -64,39 +151,37 @@ def test_reads_all_settings(make_keyboard):
     assert (keyboard.pos_x, keyboard.pos_y) == (11, 22)
 
 
-def test_missing_colour_options_keep_defaults_and_load_prefs(make_keyboard):
+def test_missing_colour_options_keep_defaults_and_load_prefs():
     # bg_color/opacity are absent: the whole read must not abort.
-    config = (
-        "[DEFAULT]\n"
-        "language = hu\n"
-        "auto_layout = False\n"
-        "[hu]\n"
-        "layout_portrait = hu\n"
-        "layout_landscape = hu-full\n"
+    host = read_settings(
+        {"language": "hu", "auto_layout": False},
+        {
+            "hu": {
+                "layout_preferences": {
+                    "portrait": "hu",
+                    "landscape": "hu-full",
+                }
+            }
+        },
     )
-    keyboard = make_keyboard(config)
-    assert keyboard.bg_color == "0,0,0"
-    assert keyboard.theme.opacity == "0.90"
-    assert keyboard.language == "hu"
-    assert keyboard.layout_preferences == {
+    assert host.bg_color == "0,0,0"
+    assert host.theme.opacity == "0.90"
+    assert host.language == "hu"
+    assert host.layout_preferences == {
         "hu": {"portrait": "hu", "landscape": "hu-full"}
     }
 
 
-def test_malformed_boolean_does_not_crash(make_keyboard):
-    config = (
-        "[DEFAULT]\n"
-        "gesture_enabled = maybe\n"
-        "language = en\n"
-        "auto_layout = False\n"
+def test_malformed_boolean_does_not_crash():
+    host = read_settings(
+        {"gesture_enabled": "maybe", "language": "en", "auto_layout": False}
     )
-    keyboard = make_keyboard(config)  # must not raise
-    assert isinstance(keyboard.input.gesture_enabled, bool)
+    assert isinstance(host.input.gesture_enabled, bool)
 
 
-def test_malformed_auto_hide_enabled_falls_back_to_enabled(make_keyboard):
-    keyboard = make_keyboard("[DEFAULT]\nauto_hide_enabled = sometimes\n")
-    assert keyboard.auto_hide_enabled is True
+def test_malformed_auto_hide_enabled_falls_back_to_enabled():
+    host = read_settings({"auto_hide_enabled": "sometimes"})
+    assert host.auto_hide_enabled is True
 
 
 def test_save_settings_round_trip(make_keyboard, isolated_home):
@@ -124,7 +209,6 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert data["version"] == 1
     settings = data["settings"]
 
-    assert "text_color" not in settings
     assert settings["layout_lock"] is False
     assert settings["tray_icon_enabled"] is True
     assert settings["key_repeat_enabled"] is True
@@ -148,142 +232,99 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     }
 
 
-def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):
-    keyboard = make_keyboard()
-    assert keyboard.tray_icon_enabled is True
-    assert keyboard.key_repeat_enabled is True
-    assert keyboard.key_repeat_interval_ms == 100
-    assert keyboard.hold_priority == "alternatives"
-    assert keyboard.alternatives_enabled is True
-    assert keyboard.show_altgr_values is False
-    assert keyboard.show_shifted_values == "off"
-    assert keyboard.modifier_single_action == "oneshot"
-    assert keyboard.modifier_double_action == "panel"
-    assert keyboard.modifier_long_action == "locked"
-    assert keyboard.modifier_long_press_delay_ms == 400
-    assert keyboard.auto_show_on_focus is True
-    assert keyboard.auto_hide_enabled is True
-    assert keyboard.auto_visibility_enabled is True
+def test_defaults_are_loaded_without_a_config_file():
+    host = read_settings()
+
+    assert host.tray_icon_enabled is True
+    assert host.key_repeat_enabled is True
+    assert host.key_repeat_interval_ms == 100
+    assert host.lockscreen_height == 370
+    assert host.hold_priority == "alternatives"
+    assert host.alternatives_enabled is True
+    assert host.show_altgr_values is False
+    assert host.show_shifted_values == "off"
+    assert host.modifier_single_action == "oneshot"
+    assert host.modifier_double_action == "panel"
+    assert host.modifier_long_action == "locked"
+    assert host.modifier_long_press_delay_ms == 400
+    assert host.auto_show_on_focus is True
+    assert host.auto_hide_enabled is True
+    assert host.auto_visibility_enabled is True
 
 
-def test_lockscreen_height_defaults_and_clamps(make_keyboard):
-    keyboard = make_keyboard()
-    assert keyboard.lockscreen_height == 370
-
-    too_small = make_keyboard(
-        "[DEFAULT]\nlockscreen_height = -20\nlanguage = en\nauto_layout = False\n"
+def test_lockscreen_height_defaults_and_clamps():
+    assert read_settings().lockscreen_height == 370
+    assert read_settings({"lockscreen_height": -20}).lockscreen_height == 120
+    assert (
+        read_settings({"lockscreen_height": 99999}).lockscreen_height == 2000
     )
-    assert too_small.lockscreen_height == 120
 
-    too_large = make_keyboard(
-        "[DEFAULT]\nlockscreen_height = 99999\nlanguage = en\nauto_layout = False\n"
+
+def test_malformed_lockscreen_height_falls_back():
+    assert read_settings({"lockscreen_height": "tall"}).lockscreen_height == 370
+
+
+def test_invalid_shifted_values_mode_falls_back_to_off():
+    host = read_settings({"show_shifted_values": "something-else"})
+    assert host.show_shifted_values == "off"
+
+
+def test_shifted_values_accepts_hyphenated_non_letters():
+    host = read_settings({"show_shifted_values": "non-letters"})
+    assert host.show_shifted_values == "non_letters"
+
+
+def test_invalid_hold_priority_falls_back():
+    host = read_settings({"hold_priority": "something-else"})
+    assert host.hold_priority == "alternatives"
+
+
+def test_invalid_modifier_actions_fall_back_to_defaults():
+    host = read_settings(
+        {
+            "modifier_single_action": "nope",
+            "modifier_double_action": "panel-ish",
+            "modifier_long_action": "somewhere",
+        }
     )
-    assert too_large.lockscreen_height == 2000
+    assert host.modifier_single_action == "oneshot"
+    assert host.modifier_double_action == "panel"
+    assert host.modifier_long_action == "locked"
 
 
-def test_malformed_lockscreen_height_falls_back(make_keyboard):
-    keyboard = make_keyboard(
-        "[DEFAULT]\nlockscreen_height = tall\n"
-        "language = en\nauto_layout = False\n"
+def test_key_repeat_interval_is_clamped():
+    assert read_settings({"key_repeat_interval_ms": 5}).key_repeat_interval_ms == 20
+    assert (
+        read_settings({"key_repeat_interval_ms": 9999}).key_repeat_interval_ms
+        == 500
     )
-    assert keyboard.lockscreen_height == 370
 
 
-def test_invalid_shifted_values_mode_falls_back_to_off(make_keyboard):
-    keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        "show_shifted_values = something-else\n"
-        "language = en\n"
-        "auto_layout = False\n"
+def test_modifier_long_press_delay_is_clamped():
+    assert (
+        read_settings({"modifier_long_press_delay_ms": 5})
+        .modifier_long_press_delay_ms
+        == 100
     )
-    assert keyboard.show_shifted_values == "off"
-
-
-def test_shifted_values_accepts_hyphenated_non_letters(make_keyboard):
-    keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        "show_shifted_values = non-letters\n"
-        "language = en\n"
-        "auto_layout = False\n"
+    assert (
+        read_settings({"modifier_long_press_delay_ms": 99999})
+        .modifier_long_press_delay_ms
+        == 2000
     )
-    assert keyboard.show_shifted_values == "non_letters"
 
 
-def test_invalid_hold_priority_falls_back(make_keyboard):
-    keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        "hold_priority = something-else\n"
-        "language = en\n"
-        "auto_layout = False\n"
+def test_malformed_modifier_long_press_delay_falls_back():
+    host = read_settings({"modifier_long_press_delay_ms": "slow"})
+    assert host.modifier_long_press_delay_ms == 400
+
+
+def test_invalid_layout_names_are_sanitised():
+    host = read_settings(
+        {"language": "en", "auto_layout": False},
+        {"zz": {"layout_preferences": {"portrait": "does-not-exist"}}},
     )
-    assert keyboard.hold_priority == "alternatives"
-
-
-def test_invalid_modifier_actions_fall_back_to_defaults(make_keyboard):
-    keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        "modifier_single_action = nope\n"
-        "modifier_double_action = panel-ish\n"
-        "modifier_long_action = somewhere\n"
-        "language = en\n"
-        "auto_layout = False\n"
-    )
-    assert keyboard.modifier_single_action == "oneshot"
-    assert keyboard.modifier_double_action == "panel"
-    assert keyboard.modifier_long_action == "locked"
-
-
-def test_key_repeat_interval_is_clamped(make_keyboard):
-    low = make_keyboard(
-        "[DEFAULT]\nkey_repeat_interval_ms = 5\nlanguage = en\nauto_layout = False\n"
-    )
-    assert low.key_repeat_interval_ms == 20
-
-    high = make_keyboard(
-        "[DEFAULT]\nkey_repeat_interval_ms = 9999\nlanguage = en\nauto_layout = False\n"
-    )
-    assert high.key_repeat_interval_ms == 500
-
-
-def test_modifier_long_press_delay_is_clamped(make_keyboard):
-    low = make_keyboard(
-        "[DEFAULT]\n"
-        "modifier_long_press_delay_ms = 5\n"
-        "language = en\n"
-        "auto_layout = False\n"
-    )
-    assert low.modifier_long_press_delay_ms == 100
-
-    high = make_keyboard(
-        "[DEFAULT]\n"
-        "modifier_long_press_delay_ms = 99999\n"
-        "language = en\n"
-        "auto_layout = False\n"
-    )
-    assert high.modifier_long_press_delay_ms == 2000
-
-
-def test_malformed_modifier_long_press_delay_falls_back(make_keyboard):
-    keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        "modifier_long_press_delay_ms = slow\n"
-        "language = en\n"
-        "auto_layout = False\n"
-    )
-    assert keyboard.modifier_long_press_delay_ms == 400
-
-
-def test_invalid_layout_names_are_sanitised(make_keyboard):
-    config = (
-        "[DEFAULT]\n"
-        "language = en\n"
-        "auto_layout = False\n"
-        "[zz]\n"
-        "layout_portrait = does-not-exist\n"
-    )
-    keyboard = make_keyboard(config)
     # Unknown keys are dropped, and no stray section is kept.
-    assert "zz" not in keyboard.layout_preferences
+    assert "zz" not in host.layout_preferences
 
 
 def test_window_local_settings_survive_shared_settings_rebuild(

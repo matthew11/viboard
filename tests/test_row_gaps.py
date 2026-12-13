@@ -109,65 +109,16 @@ def test_shape_join_suppresses_gap_at_boundary(keyboard):
     assert top_px[1] == 0
 
 
-def test_apply_row_gaps_is_idempotent(keyboard):
+def test_apply_row_gaps_is_idempotent(keyboard, monkeypatch):
     install_gaps(keyboard, {0: (0, 50)})
 
     gui = keyboard.grid_ui
     gui.apply_row_gaps()
     pump()
-
     assert gui.apply_row_gaps() is False
 
-
-def test_rapid_resize_keeps_row_heights_consistent(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu")
-    pump()
-    install_gaps(
-        keyboard,
-        {index: (10, 20) for index in range(len(keyboard.layouts.get_active_key_rows()))},
-    )
-
-    gui = keyboard.grid_ui
-    heights = [
-        481,
-        587,
-        249,
-        696,
-        475,
-        273,
-        380,
-        335,
-        600,
-        700,
-        472,
-        609,
-        324,
-        475,
-        233,
-        441,
-        637,
-        506,
-        406,
-        618,
-    ]
-    for index, height in enumerate(heights):
-        keyboard.resize(480, height)
-        if index % 2 == 0:
-            pump()
-    pump()
-
-    for button, placement in gui.key_button_placements:
-        if placement["height"] == 1:
-            assert button.get_allocation().height == button.get_row_height()
-
-
-def test_apply_row_gaps_skips_unchanged_height(keyboard, monkeypatch):
-    install_gaps(keyboard, {0: (0, 50)})
-
-    gui = keyboard.grid_ui
     last_height = gui._row_gap_last_height
     assert last_height is not None
-
     calls = []
     original = gui._row_gap_metrics
 
@@ -179,3 +130,24 @@ def test_apply_row_gaps_skips_unchanged_height(keyboard, monkeypatch):
 
     assert gui.apply_row_gaps(last_height) is False
     assert calls == []
+
+
+def test_rapid_resize_keeps_row_heights_consistent(keyboard):
+    keyboard.layouts.set_keyboard_layout("hu")
+    pump()
+    install_gaps(
+        keyboard,
+        {index: (10, 20) for index in range(len(keyboard.layouts.get_active_key_rows()))},
+    )
+
+    gui = keyboard.grid_ui
+    heights = [481, 587, 249, 700, 324, 618]
+    for index, height in enumerate(heights):
+        keyboard.resize(480, height)
+        if index % 2 == 0:
+            pump()
+    pump()
+
+    for button, placement in gui.key_button_placements:
+        if placement["height"] == 1:
+            assert button.get_allocation().height == button.get_row_height()

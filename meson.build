@@ -118,7 +118,8 @@ run_target(
 )
 
 # Unit tests. They run against the source tree (no install needed) and require
-# pytest plus a display for the GUI tests.
+# pytest plus a display for the GUI tests. The "unit-fast" target skips the
+# tests that build a real GTK keyboard window.
 pytest = find_program('pytest', required: false)
 if pytest.found()
   test(
@@ -128,5 +129,18 @@ if pytest.found()
     workdir: meson.current_source_dir(),
     env: ['PYTHONPATH=' + meson.current_source_dir()],
     timeout: 300,
+  )
+  test(
+    'unit-fast',
+    pytest,
+    args: [
+      '-q',
+      '-m',
+      'not gui',
+      join_paths(meson.current_source_dir(), 'tests'),
+    ],
+    workdir: meson.current_source_dir(),
+    env: ['PYTHONPATH=' + meson.current_source_dir()],
+    timeout: 120,
   )
 endif

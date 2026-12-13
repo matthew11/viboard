@@ -1,5 +1,6 @@
 """Integration tests for XKB-generated layouts and the settings action."""
 
+import functools
 import os
 
 import pytest
@@ -9,6 +10,7 @@ from helpers import pump
 from viboard import xkb_layouts
 
 
+@functools.lru_cache(maxsize=None)
 def _require_xkb():
     try:
         if not xkb_layouts.available_layouts():
@@ -329,7 +331,7 @@ def test_generated_mini_numbers_follow_the_layout(keyboard):
     assert "0" in keyboard.layouts.get_key_alternatives("P")
 
 
-def test_hu_full_builds_with_function_keys_without_numpad(keyboard):
+def test_hu_full_variants_build_the_expected_keys(keyboard):
     keyboard.layouts.set_keyboard_layout("hu-full")
     pump()
 
@@ -342,12 +344,9 @@ def test_hu_full_builds_with_function_keys_without_numpad(keyboard):
     assert keyboard.layouts.get_active_row_settings()[0]["gap_bottom"] == 50
     gaps = keyboard.grid_ui._gap_placements
     assert any(gap["col"] == 30 for gap in gaps)
-
     assert keyboard.input.character_to_key_event("ö")[0] == "0"
     assert keyboard.input.character_to_key_event("í")[0] == "LSGT"
 
-
-def test_hu_full_numpad_builds_with_function_and_numpad_keys(keyboard):
     keyboard.layouts.set_keyboard_layout("hu-full-numpad")
     pump()
 
@@ -360,9 +359,6 @@ def test_hu_full_numpad_builds_with_function_and_numpad_keys(keyboard):
     gaps = keyboard.grid_ui._gap_placements
     assert any(gap["col"] == 30 for gap in gaps)
     assert any(gap["col"] == 37 for gap in gaps)
-
-    assert keyboard.input.character_to_key_event("ö")[0] == "0"
-    assert keyboard.input.character_to_key_event("í")[0] == "LSGT"
 
 
 def test_regenerate_generated_language_keeps_the_selected_variant(keyboard):

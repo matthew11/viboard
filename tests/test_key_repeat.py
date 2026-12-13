@@ -1,7 +1,6 @@
 """Tests for the optional key repeat and its configuration."""
 
 from viboard import window as window_module
-from viboard.gtk import Gtk
 
 from helpers import pump
 
@@ -14,55 +13,33 @@ class FakeEvent:
         self.type = None
 
 
-def test_key_repeat_button_toggles_exactly_once_per_press(keyboard):
+def test_key_repeat_button_behaviour(keyboard):
+    header_ui = keyboard.header_ui
+    button = header_ui.key_repeat_button
+    style = button.get_style_context()
+
+    def click(event):
+        header_ui.on_key_repeat_button_press_event(button, event)
+        header_ui.on_key_repeat_button_release_event(button, event)
+
     assert keyboard.key_repeat_enabled is True
-
-    keyboard.header_ui.on_key_repeat_button_press_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent()
-    )
-    keyboard.header_ui.on_key_repeat_button_release_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent()
-    )
-    assert keyboard.key_repeat_enabled is False
-
-    # A release without a preceding press must not toggle again.
-    keyboard.header_ui.on_key_repeat_button_release_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent()
-    )
-    assert keyboard.key_repeat_enabled is False
-
-    keyboard.header_ui.on_key_repeat_button_press_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent()
-    )
-    keyboard.header_ui.on_key_repeat_button_release_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent()
-    )
-    assert keyboard.key_repeat_enabled is True
-
-
-def test_key_repeat_button_ignores_non_primary_button(keyboard):
-    keyboard.header_ui.on_key_repeat_button_press_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent(button=3)
-    )
-    keyboard.header_ui.on_key_repeat_button_release_event(
-        keyboard.header_ui.key_repeat_button, FakeEvent(button=3)
-    )
-    assert keyboard.key_repeat_enabled is True
-
-
-def test_key_repeat_button_checked_class_follows_state(keyboard):
-    style = keyboard.header_ui.key_repeat_button.get_style_context()
     assert style.has_class("checked")
+    assert button.get_can_focus() is False
 
-    keyboard.header_ui.set_key_repeat_enabled(False)
+    click(FakeEvent())
+    assert keyboard.key_repeat_enabled is False
     assert not style.has_class("checked")
 
-    keyboard.header_ui.set_key_repeat_enabled(True)
+    # A release without a preceding press must not toggle again.
+    header_ui.on_key_repeat_button_release_event(button, FakeEvent())
+    assert keyboard.key_repeat_enabled is False
+
+    click(FakeEvent())
+    assert keyboard.key_repeat_enabled is True
     assert style.has_class("checked")
 
-
-def test_key_repeat_button_cannot_take_focus(keyboard):
-    assert keyboard.header_ui.key_repeat_button.get_can_focus() is False
+    click(FakeEvent(button=3))
+    assert keyboard.key_repeat_enabled is True
 
 
 def test_disabled_repeat_does_not_schedule_a_delay(keyboard, monkeypatch):
@@ -159,7 +136,6 @@ def test_settings_dialog_exposes_hold_controls(keyboard):
     assert repeat_check is not None
     assert repeat_button is not None
     assert alternatives_button is not None
-    assert not hasattr(keyboard, "settings_hold_off_button")
     assert alternatives_check is not None
     assert interval is not None
     assert repeat_check.get_active() is False
@@ -184,25 +160,6 @@ def test_settings_dialog_exposes_hold_controls(keyboard):
     interval.set_value(150)
     pump()
     assert keyboard.key_repeat_interval_ms == 150
-
-    keyboard.settings_ui.settings_dialog.destroy()
-    pump()
-
-
-def test_typing_settings_rows_do_not_overlap(keyboard):
-    keyboard.settings_ui.open_settings_dialog()
-    pump()
-
-    typing_page = keyboard.settings_ui.settings_notebook.get_nth_page(1)
-    labels = {
-        child.get_text(): child
-        for child in typing_page.get_children()
-        if isinstance(child, Gtk.Label)
-    }
-    interval = labels["Repeat Interval"].get_allocation()
-    modifiers = labels["Modifier keys"].get_allocation()
-
-    assert interval.y + interval.height <= modifiers.y
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()

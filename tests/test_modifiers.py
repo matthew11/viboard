@@ -80,6 +80,11 @@ def release_modifier(keyboard, widget, key_event="Shift_L"):
     keyboard.input.on_key_button_release_event(widget, FakeEvent(), key_event)
 
 
+def reset_modifier(keyboard, key_event="Shift_L"):
+    keyboard.input.set_modifier_state(key_event, window_module.MODIFIER_OFF)
+    keyboard.input._modifier_last_single.clear()
+
+
 def tap_modifier(keyboard, key_event="Shift_L", clear_double=True):
     if clear_double:
         keyboard.input._modifier_last_single.clear()
@@ -118,46 +123,46 @@ def test_packaged_hungarian_layout_uses_a_regular_super_modifier(keyboard):
     assert "Super_R_Press" not in keyboard.grid_ui.key_buttons
 
 
-def test_single_click_defaults_to_one_shot(keyboard):
+def test_single_click_actions(keyboard):
+    reset_modifier(keyboard)
     tap_modifier(keyboard)
-
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
+    assert (
+        keyboard.input.modifier_states["Shift_L"]
+        == window_module.MODIFIER_ONESHOT
+    )
     assert keyboard.input.modifiers["Shift_L"] is True
 
-
-def test_single_click_can_lock(keyboard):
-    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
-
+    reset_modifier(keyboard)
+    keyboard.input.set_modifier_action(
+        "single", window_module.MODIFIER_ACTION_ONESHOT
+    )
     tap_modifier(keyboard)
-
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
-
-
-def test_single_click_can_turn_off(keyboard):
-    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
-    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_OFF)
-
-    tap_modifier(keyboard)
-
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
-
-
-def test_single_click_locked_action_toggles_off(keyboard):
-    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_LOCKED)
-
-    tap_modifier(keyboard)
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
-
+    assert (
+        keyboard.input.modifier_states["Shift_L"]
+        == window_module.MODIFIER_ONESHOT
+    )
     tap_modifier(keyboard)
     assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
-
-def test_single_click_oneshot_action_toggles_off(keyboard):
-    keyboard.input.set_modifier_action("single", window_module.MODIFIER_ACTION_ONESHOT)
-
+    reset_modifier(keyboard)
+    keyboard.input.set_modifier_action(
+        "single", window_module.MODIFIER_ACTION_LOCKED
+    )
     tap_modifier(keyboard)
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_ONESHOT
+    assert (
+        keyboard.input.modifier_states["Shift_L"]
+        == window_module.MODIFIER_LOCKED
+    )
+    tap_modifier(keyboard)
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
+    reset_modifier(keyboard)
+    keyboard.input.set_modifier_state(
+        "Shift_L", window_module.MODIFIER_LOCKED
+    )
+    keyboard.input.set_modifier_action(
+        "single", window_module.MODIFIER_ACTION_OFF
+    )
     tap_modifier(keyboard)
     assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
@@ -183,18 +188,6 @@ def test_modifier_actions_toggle_only_the_matching_state(keyboard):
     keyboard.input.apply_modifier_action(
         "Shift_L", window_module.MODIFIER_ACTION_ONESHOT
     )
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
-
-
-def test_long_press_locked_action_toggles_off(keyboard, monkeypatch):
-    patch_timers(monkeypatch)
-
-    widget = long_press(keyboard)
-    release_modifier(keyboard, widget)
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
-
-    widget = long_press(keyboard)
-    release_modifier(keyboard, widget)
     assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
@@ -234,13 +227,20 @@ def test_modifier_long_press_uses_the_configured_delay(keyboard, monkeypatch):
     release_modifier(keyboard, widget)
 
 
-def test_long_press_defaults_to_lock(keyboard, monkeypatch):
+def test_long_press_defaults_to_lock_and_toggles_off(keyboard, monkeypatch):
     patch_timers(monkeypatch)
+    reset_modifier(keyboard)
 
     widget = long_press(keyboard)
     release_modifier(keyboard, widget)
+    assert (
+        keyboard.input.modifier_states["Shift_L"]
+        == window_module.MODIFIER_LOCKED
+    )
 
-    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_LOCKED
+    widget = long_press(keyboard)
+    release_modifier(keyboard, widget)
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
 def test_long_press_can_open_the_panel_before_release(keyboard, monkeypatch):

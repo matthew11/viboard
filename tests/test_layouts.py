@@ -291,120 +291,117 @@ def test_invalid_row_settings_raise():
             )
 
 
-@pytest.mark.parametrize("field", ["id", "label", "rows"])
-def test_missing_required_field_raises(field):
-    layout = valid_layout()
-    del layout[field]
+def without_fields(layout, *fields):
+    return {key: value for key, value in layout.items() if key not in fields}
+
+
+INVALID_LAYOUTS = [
+    pytest.param(
+        lambda: without_fields(valid_layout(), "id"), id="missing-id"
+    ),
+    pytest.param(
+        lambda: without_fields(valid_layout(), "label"), id="missing-label"
+    ),
+    pytest.param(
+        lambda: without_fields(valid_layout(), "rows"), id="missing-rows"
+    ),
+    pytest.param(lambda: valid_layout(rows=[]), id="empty-rows"),
+    pytest.param(lambda: valid_layout(rows=[["a", 3]]), id="non-string-key"),
+    pytest.param(lambda: valid_layout(order="first"), id="invalid-order"),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"shifted": 123}}),
+        id="invalid-shifted",
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"width": 0}}), id="invalid-width"
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"height": "2"}}),
+        id="invalid-height",
+    ),
+    pytest.param(
+        lambda: valid_layout(key_map={"a": 123}), id="invalid-key-map-value"
+    ),
+    pytest.param(
+        lambda: valid_layout(key_map={"a": ""}), id="empty-key-map-value"
+    ),
+    pytest.param(
+        lambda: valid_layout(key_map={"a": ["KEY_A", 3]}),
+        id="invalid-key-map-fallback",
+    ),
+    pytest.param(
+        lambda: valid_layout(alternative_include="accents"),
+        id="include-as-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(alternative_include=[]), id="include-empty"
+    ),
+    pytest.param(
+        lambda: valid_layout(alternative_include=["accents", 3]),
+        id="include-non-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(alternative_include=["does-not-exist"]),
+        id="include-unknown",
+    ),
+    pytest.param(
+        lambda: valid_layout(auto_alternatives="altgr"),
+        id="auto-alternatives-as-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(auto_alternatives=[]),
+        id="auto-alternatives-empty",
+    ),
+    pytest.param(
+        lambda: valid_layout(auto_alternatives=["altgr", 3]),
+        id="auto-alternatives-non-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(auto_alternatives=["does-not-exist"]),
+        id="auto-alternatives-unknown",
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"altgr": ""}}), id="empty-altgr"
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"altgr": 3}}), id="invalid-altgr"
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"alternatives": "Á"}}),
+        id="alternatives-as-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"alternatives": []}}),
+        id="alternatives-empty",
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"alternatives": ["Á", 3]}}),
+        id="alternatives-non-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(keys={"a": {"alternatives": [""]}}),
+        id="alternatives-empty-string",
+    ),
+    pytest.param(
+        lambda: valid_layout(
+            keys={
+                "a": {
+                    "shape": [
+                        {"dx": 0, "dy": 0, "width": 2, "height": 1},
+                        {"dx": 1, "dy": 0, "width": 1, "height": 1},
+                    ]
+                }
+            }
+        ),
+        id="overlapping-shape",
+    ),
+]
+
+
+@pytest.mark.parametrize("make_layout", INVALID_LAYOUTS)
+def test_invalid_layout_raises(make_layout):
     with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(layout, "test.json")
-
-
-def test_invalid_row_types_raise():
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(valid_layout(rows=[]), "test.json")
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(rows=[["a", 3]]), "test.json"
-        )
-
-
-def test_invalid_order_raises():
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(valid_layout(order="first"), "test.json")
-
-
-def test_invalid_key_attributes_raise():
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"shifted": 123}}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"width": 0}}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"height": "2"}}), "test.json"
-        )
-
-
-def test_invalid_key_map_raises():
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(key_map={"a": 123}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(key_map={"a": ""}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(key_map={"a": ["KEY_A", 3]}), "test.json"
-        )
-
-
-def test_invalid_alternative_include_raises():
-    for bad in (
-        "accents",
-        [],
-        ["accents", 3],
-        ["does-not-exist"],
-    ):
-        with pytest.raises(ValueError):
-            layouts.validate_keyboard_layout(
-                valid_layout(alternative_include=bad), "test.json"
-            )
-
-
-def test_invalid_auto_alternatives_raise():
-    for bad in (
-        "altgr",
-        [],
-        ["altgr", 3],
-        ["does-not-exist"],
-    ):
-        with pytest.raises(ValueError):
-            layouts.validate_keyboard_layout(
-                valid_layout(auto_alternatives=bad), "test.json"
-            )
-
-
-def test_invalid_key_altgr_raises():
-    for bad in ("", 3):
-        with pytest.raises(ValueError):
-            layouts.validate_keyboard_layout(
-                valid_layout(keys={"a": {"altgr": bad}}), "test.json"
-            )
-
-
-def test_invalid_key_alternatives_raise():
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"alternatives": "Á"}}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"alternatives": []}}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"alternatives": ["Á", 3]}}), "test.json"
-        )
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"alternatives": [""]}}), "test.json"
-        )
-
-
-def test_overlapping_key_shapes_raise():
-    shape = [
-        {"dx": 0, "dy": 0, "width": 2, "height": 1},
-        {"dx": 1, "dy": 0, "width": 1, "height": 1},
-    ]
-    with pytest.raises(ValueError):
-        layouts.validate_keyboard_layout(
-            valid_layout(keys={"a": {"shape": shape}}), "test.json"
-        )
+        layouts.validate_keyboard_layout(make_layout(), "test.json")
 
 
 def test_invalid_json_raises(tmp_path):

@@ -1,7 +1,5 @@
 """Tests for switching the suggestion dictionary with the keyboard language."""
 
-import time
-
 from helpers import pump
 
 from viboard.dictionaries import DictionaryService
@@ -150,7 +148,7 @@ def test_language_change_updates_the_gesture_decoder(keyboard):
     assert gesture.decoder.suggestion_engine is service.engines["hu"]
 
 
-def test_gesture_typing_preloads_the_dictionary(keyboard, monkeypatch):
+def test_preload_depends_on_prediction_and_gesture(keyboard, monkeypatch):
     install_fake_service(keyboard)
     calls = []
     monkeypatch.setattr(
@@ -159,26 +157,14 @@ def test_gesture_typing_preloads_the_dictionary(keyboard, monkeypatch):
         lambda: calls.append("preload") or False,
     )
     keyboard.suggestions_ui.text_prediction_enabled = False
+
     keyboard.input.gesture_enabled = True
-
     keyboard.suggestions_ui.set_language("hu")
-
     assert calls == ["preload"]
 
-
-def test_no_preload_when_prediction_and_gesture_are_off(keyboard, monkeypatch):
-    install_fake_service(keyboard)
-    calls = []
-    monkeypatch.setattr(
-        keyboard.suggestions_ui,
-        "preload_suggestions",
-        lambda: calls.append("preload") or False,
-    )
-    keyboard.suggestions_ui.text_prediction_enabled = False
+    calls.clear()
     keyboard.input.gesture_enabled = False
-
     keyboard.suggestions_ui.set_language("hu")
-
     assert calls == []
 
 
@@ -190,37 +176,20 @@ def test_layout_language_change_switches_the_dictionary(keyboard):
     assert keyboard.suggestions_ui.suggestion_engine is service.engines["hu"]
 
 
-def test_window_uses_an_injected_dictionary_service(make_keyboard):
+def test_dictionary_service_ownership(make_keyboard):
     service = DictionaryService()
-    keyboard = make_keyboard(dictionaries=service)
-
-    assert keyboard.dictionaries is service
-    assert keyboard._owns_dictionaries is False
-
-
-def test_standalone_window_owns_its_dictionary_service(make_keyboard):
-    keyboard = make_keyboard()
-
-    assert isinstance(keyboard.dictionaries, DictionaryService)
-    assert keyboard._owns_dictionaries is True
-
-
-def test_injected_dictionary_service_survives_window_destroy(make_keyboard):
-    service = DictionaryService()
-    keyboard = make_keyboard(dictionaries=service)
-
-    keyboard.destroy()
-
+    injected = make_keyboard(dictionaries=service)
+    assert injected.dictionaries is service
+    assert injected._owns_dictionaries is False
+    injected.destroy()
     assert service.disposed is False
 
-
-def test_owned_dictionary_service_is_disposed_with_the_window(make_keyboard):
-    keyboard = make_keyboard()
-    service = keyboard.dictionaries
-
-    keyboard.destroy()
-
-    assert service.disposed is True
+    owned = make_keyboard()
+    owned_service = owned.dictionaries
+    assert isinstance(owned_service, DictionaryService)
+    assert owned._owns_dictionaries is True
+    owned.destroy()
+    assert owned_service.disposed is True
 
 
 def test_startup_defers_dictionary_loading(keyboard, monkeypatch):
@@ -266,7 +235,20 @@ def test_loading_shows_the_spinner_and_hides_the_buttons(keyboard):
     )
 
 
-def test_dictionary_load_starts_after_the_spinner_is_shown(keyboard):
+def test_dictionary_load_starts_after_the_spinner_is_shown(
+    keyboard, monkeypatch
+):
+    from viboard import suggestion_bar as suggestion_bar_module
+
+    scheduled = []
+    monkeypatch.setattr(
+        suggestion_bar_module.GLib,
+        "timeout_add",
+        lambda ms, callback, *args: scheduled.append((callback, args)) or 1,
+    )
+    monkeypatch.setattr(
+        suggestion_bar_module.GLib, "source_remove", lambda source: True
+    )
     service = install_fake_service(keyboard)
     keyboard.suggestions_ui.text_prediction_enabled = True
     engine = install_engine(service, "hu")
@@ -277,13 +259,27 @@ def test_dictionary_load_starts_after_the_spinner_is_shown(keyboard):
     assert keyboard.suggestions_ui.suggestion_spinner.get_visible() is True
     assert engine.started == 0
 
-    time.sleep(0.15)
-    pump()
+    callback, args = scheduled[-1]
+    callback(*args)
 
     assert engine.started == 1
 
 
-def test_language_switch_cancels_a_pending_load_start(keyboard):
+def test_language_switch_cancels_a_pending_load_start(keyboard, monkeypatch):
+    from viboard import suggestion_bar as suggestion_bar_module
+
+    scheduled = []
+    removed = []
+    monkeypatch.setattr(
+        suggestion_bar_module.GLib,
+        "timeout_add",
+        lambda ms, callback, *args: scheduled.append((callback, args)) or 1,
+    )
+    monkeypatch.setattr(
+        suggestion_bar_module.GLib,
+        "source_remove",
+        lambda source: removed.append(source),
+    )
     service = install_fake_service(keyboard)
     keyboard.suggestions_ui.text_prediction_enabled = True
     hungarian = install_engine(service, "hu")
@@ -293,8 +289,9 @@ def test_language_switch_cancels_a_pending_load_start(keyboard):
     keyboard.suggestions_ui._start_dictionary_load(hungarian)
     keyboard.suggestions_ui.set_language("en", preload=False)
 
-    time.sleep(0.15)
-    pump()
+    assert removed
+    callback, args = scheduled[-1]
+    callback(*args)
 
     assert hungarian.started == 0
 

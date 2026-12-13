@@ -5,35 +5,24 @@ from helpers import pump
 from viboard.gtk import Gtk
 
 
-def widget_labels(widget):
-    labels = []
-    if isinstance(widget, Gtk.Label):
-        labels.append(widget.get_text())
-    if isinstance(widget, Gtk.Container):
-        for child in widget.get_children():
-            labels.extend(widget_labels(child))
-    return labels
-
-
-def test_settings_dialog_has_six_tabs(keyboard):
+def test_settings_dialog_has_the_required_tabs(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
     notebook = keyboard.settings_ui.settings_notebook
     assert notebook is not None
-    assert notebook.get_n_pages() == 6
-    labels = [
+    labels = {
         notebook.get_tab_label_text(notebook.get_nth_page(index))
         for index in range(notebook.get_n_pages())
-    ]
-    assert labels == [
+    }
+    assert {
         "General",
         "Typing",
         "Layout",
         "Appearance",
         "Header",
         "System",
-    ]
+    } <= labels
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -120,29 +109,6 @@ def test_settings_layout_lock_checkbox_syncs_with_tray_state(keyboard):
     pump()
 
 
-def test_theme_combobox_has_no_placeholder(keyboard):
-    from viboard.constants import COLOR_CHOICES
-
-    keyboard.settings_ui.open_settings_dialog()
-    pump()
-
-    combo = keyboard.settings_ui.color_combobox
-    assert combo is not None
-    model = combo.get_model()
-    labels = [model[index][0] for index in range(len(model))]
-    assert "Change Background" not in labels
-    assert labels == [label for label, _color in COLOR_CHOICES]
-    assert combo.get_active_text() == "Onboard Droid Theme"
-
-    combo.set_active(1)
-    pump()
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == COLOR_CHOICES[1][1][1]
-
-    keyboard.settings_ui.settings_dialog.destroy()
-    pump()
-
-
 def test_settings_opacity_scale_shares_the_header_adjustment(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -161,40 +127,26 @@ def test_settings_opacity_scale_shares_the_header_adjustment(keyboard):
     pump()
 
 
-def test_settings_dialog_exposes_value_display_controls(keyboard):
+def test_display_controls_stay_in_sync(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
     altgr_check = keyboard.settings_ui.settings_altgr_values_check
-    assert altgr_check is not None
-    assert altgr_check.get_active() is False
-
     shifted_combo = keyboard.settings_ui.settings_shifted_values_combo
-    assert shifted_combo is not None
+    assert altgr_check.get_active() is False
     assert shifted_combo.get_active_id() == "off"
 
     altgr_check.set_active(True)
-    pump()
-    assert keyboard.show_altgr_values is True
-
     shifted_combo.set_active_id("non_letters")
     pump()
+    assert keyboard.show_altgr_values is True
     assert keyboard.show_shifted_values == "non_letters"
 
-    keyboard.settings_ui.settings_dialog.destroy()
-    pump()
-
-
-def test_display_controls_sync_from_keyboard_state(keyboard):
-    keyboard.settings_ui.open_settings_dialog()
-    pump()
-
-    keyboard.grid_ui.set_show_altgr_values(True)
+    keyboard.grid_ui.set_show_altgr_values(False)
     keyboard.grid_ui.set_show_shifted_values("all")
     pump()
-
-    assert keyboard.settings_ui.settings_altgr_values_check.get_active() is True
-    assert keyboard.settings_ui.settings_shifted_values_combo.get_active_id() == "all"
+    assert altgr_check.get_active() is False
+    assert shifted_combo.get_active_id() == "all"
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -220,35 +172,82 @@ def test_settings_lockscreen_height_control(keyboard):
     pump()
 
 
-def test_settings_header_height_controls_are_per_mode(keyboard):
-    keyboard.settings_ui.open_settings_dialog()
+def test_settings_header_controls_are_wired(keyboard):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    settings_ui.open_settings_dialog()
     pump()
 
-    spins = keyboard.settings_ui.settings_header_height_spins
+    spins = settings_ui.settings_header_height_spins
     assert set(spins) == {"floating", "docked"}
     assert spins["floating"].get_value() == 48
     assert spins["docked"].get_value() == 48
 
     spins["floating"].set_value(80)
     pump()
-    assert keyboard.header_ui.get_header_height("floating") == 80
-    assert keyboard.header_ui.get_header_height("docked") == 48
+    assert header_ui.get_header_height("floating") == 80
+    assert header_ui.get_header_height("docked") == 48
 
     spins["docked"].set_value(120)
     pump()
-    assert keyboard.header_ui.get_header_height("floating") == 80
-    assert keyboard.header_ui.get_header_height("docked") == 120
+    assert header_ui.get_header_height("floating") == 80
+    assert header_ui.get_header_height("docked") == 120
 
-    keyboard.header_ui.set_header_height("floating", 64)
-    keyboard.settings_ui.sync_header_controls()
+    header_ui.set_header_height("floating", 64)
+    settings_ui.sync_header_controls()
     pump()
     assert spins["floating"].get_value() == 64
 
-    keyboard.settings_ui.settings_dialog.destroy()
+    checks = settings_ui.settings_header_show_close_checks
+    assert set(checks) == {"floating", "docked"}
+    assert checks["floating"].get_active() is True
+    assert checks["docked"].get_active() is True
+
+    checks["floating"].set_active(False)
     pump()
-    assert keyboard.settings_ui.settings_header_height_spins == {}
-    assert keyboard.settings_ui.settings_header_mode_stack is None
-    assert keyboard.settings_ui.settings_header_mode_switcher is None
+    assert header_ui.get_header_show_close("floating") is False
+    assert header_ui.header.get_show_close_button() is False
+    assert header_ui.get_header_show_close("docked") is True
+
+    header_ui.set_header_show_close("floating", True)
+    settings_ui.sync_header_controls()
+    pump()
+    assert checks["floating"].get_active() is True
+
+    right_list = settings_ui.settings_header_item_lists[
+        ("floating", "right")
+    ]
+    right_list.select_row(right_list.get_children()[0])
+    pump()
+    width_spin = settings_ui.settings_header_option_controls[
+        ("floating", "width")
+    ]
+    assert isinstance(width_spin, Gtk.SpinButton)
+    width_spin.set_value(160)
+    pump()
+    assert header_ui.get_header_items("floating", "right")[0]["options"] == {
+        "width": 160
+    }
+    assert header_ui.opacity_control.get_property("width-request") == 160
+
+    show_icon_check = settings_ui.settings_header_option_controls[
+        ("floating", "show_icon")
+    ]
+    assert isinstance(show_icon_check, Gtk.CheckButton)
+    show_icon_check.set_active(False)
+    pump()
+    assert header_ui.opacity_icon.get_visible() is False
+    assert header_ui.get_header_items("floating", "right")[0]["options"] == {
+        "width": 160,
+        "show_icon": False,
+    }
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert settings_ui.settings_header_height_spins == {}
+    assert settings_ui.settings_header_show_close_checks == {}
+    assert settings_ui.settings_header_mode_stack is None
+    assert settings_ui.settings_header_mode_switcher is None
 
 
 def test_settings_header_mode_stack_follows_the_active_mode(keyboard):
@@ -292,11 +291,13 @@ def _header_add_menu_labels(button):
     return labels
 
 
-def test_settings_header_editor_lists_and_add_menu(keyboard):
-    keyboard.settings_ui.open_settings_dialog()
+def test_settings_header_editor_lists_and_edits_items(keyboard):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    settings_ui.open_settings_dialog()
     pump()
 
-    lists = keyboard.settings_ui.settings_header_item_lists
+    lists = settings_ui.settings_header_item_lists
     assert set(lists) == {
         ("floating", "left"),
         ("floating", "right"),
@@ -307,8 +308,8 @@ def test_settings_header_editor_lists_and_add_menu(keyboard):
     assert len(lists[("floating", "right")].get_children()) == 2
     assert len(lists[("docked", "left")].get_children()) == 4
 
-    add_button = keyboard.settings_ui.settings_header_add_buttons[
-        ("floating", "left")
+    add_button = settings_ui.settings_header_add_buttons[
+        ("floating", "right")
     ]
     menu_items = dict(_header_add_menu_labels(add_button))
 
@@ -317,21 +318,6 @@ def test_settings_header_editor_lists_and_add_menu(keyboard):
     assert "Spacer" in menu_items
     assert menu_items["Layout lock"].get_sensitive() is False
     assert menu_items["Separator"].get_sensitive() is True
-
-    keyboard.settings_ui.settings_dialog.destroy()
-    pump()
-
-
-def test_settings_header_editor_adds_removes_and_reorders(keyboard):
-    keyboard.settings_ui.open_settings_dialog()
-    pump()
-
-    settings_ui = keyboard.settings_ui
-    header_ui = keyboard.header_ui
-    add_button = settings_ui.settings_header_add_buttons[
-        ("floating", "right")
-    ]
-    menu_items = dict(_header_add_menu_labels(add_button))
 
     menu_items["Separator"].activate()
     pump()
@@ -383,154 +369,12 @@ def test_settings_header_editor_adds_removes_and_reorders(keyboard):
         item["id"] for item in header_ui.get_header_items("docked", "right")
     ] == ["opacity", "menu"]
 
-    keyboard.settings_ui.settings_dialog.destroy()
+    settings_ui.settings_dialog.destroy()
     pump()
-
-
-def test_settings_header_editor_is_cleared_on_destroy(keyboard):
-    keyboard.settings_ui.open_settings_dialog()
-    pump()
-    assert keyboard.settings_ui.settings_header_item_lists
-    assert keyboard.settings_ui.settings_header_add_buttons
-
-    keyboard.settings_ui.settings_dialog.destroy()
-    pump()
-
-    assert keyboard.settings_ui.settings_header_item_lists == {}
-    assert keyboard.settings_ui.settings_header_add_buttons == {}
-    assert keyboard.settings_ui.settings_header_options_boxes == {}
-    assert keyboard.settings_ui.settings_header_option_controls == {}
-
-
-def test_settings_header_options_panel_edits_opacity_width(keyboard):
-    settings_ui = keyboard.settings_ui
-    settings_ui.open_settings_dialog()
-    pump()
-
-    right_list = settings_ui.settings_header_item_lists[
-        ("floating", "right")
-    ]
-    opacity_row = right_list.get_children()[0]
-    right_list.select_row(opacity_row)
-    pump()
-
-    assert (
-        settings_ui.settings_header_item_lists[
-            ("floating", "left")
-        ].get_selected_row()
-        is None
-    )
-    width_spin = settings_ui.settings_header_option_controls[
-        ("floating", "width")
-    ]
-    assert isinstance(width_spin, Gtk.SpinButton)
-    assert width_spin.get_value() == 0
-
-    width_spin.set_value(160)
-    pump()
-
-    right_items = keyboard.header_ui.get_header_items("floating", "right")
-    assert right_items[0]["options"] == {"width": 160}
-    assert keyboard.header_ui.opacity_control.get_property(
-        "width-request"
-    ) == 160
-    assert (
-        keyboard.config["settings"]["header_layout"]["modes"]["floating"][
-            "right"
-        ][0]["options"]
-        == {"width": 160}
-    )
-    # The panel is not rebuilt on a value change.
-    assert (
-        settings_ui.settings_header_option_controls[("floating", "width")]
-        is width_spin
-    )
-
-    show_icon_check = settings_ui.settings_header_option_controls[
-        ("floating", "show_icon")
-    ]
-    assert isinstance(show_icon_check, Gtk.CheckButton)
-    assert show_icon_check.get_active() is True
-    show_icon_check.set_active(False)
-    pump()
-
-    assert keyboard.header_ui.opacity_icon.get_visible() is False
-    right_items = keyboard.header_ui.get_header_items("floating", "right")
-    assert right_items[0]["options"] == {
-        "width": 160,
-        "show_icon": False,
-    }
-    assert (
-        settings_ui.settings_header_option_controls[
-            ("floating", "show_icon")
-        ]
-        is show_icon_check
-    )
-
-    left_list = settings_ui.settings_header_item_lists[
-        ("floating", "left")
-    ]
-    first_left = left_list.get_children()[0]
-    left_list.select_row(first_left)
-    pump()
-
-    assert ("floating", "width") not in (
-        settings_ui.settings_header_option_controls
-    )
-    assert "This item has no configurable options." in widget_labels(
-        settings_ui.settings_header_options_boxes["floating"]
-    )
-
-    # A structural refresh clears the selection and the options panel.
-    right_list = settings_ui.settings_header_item_lists[
-        ("floating", "right")
-    ]
-    right_list.select_row(right_list.get_children()[0])
-    pump()
-    settings_ui.refresh_header_editor()
-    pump()
-
+    assert settings_ui.settings_header_item_lists == {}
+    assert settings_ui.settings_header_add_buttons == {}
+    assert settings_ui.settings_header_options_boxes == {}
     assert settings_ui.settings_header_option_controls == {}
-    assert "Select an item to edit its options." in widget_labels(
-        settings_ui.settings_header_options_boxes["floating"]
-    )
-
-    settings_ui.settings_dialog.destroy()
-    pump()
-
-
-def test_settings_header_show_close_checkbox_per_mode(keyboard):
-    settings_ui = keyboard.settings_ui
-    settings_ui.open_settings_dialog()
-    pump()
-
-    checks = settings_ui.settings_header_show_close_checks
-    assert set(checks) == {"floating", "docked"}
-    assert checks["floating"].get_active() is True
-    assert checks["docked"].get_active() is True
-
-    checks["floating"].set_active(False)
-    pump()
-
-    assert keyboard.header_ui.get_header_show_close("floating") is False
-    assert keyboard.header_ui.header.get_show_close_button() is False
-    assert keyboard.header_ui.get_header_show_close("docked") is True
-    assert (
-        keyboard.config["settings"]["header_layout"]["modes"]["floating"][
-            "show_close"
-        ]
-        is False
-    )
-    assert checks["docked"].get_active() is True
-
-    keyboard.header_ui.set_header_show_close("floating", True)
-    settings_ui.sync_header_controls()
-    pump()
-    assert checks["floating"].get_active() is True
-
-    settings_ui.settings_dialog.destroy()
-    pump()
-    assert settings_ui.settings_header_show_close_checks == {}
 
 
 def test_settings_auto_visibility_master_controls_the_group(

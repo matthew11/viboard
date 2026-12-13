@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from viboard import panel
 
 
@@ -105,117 +107,91 @@ def make_output_map(monkeypatch, outputs):
     return output_map, display
 
 
-def test_resolve_built_in_prefers_internal_output(monkeypatch):
-    output_map, display = make_output_map(
-        monkeypatch,
-        {
-            "eDP-1": (1920, 13, 1600, 1067, True),
-            "DP-1": (0, 0, 1920, 1080, True),
-        },
-    )
-    monkeypatch.setattr(
-        output_map, "query_active_output", lambda: "DP-1"
-    )
-
-    monitor, connector = output_map.resolve(
-        panel.DOCK_MONITOR_BUILT_IN, "DP-1"
-    )
-
-    assert connector == "eDP-1"
-    assert monitor is display.monitors[0]
-
-
-def test_resolve_active_uses_kwin_active_output(monkeypatch):
-    output_map, display = make_output_map(
-        monkeypatch,
-        {
-            "eDP-1": (1920, 13, 1600, 1067, True),
-            "DP-1": (0, 0, 1920, 1080, True),
-        },
-    )
-    monkeypatch.setattr(
-        output_map, "query_active_output", lambda: "DP-1"
-    )
-
-    monitor, connector = output_map.resolve(
-        panel.DOCK_MONITOR_ACTIVE, "eDP-1"
-    )
-
-    assert connector == "DP-1"
-    assert monitor is display.monitors[1]
-
-
-def test_resolve_last_used_uses_saved_connector(monkeypatch):
-    output_map, display = make_output_map(
-        monkeypatch,
-        {
-            "eDP-1": (1920, 13, 1600, 1067, True),
-            "DP-1": (0, 0, 1920, 1080, True),
-        },
-    )
-    monkeypatch.setattr(
-        output_map, "query_active_output", lambda: "eDP-1"
-    )
-
-    monitor, connector = output_map.resolve(
-        panel.DOCK_MONITOR_LAST_USED, "DP-1"
-    )
-
-    assert connector == "DP-1"
-    assert monitor is display.monitors[1]
-
-
-def test_resolve_built_in_falls_back_when_no_internal_output(monkeypatch):
-    output_map, display = make_output_map(
-        monkeypatch,
+BOTH_OUTPUTS = {
+    "eDP-1": (1920, 13, 1600, 1067, True),
+    "DP-1": (0, 0, 1920, 1080, True),
+}
+RESOLVE_CASES = [
+    pytest.param(
+        panel.DOCK_MONITOR_BUILT_IN,
+        "DP-1",
+        BOTH_OUTPUTS,
+        "DP-1",
+        "eDP-1",
+        0,
+        id="built-in-prefers-internal",
+    ),
+    pytest.param(
+        panel.DOCK_MONITOR_ACTIVE,
+        "eDP-1",
+        BOTH_OUTPUTS,
+        "DP-1",
+        "DP-1",
+        1,
+        id="active-uses-kwin-output",
+    ),
+    pytest.param(
+        panel.DOCK_MONITOR_LAST_USED,
+        "DP-1",
+        BOTH_OUTPUTS,
+        "eDP-1",
+        "DP-1",
+        1,
+        id="last-used-uses-saved-connector",
+    ),
+    pytest.param(
+        panel.DOCK_MONITOR_BUILT_IN,
+        "DP-1",
         {"DP-1": (0, 0, 1920, 1080, True)},
-    )
-    monkeypatch.setattr(
-        output_map, "query_active_output", lambda: "DP-1"
-    )
-
-    monitor, connector = output_map.resolve(
-        panel.DOCK_MONITOR_BUILT_IN, "DP-1"
-    )
-
-    assert connector == "DP-1"
-    assert monitor is display.monitors[1]
-
-
-def test_resolve_active_falls_back_when_kwin_returns_nothing(monkeypatch):
-    output_map, display = make_output_map(
-        monkeypatch,
-        {
-            "eDP-1": (1920, 13, 1600, 1067, True),
-            "DP-1": (0, 0, 1920, 1080, True),
-        },
-    )
-    monkeypatch.setattr(output_map, "query_active_output", lambda: None)
-
-    monitor, connector = output_map.resolve(
-        panel.DOCK_MONITOR_ACTIVE, "DP-1"
-    )
-
-    assert connector == "eDP-1"
-    assert monitor is display.monitors[0]
-
-
-def test_resolve_ignores_disabled_outputs(monkeypatch):
-    output_map, display = make_output_map(
-        monkeypatch,
+        "DP-1",
+        "DP-1",
+        1,
+        id="built-in-falls-back",
+    ),
+    pytest.param(
+        panel.DOCK_MONITOR_ACTIVE,
+        "DP-1",
+        BOTH_OUTPUTS,
+        None,
+        "eDP-1",
+        0,
+        id="active-falls-back",
+    ),
+    pytest.param(
+        panel.DOCK_MONITOR_BUILT_IN,
+        "eDP-1",
         {
             "eDP-1": (1920, 13, 1600, 1067, False),
             "DP-1": (0, 0, 1920, 1080, True),
         },
-    )
-    monkeypatch.setattr(output_map, "query_active_output", lambda: None)
+        None,
+        "DP-1",
+        1,
+        id="ignores-disabled-output",
+    ),
+]
 
-    monitor, connector = output_map.resolve(
-        panel.DOCK_MONITOR_BUILT_IN, "eDP-1"
-    )
 
-    assert connector == "DP-1"
-    assert monitor is display.monitors[1]
+@pytest.mark.parametrize(
+    "policy,last_output,outputs,active,expected,expected_index",
+    RESOLVE_CASES,
+)
+def test_resolve_selects_the_expected_output(
+    monkeypatch,
+    policy,
+    last_output,
+    outputs,
+    active,
+    expected,
+    expected_index,
+):
+    output_map, display = make_output_map(monkeypatch, outputs)
+    monkeypatch.setattr(output_map, "query_active_output", lambda: active)
+
+    monitor, connector = output_map.resolve(policy, last_output)
+
+    assert connector == expected
+    assert monitor is display.monitors[expected_index]
 
 
 def test_monitor_geometry_mismatch_does_not_select_a_random_monitor(monkeypatch):

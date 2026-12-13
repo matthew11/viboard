@@ -1,5 +1,10 @@
 """Tests for orientation-driven layout selection and the layout lock."""
 
+import pytest
+
+from viboard.language_detection import LanguageDetectionController
+from viboard.layout_controller import LayoutController
+
 
 class FakeEvent:
     def __init__(self, button=1, x=5, y=5):
@@ -8,46 +13,83 @@ class FakeEvent:
         self.y = y
 
 
-def test_resolve_detected_language(keyboard):
-    assert keyboard.language_detector.resolve_detected_language("hu_HU.UTF-8") == "hu"
-    assert keyboard.language_detector.resolve_detected_language("de_DE") == "de"
-    assert keyboard.language_detector.resolve_detected_language("us") is None
-    assert keyboard.language_detector.resolve_detected_language("xx") is None
-    assert keyboard.language_detector.resolve_detected_language(None) is None
+class LayoutHost:
+    def __init__(self, config_dir):
+        self.CONFIG_DIR = str(config_dir)
+        self.layout_preferences = {}
+        self.layouts = None
+        self.language_detector = None
 
 
-def test_layout_choices_are_filtered_by_language(keyboard):
-    keys = [key for key, _label in keyboard.layouts.get_layout_choices_for_language("hu")]
+@pytest.fixture
+def pure_layouts(tmp_path):
+    host = LayoutHost(tmp_path / "config")
+    host.layouts = LayoutController(host)
+    host.language_detector = LanguageDetectionController(host)
+    return host
+
+
+def test_resolve_detected_language(pure_layouts):
+    detector = pure_layouts.language_detector
+    assert detector.resolve_detected_language("hu_HU.UTF-8") == "hu"
+    assert detector.resolve_detected_language("de_DE") == "de"
+    assert detector.resolve_detected_language("us") is None
+    assert detector.resolve_detected_language("xx") is None
+    assert detector.resolve_detected_language(None) is None
+
+
+def test_layout_choices_are_filtered_by_language(pure_layouts):
+    keys = [
+        key
+        for key, _label in pure_layouts.layouts.get_layout_choices_for_language(
+            "hu"
+        )
+    ]
     assert "hu" in keys
     assert "hu-full" in keys
     assert not any(key.startswith("de") for key in keys)
 
 
-def test_preference_beats_metadata_default(keyboard):
-    keyboard.language = "hu"
-    keyboard.layout_preferences = {"hu": {"landscape": "hu-full"}}
-    assert keyboard.layouts.resolve_layout_for_orientation("hu", "landscape") == "hu-full"
+def test_preference_beats_metadata_default(pure_layouts):
+    pure_layouts.layout_preferences = {"hu": {"landscape": "hu-full"}}
+    assert (
+        pure_layouts.layouts.resolve_layout_for_orientation("hu", "landscape")
+        == "hu-full"
+    )
 
 
-def test_metadata_default_is_used_without_preference(keyboard):
-    keyboard.layout_preferences = {}
-    keyboard.layouts.language_metadata["hu"]["default_landscape"] = "full"
-    assert keyboard.layouts.resolve_layout_for_orientation("hu", "landscape") == "hu-full"
+def test_metadata_default_is_used_without_preference(pure_layouts):
+    pure_layouts.layout_preferences = {}
+    pure_layouts.layouts.language_metadata["hu"]["default_landscape"] = "full"
+    assert (
+        pure_layouts.layouts.resolve_layout_for_orientation("hu", "landscape")
+        == "hu-full"
+    )
 
 
-def test_falls_back_to_other_orientation_preference(keyboard):
-    keyboard.layout_preferences = {"hu": {"portrait": "hu-full"}}
-    keyboard.layouts.language_metadata["hu"]["default_portrait"] = None
-    keyboard.layouts.language_metadata["hu"]["default_landscape"] = None
-    assert keyboard.layouts.resolve_layout_for_orientation("hu", "landscape") == "hu-full"
+def test_falls_back_to_other_orientation_preference(pure_layouts):
+    pure_layouts.layout_preferences = {"hu": {"portrait": "hu-full"}}
+    pure_layouts.layouts.language_metadata["hu"]["default_portrait"] = None
+    pure_layouts.layouts.language_metadata["hu"]["default_landscape"] = None
+    assert (
+        pure_layouts.layouts.resolve_layout_for_orientation("hu", "landscape")
+        == "hu-full"
+    )
 
 
-def test_falls_back_to_first_layout(keyboard):
-    keyboard.layout_preferences = {}
-    keyboard.layouts.language_metadata["hu"]["default_portrait"] = None
-    keyboard.layouts.language_metadata["hu"]["default_landscape"] = None
-    result = keyboard.layouts.resolve_layout_for_orientation("hu", "landscape")
-    assert result in {key for key, _label in keyboard.layouts.get_layout_choices_for_language("hu")}
+def test_falls_back_to_first_layout(pure_layouts):
+    pure_layouts.layout_preferences = {}
+    pure_layouts.layouts.language_metadata["hu"]["default_portrait"] = None
+    pure_layouts.layouts.language_metadata["hu"]["default_landscape"] = None
+    result = pure_layouts.layouts.resolve_layout_for_orientation(
+        "hu", "landscape"
+    )
+    assert result in {
+        key
+        for key, _label in pure_layouts.layouts.get_layout_choices_for_language(
+            "hu"
+        )
+    }
 
 
 def test_orientation_change_applies_matching_layout(keyboard, monkeypatch):
@@ -100,45 +142,33 @@ def test_apply_language_resolves_layout_for_current_orientation(keyboard):
     assert keyboard.layouts.keyboard_layout == "hu-full"
 
 
-def test_lock_button_toggles_exactly_once_per_press(keyboard):
+def test_lock_button_behaviour(keyboard):
+    header_ui = keyboard.header_ui
+    button = header_ui.lock_button
+    style = button.get_style_context()
+
+    def click(event):
+        header_ui.on_lock_button_press_event(button, event)
+        header_ui.on_lock_button_release_event(button, event)
+
     assert keyboard.layout_lock is False
-
-    keyboard.header_ui.on_lock_button_press_event(keyboard.header_ui.lock_button, FakeEvent())
-    keyboard.header_ui.on_lock_button_release_event(keyboard.header_ui.lock_button, FakeEvent())
-    assert keyboard.layout_lock is True
-
-    # A release without a preceding press must not toggle again.
-    keyboard.header_ui.on_lock_button_release_event(keyboard.header_ui.lock_button, FakeEvent())
-    assert keyboard.layout_lock is True
-
-    keyboard.header_ui.on_lock_button_press_event(keyboard.header_ui.lock_button, FakeEvent())
-    keyboard.header_ui.on_lock_button_release_event(keyboard.header_ui.lock_button, FakeEvent())
-    assert keyboard.layout_lock is False
-
-
-def test_lock_button_ignores_non_primary_button(keyboard):
-    keyboard.header_ui.on_lock_button_press_event(
-        keyboard.header_ui.lock_button, FakeEvent(button=3)
-    )
-    keyboard.header_ui.on_lock_button_release_event(
-        keyboard.header_ui.lock_button, FakeEvent(button=3)
-    )
-    assert keyboard.layout_lock is False
-
-
-def test_lock_button_checked_class_follows_state(keyboard):
-    style = keyboard.header_ui.lock_button.get_style_context()
     assert not style.has_class("checked")
+    assert button.get_can_focus() is False
 
-    keyboard.header_ui.set_layout_lock(True)
+    click(FakeEvent())
+    assert keyboard.layout_lock is True
     assert style.has_class("checked")
 
-    keyboard.header_ui.set_layout_lock(False)
+    # A release without a preceding press must not toggle again.
+    header_ui.on_lock_button_release_event(button, FakeEvent())
+    assert keyboard.layout_lock is True
+
+    click(FakeEvent())
+    assert keyboard.layout_lock is False
     assert not style.has_class("checked")
 
-
-def test_lock_button_cannot_take_focus(keyboard):
-    assert keyboard.header_ui.lock_button.get_can_focus() is False
+    click(FakeEvent(button=3))
+    assert keyboard.layout_lock is False
 
 
 def test_lock_button_hover_matches_resting_style(make_keyboard):

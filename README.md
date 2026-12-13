@@ -633,6 +633,18 @@ python3 -m pytest
 
 The GUI tests build a real `VirtualKeyboard` in an isolated `$HOME` and stub out hardware integration (uinput, the tray icon, system language detection), so no root privileges are needed. A display is required for those tests; they are skipped automatically when none is available.
 
+Tests that build a real GTK window are marked `gui` automatically. For a fast feedback loop, run only the unit/controller tests:
+
+```bash
+python3 -m pytest -m "not gui"
+```
+
+The full suite can also run in parallel with [pytest-xdist](https://pytest-xdist.readthedocs.io/) (install it with `sudo apt install python3-pytest-xdist` or in a virtualenv):
+
+```bash
+python3 -m pytest -n auto
+```
+
 With Meson you can run the same suite via `meson test`:
 
 ```bash

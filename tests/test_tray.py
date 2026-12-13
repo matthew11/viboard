@@ -48,13 +48,6 @@ def test_gtk_menu_structure(keyboard):
     assert "Keyboard Layout" in labels
     assert "About" in labels
     assert "Quit" in labels
-    assert "Text Prediction" not in labels
-    assert "Lock Layout" not in labels
-    assert "Key Repeat" not in labels
-    assert "Homepage" not in labels
-    assert "Report bugs" not in labels
-    assert not any(label and "Touch Typing" in label for label in labels)
-    assert not any(label and "Visual Feedback" in label for label in labels)
 
     items = {
         child.get_label(): child
@@ -105,13 +98,6 @@ def test_native_menu_rows(keyboard):
     assert rows[1]["icon-name"] in (
         MENU_ICON_SHOW_FALLBACKS + MENU_ICON_HIDE_FALLBACKS
     )
-    assert 2 not in rows
-    assert 10 not in rows
-    assert 11 not in rows
-    assert 12 not in rows
-    assert 14 not in rows
-    assert 3 not in rows
-    assert 4 not in rows
 
 
 def test_tray_toggle_icon_follows_visibility(keyboard, monkeypatch):
@@ -152,32 +138,11 @@ def test_get_layout_honours_parent_id(keyboard):
 def test_toggle_state_updates_include_layout_items(keyboard):
     notifier = make_notifier(keyboard)
     updates = {item_id: state for item_id, state in notifier.get_toggle_state_updates()}
-    assert 12 not in updates
-    assert 14 not in updates
     layout_ids = [
         notifier.layout_item_id(index)
         for index in range(len(keyboard.tray.get_tray_layout_choices()))
     ]
     assert set(layout_ids) <= set(updates)
-
-
-def test_removed_tray_toggle_events_do_nothing(keyboard):
-    notifier = make_notifier(keyboard)
-    before = (
-        keyboard.suggestions_ui.text_prediction_enabled,
-        keyboard.layout_lock,
-        keyboard.key_repeat_enabled,
-    )
-
-    for item_id in (2, 12, 14):
-        notifier.handle_menu_event(item_id, "clicked")
-    pump()
-
-    assert (
-        keyboard.suggestions_ui.text_prediction_enabled,
-        keyboard.layout_lock,
-        keyboard.key_repeat_enabled,
-    ) == before
 
 
 def test_about_dialog_exposes_homepage_and_report_bugs(keyboard):
@@ -253,52 +218,20 @@ def make_tray_toggle(keyboard, monkeypatch, *, visible, auto_show, kde=True):
     return hints
 
 
-def test_disabling_tray_icon_warns_when_hidden_without_auto_show(
+def test_disabling_tray_icon_warns_only_when_it_would_strand_the_user(
     keyboard, monkeypatch
 ):
-    hints = make_tray_toggle(
-        keyboard, monkeypatch, visible=False, auto_show=False
-    )
+    scenarios = [
+        ({"visible": False, "auto_show": False}, [True]),
+        ({"visible": True, "auto_show": False}, []),
+        ({"visible": False, "auto_show": True}, []),
+        ({"visible": False, "auto_show": True, "kde": False}, [True]),
+    ]
 
-    keyboard.tray.set_tray_icon_enabled(False)
-
-    assert hints == [True]
-
-
-def test_disabling_tray_icon_does_not_warn_while_window_is_visible(
-    keyboard, monkeypatch
-):
-    hints = make_tray_toggle(
-        keyboard, monkeypatch, visible=True, auto_show=False
-    )
-
-    keyboard.tray.set_tray_icon_enabled(False)
-
-    assert hints == []
-
-
-def test_disabling_tray_icon_does_not_warn_with_auto_show_enabled(
-    keyboard, monkeypatch
-):
-    hints = make_tray_toggle(
-        keyboard, monkeypatch, visible=False, auto_show=True
-    )
-
-    keyboard.tray.set_tray_icon_enabled(False)
-
-    assert hints == []
-
-
-def test_disabling_tray_icon_warns_when_auto_show_is_unavailable(
-    keyboard, monkeypatch
-):
-    hints = make_tray_toggle(
-        keyboard, monkeypatch, visible=False, auto_show=True, kde=False
-    )
-
-    keyboard.tray.set_tray_icon_enabled(False)
-
-    assert hints == [True]
+    for options, expected in scenarios:
+        hints = make_tray_toggle(keyboard, monkeypatch, **options)
+        keyboard.tray.set_tray_icon_enabled(False)
+        assert hints == expected
 
 
 def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):

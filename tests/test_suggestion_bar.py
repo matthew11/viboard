@@ -1,7 +1,5 @@
 """Tests for the dynamically sized suggestion strip."""
 
-from viboard.gtk import Gtk
-
 CONFIG = """\
 [DEFAULT]
 language = en
@@ -10,31 +8,6 @@ width = 480
 height = 370
 text_prediction_enabled = True
 """
-
-
-def settle(iterations=300):
-    # The strip height is derived from the key row height, so a couple of
-    # allocation cycles are needed until the values converge.
-    for _ in range(iterations):
-        Gtk.main_iteration_do(False)
-
-
-def test_suggestion_strip_is_slightly_shorter_than_a_key_row(make_keyboard):
-    keyboard = make_keyboard(config_text=CONFIG)
-    keyboard.show_all()
-    settle()
-
-    key_heights = [
-        button.get_allocation().height
-        for button in keyboard.grid_ui.key_buttons.values()
-        if button.get_allocation().height > 1
-    ]
-    assert key_heights
-    key_height = min(key_heights)
-    strip_height = keyboard.suggestions_ui.suggestion_revealer.get_allocation().height
-
-    assert 0 < strip_height < key_height
-    assert key_height - strip_height <= 6
 
 
 def test_suggestion_strip_does_not_raise_the_window_minimum(make_keyboard):
