@@ -31,6 +31,7 @@ class KeyboardHost(Protocol):
     dictionaries: Any
     warning_banner: Any
     dictionary_warning: Any
+    generated_layout_warning: Any
 
     # GTK window / lifecycle methods used by controllers.
     def get_application(self) -> Any: ...

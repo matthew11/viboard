@@ -7,6 +7,8 @@ Hunspell preloading) are replaced with lightweight fakes so the tests run
 without root privileges, a physical keyboard or a system tray.
 """
 
+import configparser
+import json
 import os
 import sys
 
@@ -38,6 +40,41 @@ height = 370
 pos_x = 0
 pos_y = 0
 """
+
+
+def config_data_from_text(config_text=None):
+    """Build settings.json data for tests.
+
+    Tests may pass JSON/dict data or the compact INI snippets used by the
+    pre-JSON suite. The latter are converted here so the production reader can
+    stay JSON-only.
+    """
+    if config_text is None:
+        config_text = DEFAULT_CONFIG
+    if isinstance(config_text, dict):
+        return config_text
+    text = config_text.strip()
+    if text.startswith("{"):
+        return json.loads(text)
+
+    parser = configparser.ConfigParser()
+    parser.read_string(config_text)
+    languages = {}
+    for section in parser.sections():
+        preferences = {}
+        for orientation in ("portrait", "landscape"):
+            layout_key = parser.get(
+                section, f"layout_{orientation}", fallback=None
+            )
+            if layout_key:
+                preferences[orientation] = layout_key
+        if preferences:
+            languages[section] = {"layout_preferences": preferences}
+    return {
+        "version": 1,
+        "settings": dict(parser.defaults()),
+        "languages": languages,
+    }
 
 
 class FakeInputBackend:
@@ -108,11 +145,12 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
     created = []
 
     def _make(config_text=None, **kwargs):
-        config_file = isolated_home / "settings.conf"
-        if config_text is not None:
-            config_file.write_text(config_text, encoding="utf-8")
-        else:
-            config_file.write_text(DEFAULT_CONFIG, encoding="utf-8")
+        config_file = isolated_home / "settings.json"
+        data = config_data_from_text(config_text)
+        config_file.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
         instance = window.VirtualKeyboard(**kwargs)
         pump()
         created.append(instance)

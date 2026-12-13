@@ -16,6 +16,7 @@
     "0": {
       "id": "func",
       "label": "Funkció gombok",
+      "gap_bottom": 50,
       "hideable": true
     },
     "1": {

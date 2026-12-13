@@ -1,5 +1,8 @@
 """Tests for runtime row visibility and its settings controls."""
 
+import json
+
+from viboard import window as window_module
 from viboard.gtk import Gtk
 
 from helpers import pump
@@ -69,6 +72,86 @@ def test_layout_change_clears_hidden_rows(keyboard):
 
     assert keyboard.layouts.hidden_row_ids == set()
     assert keyboard.layouts.get_row_visibility_options()[0]["hidden"] is False
+
+
+def test_hidden_row_state_is_saved_under_the_language(keyboard, isolated_home):
+    keyboard.layouts.set_keyboard_layout("hu-compact")
+    assert keyboard.layouts.set_row_hidden("number_row", True) is True
+
+    with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
+        data = json.load(config_file)
+
+    assert data["languages"]["hu"]["layout_states"]["hu-compact"]["rows"][
+        "number_row"
+    ]["hidden"] is True
+
+
+def test_unhiding_row_removes_saved_state(keyboard, isolated_home):
+    keyboard.layouts.set_keyboard_layout("hu-compact")
+    assert keyboard.layouts.set_row_hidden("number_row", True) is True
+    assert keyboard.layouts.set_row_hidden("number_row", False) is True
+
+    with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
+        data = json.load(config_file)
+
+    language = data["languages"]["hu"]
+    assert "layout_states" not in language
+
+
+def test_layout_switch_loads_each_layout_state(keyboard, isolated_home):
+    keyboard.layouts.set_keyboard_layout("hu-compact")
+    assert keyboard.layouts.set_row_hidden("number_row", True) is True
+
+    keyboard.layouts.set_keyboard_layout("hu")
+    assert keyboard.layouts.hidden_row_ids == set()
+    assert keyboard.layouts.set_row_hidden("func", True) is True
+
+    keyboard.layouts.set_keyboard_layout("hu-compact")
+    assert keyboard.layouts.hidden_row_ids == {"number_row"}
+
+    with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
+        states = json.load(config_file)["languages"]["hu"]["layout_states"]
+
+    assert states["hu-compact"]["rows"]["number_row"]["hidden"] is True
+    assert states["hu"]["rows"]["func"]["hidden"] is True
+
+
+def test_hidden_row_state_survives_restart(keyboard):
+    keyboard.layouts.set_keyboard_layout("hu-compact")
+    assert keyboard.layouts.set_row_hidden("number_row", True) is True
+
+    rebuilt = window_module.VirtualKeyboard()
+    try:
+        assert rebuilt.layouts.keyboard_layout == "hu-compact"
+        assert rebuilt.layouts.hidden_row_ids == {"number_row"}
+        assert "Backspace" not in rebuilt.grid_ui.key_buttons
+    finally:
+        rebuilt.destroy()
+        pump()
+
+
+def test_hidden_state_ignores_non_hideable_rows(make_keyboard):
+    config = {
+        "version": 1,
+        "settings": {
+            "language": "hu",
+            "auto_layout": False,
+        },
+        "languages": {
+            "hu": {
+                "layout_preferences": {"portrait": "hu", "landscape": "hu"},
+                "layout_states": {
+                    "hu": {
+                        "rows": {
+                            "row_1": {"hidden": True},
+                        }
+                    }
+                },
+            }
+        },
+    }
+    keyboard = make_keyboard(config)
+    assert keyboard.layouts.hidden_row_ids == set()
 
 
 def test_settings_dialog_lists_and_toggles_hideable_rows(keyboard):

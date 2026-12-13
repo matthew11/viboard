@@ -31,7 +31,7 @@ def test_settings_auto_hide_checkbox_toggles_the_setting(keyboard):
     check.set_active(False)
     pump()
     assert keyboard.auto_hide_enabled is False
-    assert keyboard.config.getboolean("DEFAULT", "auto_hide_enabled") is False
+    assert keyboard.config["settings"]["auto_hide_enabled"] is False
 
     keyboard.auto_hide_enabled = True
     keyboard.settings_ui.sync_display_controls()

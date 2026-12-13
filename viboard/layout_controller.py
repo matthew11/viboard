@@ -137,6 +137,173 @@ class LayoutController(ControllerBase):
         self.host.settings_ui.refresh_settings_comboboxes()
         self.refresh_header_layout_selector()
 
+    def language_label(self, language=None):
+        language = language or self.host.language
+        metadata = self.language_metadata.get(language, {})
+        return metadata.get("label", language)
+
+    def find_packaged_layout(self, language, xkb_layout, xkb_variant):
+        """Return the packaged layout that mirrors this exact XKB source."""
+        metadata = self.language_metadata.get(language)
+        if not metadata:
+            return None
+        if not self.get_layouts_for_language(language):
+            return None
+        packaged_layout = metadata.get("xkb_layout")
+        if not packaged_layout:
+            # User-provided language packages are treated as the default
+            # layout.  They cannot describe a non-default XKB variant.
+            if xkb_variant:
+                return None
+            return self.resolve_layout_for_orientation(
+                language, self.current_orientation
+            )
+        if packaged_layout != xkb_layout:
+            return None
+        packaged_variant = metadata.get("xkb_variant") or ""
+        if packaged_variant != (xkb_variant or ""):
+            return None
+        return self.resolve_layout_for_orientation(
+            language, self.current_orientation
+        )
+
+    def ensure_generated_layouts(
+        self,
+        language,
+        xkb_layout,
+        xkb_variant=None,
+        options=(),
+        model="pc105",
+    ):
+        """Generate the three XKB styles for a language when missing.
+
+        Returns ``(ids, generated)`` where ``ids`` maps style names to layout
+        keys and ``generated`` is true when files had to be written.
+        """
+        from . import xkb_layouts
+
+        ids = xkb_layouts.generated_layout_ids(xkb_layout, xkb_variant)
+        if all(layout_id in self.keyboard_layouts for layout_id in ids.values()):
+            return ids, False
+
+        layouts = xkb_layouts.generate_layouts(
+            language,
+            xkb_layout,
+            xkb_variant or None,
+            options=options,
+            model=model,
+        )
+        description = xkb_layouts.description_for(
+            xkb_layout, xkb_variant, language
+        )
+        user_dir = os.path.join(self.host.CONFIG_DIR, "languages")
+        xkb_layouts.write_generated_layouts(
+            user_dir,
+            language,
+            xkb_layout,
+            xkb_variant or "",
+            layouts,
+            description=description,
+            write_metadata=language not in self.language_metadata,
+        )
+        self.refresh_layout_discovery()
+        return ids, True
+
+    def refresh_layout_discovery(self):
+        """Re-read layout and language metadata from disk."""
+        layout_dir = os.path.join(self.host.CONFIG_DIR, "languages")
+        self.keyboard_layouts = discover_layouts(layout_dir)
+        self.language_metadata = discover_language_metadata(layout_dir)
+        self.keyboard_layout_choices = get_layout_choices(
+            self.keyboard_layouts
+        )
+        if self.keyboard_layout not in self.keyboard_layouts:
+            self.keyboard_layout = get_default_layout_key(
+                self.keyboard_layouts
+            )
+        self._active_layout_config = None
+
+    def reload_layouts(self):
+        """Reload discovered layouts and rebuild the active keyboard."""
+        self.refresh_layout_discovery()
+        target = self.normalize_keyboard_layout(self.keyboard_layout)
+        self._apply_layout(target)
+        self.host.settings_ui.refresh_settings_comboboxes()
+
+    def regenerate_current_language(self, options=(), model="pc105"):
+        """Regenerate generated XKB layouts for the active language only."""
+        from . import xkb_layouts
+
+        language = self.host.language
+        sources = set()
+        for metadata in self.keyboard_layouts.values():
+            if metadata.get("language", metadata.get("id")) != language:
+                continue
+            generated = metadata.get("generated")
+            if not isinstance(generated, dict):
+                continue
+            if generated.get("source") != "xkb":
+                continue
+            key = (
+                generated.get("layout"),
+                generated.get("variant") or "",
+            )
+            if key[0]:
+                sources.add(key)
+
+        metadata = self.language_metadata.get(language, {})
+        if metadata.get("xkb_layout"):
+            sources.add(
+                (
+                    metadata["xkb_layout"],
+                    metadata.get("xkb_variant") or "",
+                )
+            )
+
+        if not sources:
+            return (
+                f"No XKB layout is known for {self.language_label(language)}."
+            )
+
+        existing = set(self.keyboard_layouts)
+        generated_count = 0
+        new_count = 0
+        for xkb_layout, xkb_variant in sorted(sources):
+            ids = xkb_layouts.generated_layout_ids(
+                xkb_layout, xkb_variant
+            )
+            new_count += sum(
+                1 for layout_id in ids.values() if layout_id not in existing
+            )
+            layouts = xkb_layouts.generate_layouts(
+                language,
+                xkb_layout,
+                xkb_variant or None,
+                options=options,
+                model=model,
+            )
+            description = xkb_layouts.description_for(
+                xkb_layout, xkb_variant, language
+            )
+            user_dir = os.path.join(self.host.CONFIG_DIR, "languages")
+            xkb_layouts.write_generated_layouts(
+                user_dir,
+                language,
+                xkb_layout,
+                xkb_variant,
+                layouts,
+                description=description,
+                write_metadata=language not in self.language_metadata,
+            )
+            generated_count += len(layouts)
+
+        self.reload_layouts()
+        return (
+            f"Regenerated {generated_count} layouts for "
+            f"{self.language_label(language)} ({new_count} new)."
+        )
+
+
     def get_screen_orientation(self):
         display = Gdk.Display.get_default()
         monitor = None
@@ -260,6 +427,23 @@ class LayoutController(ControllerBase):
         config = self.get_layout_config()
         return config.get("row_settings", ()) if config is not None else ()
 
+    def get_visible_row_settings(self):
+        """Return row settings aligned with the visible key rows."""
+        config = self.get_layout_config()
+        if config is None:
+            return ()
+
+        rows = config["rows"]
+        row_settings = config.get("row_settings") or ()
+        if len(row_settings) != len(rows):
+            return ()
+
+        return tuple(
+            setting
+            for setting in row_settings
+            if setting.get("id") not in self.hidden_row_ids
+        )
+
     def get_row_visibility_options(self):
         """Return the rows that the active layout allows hiding."""
         return tuple(
@@ -272,12 +456,86 @@ class LayoutController(ControllerBase):
             if setting.get("hideable")
         )
 
-    def set_row_hidden(self, row_id, hidden):
-        """Hide or show a row at runtime.
+    def _layout_state(self, layout_id=None, language=None):
+        language = language if language is not None else self.host.language
+        layout_id = layout_id or self.keyboard_layout
+        states = getattr(self.host, "layout_states", {})
+        if not isinstance(states, dict):
+            return {}
+        language_states = states.get(language, {})
+        if not isinstance(language_states, dict):
+            return {}
+        state = language_states.get(layout_id, {})
+        return state if isinstance(state, dict) else {}
 
-        The state is intentionally kept in memory only; it is not written to
-        the user configuration.
-        """
+    def sync_hidden_rows_from_state(self, layout_id=None):
+        """Load the persisted hidden rows for the active layout."""
+        state = self._layout_state(layout_id)
+        raw_rows = state.get("rows", {})
+        if not isinstance(raw_rows, dict):
+            raw_rows = {}
+        persisted = {
+            row_id
+            for row_id, row_state in raw_rows.items()
+            if isinstance(row_state, dict) and row_state.get("hidden") is True
+        }
+        valid = {
+            setting["id"]
+            for setting in self.get_active_row_settings()
+            if setting.get("hideable")
+        }
+        self.hidden_row_ids = persisted & valid
+
+    def _set_row_state_hidden(self, row_id, hidden):
+        language = self.host.language
+        layout_id = self.keyboard_layout
+        states = getattr(self.host, "layout_states", None)
+        if not isinstance(states, dict):
+            return
+
+        if hidden:
+            language_states = states.setdefault(language, {})
+            if not isinstance(language_states, dict):
+                language_states = {}
+                states[language] = language_states
+            state = language_states.setdefault(layout_id, {})
+            if not isinstance(state, dict):
+                state = {}
+                language_states[layout_id] = state
+            rows = state.setdefault("rows", {})
+            if not isinstance(rows, dict):
+                rows = {}
+                state["rows"] = rows
+            row_state = rows.setdefault(row_id, {})
+            if not isinstance(row_state, dict):
+                row_state = {}
+                rows[row_id] = row_state
+            row_state["hidden"] = True
+            return
+
+        language_states = states.get(language)
+        if not isinstance(language_states, dict):
+            return
+        state = language_states.get(layout_id)
+        if not isinstance(state, dict):
+            return
+        rows = state.get("rows")
+        if not isinstance(rows, dict):
+            return
+        row_state = rows.get(row_id)
+        if isinstance(row_state, dict):
+            row_state.pop("hidden", None)
+            if not row_state:
+                rows.pop(row_id, None)
+        if not rows:
+            state.pop("rows", None)
+        if not state:
+            language_states.pop(layout_id, None)
+        if not language_states:
+            states.pop(language, None)
+
+    def set_row_hidden(self, row_id, hidden):
+        """Hide or show a row and persist the layout state."""
         setting = next(
             (
                 setting
@@ -297,7 +555,9 @@ class LayoutController(ControllerBase):
             self.hidden_row_ids.discard(row_id)
 
         if changed:
+            self._set_row_state_hidden(row_id, hidden)
             self._refresh_after_row_visibility_change()
+            self.host.settings_io.save_settings()
         return True
 
     def _refresh_after_row_visibility_change(self):
@@ -323,102 +583,124 @@ class LayoutController(ControllerBase):
         return shifted
 
     def _discover_altgr_maps(self):
-        """Discover AltGr and Shift+AltGr characters using the Gdk keymap."""
+        """Discover AltGr characters from the layout and the Gdk keymap.
+
+        Layout-declared values always win.  Generated layouts are self
+        contained: their levels were read from the same XKB data the
+        compositor uses, so mixing in the *currently active* Gdk keymap would
+        attach characters from the wrong language on Wayland.
+        """
+        config = self.get_layout_config() or {}
+        layout_altgr = dict(config.get("altgr", {}))
+        layout_altgr_shift = dict(config.get("altgr_shift", {}))
         altgr_map = {}
         altgr_shift_map = {}
         shifted_map = {}
-        self.altgr_map = altgr_map
-        self.altgr_shift_map = altgr_shift_map
-        self.discovered_shifted_map = shifted_map
 
-        try:
-            display = Gdk.Display.get_default()
-            if not display:
-                return altgr_map, altgr_shift_map
-            keymap = Gdk.Keymap.get_for_display(display)
-        except Exception:
-            return altgr_map, altgr_shift_map
-
-        try:
-            import uinput
-        except ImportError:
-            return altgr_map, altgr_shift_map
-
-        config = self.get_layout_config()
-        if config is None:
-            return altgr_map, altgr_shift_map
-
-        def evdev_code(sym):
-            if isinstance(sym, (list, tuple)):
-                candidates = sym
-            else:
-                candidates = (sym,)
-            for candidate in candidates:
-                if not isinstance(candidate, str):
-                    continue
-                v = getattr(uinput, candidate, None)
-                if isinstance(v, (tuple, list)) and len(v) >= 1:
-                    return v[-1]
-            return None
-
-        key_map = merge_key_map(config)
-
-        key_events = []
-        for row in self.get_active_key_rows():
-            for key_event in row:
-                if key_event not in key_events:
-                    key_events.append(key_event)
-
-        for key_event in key_events:
-            if key_event in MODIFIER_KEYS:
-                continue
+        if not config.get("generated"):
             try:
-                symbol = key_map.get(key_event, key_event)
-                code = evdev_code(symbol)
-                if code is None:
-                    continue
-                hw = code + 8
-
-                ok, kv, _, level, _ = keymap.translate_keyboard_state(hw, 0, 0)
-                primary = Gdk.keyval_to_unicode(kv) if ok else None
-
-                ok, kv, _, level, _ = keymap.translate_keyboard_state(
-                    hw, Gdk.ModifierType.SHIFT_MASK, 0
+                display = Gdk.Display.get_default()
+                keymap = (
+                    Gdk.Keymap.get_for_display(display)
+                    if display is not None
+                    else None
                 )
-                shifted = Gdk.keyval_to_unicode(kv) if ok else None
-
-                if shifted and shifted != primary:
-                    ch = chr(shifted)
-                    if len(ch) == 1 and ch.isprintable():
-                        shifted_map[key_event] = ch
-
-                ok, kv, _, level, _ = keymap.translate_keyboard_state(
-                    hw, Gdk.ModifierType.MOD5_MASK, 0
-                )
-                altgr = Gdk.keyval_to_unicode(kv) if ok else None
-
-                ok, kv, _, level, _ = keymap.translate_keyboard_state(
-                    hw,
-                    Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.MOD5_MASK,
-                    0,
-                )
-                altgr_shift = Gdk.keyval_to_unicode(kv) if ok else None
-
-                if altgr and altgr not in (primary, shifted):
-                    ch = chr(altgr)
-                    if len(ch) == 1 and ch.isprintable():
-                        altgr_map[key_event] = ch
-
-                if altgr_shift and altgr_shift not in (primary, shifted, altgr):
-                    ch = chr(altgr_shift)
-                    if len(ch) == 1 and ch.isprintable():
-                        altgr_shift_map[key_event] = ch
             except Exception:
-                continue
+                keymap = None
 
-        # Overlay explicit "altgr" values from the layout JSON.
-        for key_event, altgr_char in self.get_layout_config().get("altgr", {}).items():
-            altgr_map[key_event] = altgr_char
+            if keymap is not None:
+                try:
+                    import uinput
+                except ImportError:
+                    uinput = None
+
+                if uinput is not None:
+                    def evdev_code(sym):
+                        if isinstance(sym, (list, tuple)):
+                            candidates = sym
+                        else:
+                            candidates = (sym,)
+                        for candidate in candidates:
+                            if not isinstance(candidate, str):
+                                continue
+                            value = getattr(uinput, candidate, None)
+                            if isinstance(value, (tuple, list)) and len(value) >= 1:
+                                return value[-1]
+                        return None
+
+                    key_map = merge_key_map(config)
+                    key_events = []
+                    for row in self.get_active_key_rows():
+                        for key_event in row:
+                            if key_event not in key_events:
+                                key_events.append(key_event)
+
+                    for key_event in key_events:
+                        if key_event in MODIFIER_KEYS:
+                            continue
+                        try:
+                            symbol = key_map.get(key_event, key_event)
+                            code = evdev_code(symbol)
+                            if code is None:
+                                continue
+                            hw = code + 8
+
+                            ok, kv, _, _level, _ = (
+                                keymap.translate_keyboard_state(hw, 0, 0)
+                            )
+                            primary = Gdk.keyval_to_unicode(kv) if ok else None
+
+                            ok, kv, _, _level, _ = (
+                                keymap.translate_keyboard_state(
+                                    hw, Gdk.ModifierType.SHIFT_MASK, 0
+                                )
+                            )
+                            shifted = (
+                                Gdk.keyval_to_unicode(kv) if ok else None
+                            )
+                            if shifted and shifted != primary:
+                                ch = chr(shifted)
+                                if len(ch) == 1 and ch.isprintable():
+                                    shifted_map[key_event] = ch
+
+                            ok, kv, _, _level, _ = (
+                                keymap.translate_keyboard_state(
+                                    hw, Gdk.ModifierType.MOD5_MASK, 0
+                                )
+                            )
+                            altgr = Gdk.keyval_to_unicode(kv) if ok else None
+
+                            ok, kv, _, _level, _ = (
+                                keymap.translate_keyboard_state(
+                                    hw,
+                                    Gdk.ModifierType.SHIFT_MASK
+                                    | Gdk.ModifierType.MOD5_MASK,
+                                    0,
+                                )
+                            )
+                            altgr_shift = (
+                                Gdk.keyval_to_unicode(kv) if ok else None
+                            )
+
+                            if altgr and altgr not in (primary, shifted):
+                                ch = chr(altgr)
+                                if len(ch) == 1 and ch.isprintable():
+                                    altgr_map[key_event] = ch
+
+                            if altgr_shift and altgr_shift not in (
+                                primary,
+                                shifted,
+                                altgr,
+                            ):
+                                ch = chr(altgr_shift)
+                                if len(ch) == 1 and ch.isprintable():
+                                    altgr_shift_map[key_event] = ch
+                        except Exception:
+                            continue
+
+        # Layout-declared values win over the live keymap.
+        altgr_map.update(layout_altgr)
+        altgr_shift_map.update(layout_altgr_shift)
 
         self.altgr_map = altgr_map
         self.altgr_shift_map = altgr_shift_map
@@ -431,28 +713,54 @@ class LayoutController(ControllerBase):
         key_labels = self.get_active_key_labels()
         shifted_map = self.get_active_shifted_map()
 
+        # Hidden keys (for example the number row of the mini layout) are not
+        # in ``rows`` but still need to be reachable through alternatives and
+        # gesture typing.
+        key_events = []
         for row in self.get_active_key_rows():
             for key_event in row:
-                if key_event in MODIFIER_KEYS:
-                    continue
+                if key_event not in key_events:
+                    key_events.append(key_event)
+        for mapping in (
+            key_labels,
+            shifted_map,
+            self.altgr_map,
+            self.altgr_shift_map,
+        ):
+            for key_event in mapping:
+                if key_event not in key_events:
+                    key_events.append(key_event)
 
-                key_label = key_labels.get(key_event, key_event)
-                if len(key_label) == 1:
-                    if key_label.isalpha():
-                        lookup[key_label.lower()] = (key_event, False, False)
-                        lookup[key_label.upper()] = (key_event, True, False)
-                    else:
-                        lookup[key_label] = (key_event, False, False)
+        for key_event in key_events:
+            if key_event in MODIFIER_KEYS:
+                continue
 
-                shifted_label = shifted_map.get(key_event)
-                if shifted_label is not None:
-                    lookup[shifted_label] = (key_event, True, False)
+            key_label = key_labels.get(key_event, key_event)
+            if len(key_label) == 1 and key_label.isprintable():
+                if key_label.isalpha():
+                    lookup[key_label.lower()] = (key_event, False, False)
+                    lookup[key_label.upper()] = (key_event, True, False)
+                else:
+                    lookup[key_label] = (key_event, False, False)
+
+            shifted_label = shifted_map.get(key_event)
+            if (
+                isinstance(shifted_label, str)
+                and len(shifted_label) == 1
+                and shifted_label.isprintable()
+            ):
+                lookup[shifted_label] = (key_event, True, False)
 
         for key_event, altgr_char in self.altgr_map.items():
-            lookup[altgr_char] = (key_event, False, True)
+            if (
+                len(altgr_char) == 1
+                and altgr_char.isprintable()
+                and altgr_char not in lookup
+            ):
+                lookup[altgr_char] = (key_event, False, True)
 
         for key_event, char in self.altgr_shift_map.items():
-            if char not in lookup:
+            if len(char) == 1 and char.isprintable() and char not in lookup:
                 lookup[char] = (key_event, True, True)
 
         # Layouts may define characters in key_map that are not present as
@@ -508,9 +816,33 @@ class LayoutController(ControllerBase):
         key_events = self._visible_key_events()
         visible = set(key_events)
         labels = self.get_active_key_labels()
+        shifted_map = self.get_active_shifted_map()
         visible_labels = {
             labels.get(key_event, key_event) for key_event in key_events
         }
+
+        # Hidden keys are still part of the layout, but have no buttons.  The
+        # accent and hidden alternative groups need them as a character source.
+        all_events = []
+        for row in self.get_active_key_rows():
+            for key_event in row:
+                if key_event not in all_events:
+                    all_events.append(key_event)
+        for mapping in (
+            labels,
+            shifted_map,
+            self.altgr_map,
+            self.altgr_shift_map,
+            (config or {}).get("key_map", {}),
+        ):
+            for key_event in mapping:
+                if key_event not in all_events:
+                    all_events.append(key_event)
+        hidden_keys = [
+            key_event
+            for key_event in all_events
+            if key_event not in visible and key_event not in MODIFIER_KEYS
+        ]
 
         for group in (config or {}).get("alternative_include", ()):
             if group == "accents":
@@ -532,12 +864,63 @@ class LayoutController(ControllerBase):
                     key_event = base_keys.get(base)
                     if key_event is not None:
                         add(key_event, label)
+
+                # Accented characters may live on hidden keys (the mini layout
+                # hides its number row and rarely used punctuation).
+                hidden_accents = {}
+                for hidden_key in hidden_keys:
+                    for attribute, mapping in (
+                        ("label", labels),
+                        ("shifted", shifted_map),
+                        ("altgr", self.altgr_map),
+                        ("altgr_shift", self.altgr_shift_map),
+                    ):
+                        value = mapping.get(hidden_key)
+                        if (
+                            not isinstance(value, str)
+                            or len(value) != 1
+                            or not value.isalpha()
+                        ):
+                            continue
+                        decomposed = unicodedata.normalize("NFD", value)
+                        if len(decomposed) <= 1:
+                            continue
+                        base = decomposed[0].upper()
+                        key_event = base_keys.get(base)
+                        if key_event is None or value in visible_labels:
+                            continue
+                        hidden_accents.setdefault(key_event, set()).add(
+                            value.lower()
+                        )
+                for key_event, characters in hidden_accents.items():
+                    for character in sorted(characters):
+                        add(key_event, character)
+            elif group == "hidden":
+                hidden_map = (config or {}).get(
+                    "hidden_alternatives", {}
+                )
+                for host, hidden_list in hidden_map.items():
+                    if host not in visible:
+                        continue
+                    for hidden_key in hidden_list:
+                        found = False
+                        for _attribute, mapping in (
+                            ("label", labels),
+                            ("shifted", shifted_map),
+                            ("altgr", self.altgr_map),
+                            ("altgr_shift", self.altgr_shift_map),
+                        ):
+                            value = mapping.get(hidden_key)
+                            if value:
+                                add(host, value)
+                                found = True
+                        if not found and len(hidden_key) == 1:
+                            add(host, hidden_key)
             elif group == "digit_shift":
-                shifted = self.get_active_shifted_map()
                 for key_event in key_events:
                     label = labels.get(key_event, key_event)
                     if len(label) == 1 and label.isdigit():
-                        char = shifted.get(key_event)
+                        char = shifted_map.get(key_event)
                         if char:
                             add(key_event, char)
             elif group == "altgr":
@@ -554,7 +937,7 @@ class LayoutController(ControllerBase):
                         if key_event in visible and char.isalpha():
                             add(key_event, char)
             elif group == "shift":
-                for key_event, char in self.get_active_shifted_map().items():
+                for key_event, char in shifted_map.items():
                     if key_event in visible:
                         add(key_event, char)
             else:
@@ -777,13 +1160,12 @@ class LayoutController(ControllerBase):
     def _apply_layout(self, layout_key):
         self.host.input.cancel_press_session()
         normalized_layout = self.normalize_keyboard_layout(layout_key)
-        if normalized_layout != self.keyboard_layout:
-            self.hidden_row_ids = set()
         self.keyboard_layout = normalized_layout
         self._active_layout_config = None
         metadata = self.keyboard_layouts[normalized_layout]
         self.host.language = metadata.get("language", normalized_layout)
         self.layout_variant = metadata.get("variant", "default")
+        self.sync_hidden_rows_from_state()
         self.refresh_layout_character_lookup()
         self.apply_backend_key_map()
         self.host.suggestions_ui.set_language(self.host.language)

@@ -1,4 +1,3 @@
-import configparser
 import os
 
 from .constants import (
@@ -119,6 +118,7 @@ class VirtualKeyboard(Gtk.Window):
     language = shared_setting("language")
     auto_layout = shared_setting("auto_layout")
     layout_preferences = shared_setting("layout_preferences")
+    layout_states = shared_setting("layout_states")
     auto_show_on_focus = shared_setting("auto_show_on_focus")
     auto_hide_enabled = shared_setting("auto_hide_enabled")
 
@@ -142,7 +142,7 @@ class VirtualKeyboard(Gtk.Window):
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
         self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
-        self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.conf")
+        self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.json")
 
         # The dictionary cache is application-wide so window rebuilds and the
         # lock-screen window share the loaded word lists. Standalone windows
@@ -235,7 +235,7 @@ class VirtualKeyboard(Gtk.Window):
             # position) from the already loaded configuration.
             try:
                 self.settings_io.read_window_local_settings()
-            except (configparser.Error, ValueError) as exc:
+            except (KeyError, TypeError, ValueError) as exc:
                 print(
                     "Warning: Could not read local window settings "
                     f"({exc}). Using default values."
@@ -287,6 +287,8 @@ class VirtualKeyboard(Gtk.Window):
         content.pack_start(self.warning_banner, False, False, 0)
         self.dictionary_warning = WarningBanner()
         content.pack_start(self.dictionary_warning, False, False, 0)
+        self.generated_layout_warning = WarningBanner()
+        content.pack_start(self.generated_layout_warning, False, False, 0)
 
         self.suggestions_ui.suggestion_revealer = Gtk.Revealer()
         self.suggestions_ui.suggestion_revealer.set_transition_type(
@@ -351,6 +353,7 @@ class VirtualKeyboard(Gtk.Window):
             GLib.idle_add(self.suggestions_ui.update_suggestion_bar_scale)
 
         self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(self.layouts.keyboard_layout)
+        self.layouts.sync_hidden_rows_from_state()
         self.layouts.refresh_layout_character_lookup()
         self.layouts.apply_backend_key_map()
         self.suggestions_ui.set_language(self.language, preload=False)

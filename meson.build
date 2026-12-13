@@ -43,6 +43,7 @@ install_data(
     'viboard/input_backends.py',
     'viboard/keyboard_grid.py',
     'viboard/keyboard_input.py',
+    'viboard/key_templates.py',
     'viboard/keymaps.py',
     'viboard/language_detection.py',
     'viboard/layout_controller.py',
@@ -62,6 +63,7 @@ install_data(
     'viboard/warning_banner.py',
     'viboard/widgets.py',
     'viboard/window.py',
+    'viboard/xkb_layouts.py',
   ),
   install_dir: viboard_python_dir,
 )

@@ -1,7 +1,7 @@
 """Settings shared by every keyboard window in the same process.
 
 The normal window and the lock-screen overlay used to be two independent
-``VirtualKeyboard`` instances that each read ``settings.conf`` once during
+``VirtualKeyboard`` instances that each read ``settings.json`` once during
 construction.  A later change in the normal window therefore never reached the
 already-created lock-screen window.
 
@@ -15,14 +15,13 @@ window: opacity is forced to 1.0, and text prediction and swipe typing are
 forced off.  Those must not modify the user's normal-window preference.
 """
 
-import configparser
-
-
 class KeyboardSettings:
     """Live settings shared by all keyboard windows."""
 
     def __init__(self):
-        self.config = configparser.ConfigParser()
+        self.config = {}
+        self.layout_preferences = {}
+        self.layout_states = {}
 
 
 def shared_setting(name):

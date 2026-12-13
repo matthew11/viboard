@@ -83,23 +83,25 @@ def test_dock_settings_defaults_and_clamp(make_keyboard):
 
 
 def test_dock_settings_save_round_trip(make_keyboard, isolated_home):
-    import configparser
+    import json
 
     keyboard = make_keyboard()
     keyboard.window_mode = "dock_top"
     keyboard.dock_height = 280
     keyboard.dock_monitor = "last_used"
     keyboard.dock_last_output = "DP-1"
-    keyboard.header_layout = '{"version":1,"modes":{}}'
+    keyboard.header_layout = {"version": 1, "modes": {}}
     keyboard.settings_io.save_settings()
 
-    parser = configparser.ConfigParser()
-    parser.read(isolated_home / "settings.conf")
-    assert parser.get("DEFAULT", "window_mode") == "dock_top"
-    assert parser.getint("DEFAULT", "dock_height") == 280
-    assert parser.get("DEFAULT", "dock_monitor") == "last_used"
-    assert parser.get("DEFAULT", "dock_last_output") == "DP-1"
-    assert parser.get("DEFAULT", "header_layout") == '{"version":1,"modes":{}}'
+    with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
+        settings = json.load(config_file)["settings"]
+
+    assert settings["window_mode"] == "dock_top"
+    assert settings["dock_height"] == 280
+    assert settings["dock_monitor"] == "last_used"
+    assert settings["dock_last_output"] == "DP-1"
+    assert settings["header_layout"]["version"] == 1
+    assert set(settings["header_layout"]["modes"]) == {"floating", "docked"}
 
 
 def test_floating_window_does_not_attach(make_keyboard):

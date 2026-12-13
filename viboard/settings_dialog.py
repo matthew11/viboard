@@ -59,6 +59,9 @@ class SettingsDialogController(ControllerBase):
         self.settings_row_visibility_frame = None
         self.settings_row_visibility_box = None
         self.settings_row_visibility_checks = {}
+        self.settings_generated_layout_frame = None
+        self.settings_generated_layout_status = None
+        self.settings_regenerate_xkb_button = None
         self.settings_opacity_scale = None
         self.kwin_rule_button = None
         self.language_combo = None
@@ -262,30 +265,16 @@ class SettingsDialogController(ControllerBase):
 
         language_label = Gtk.Label(label="Language", xalign=0)
         language_combo = Gtk.ComboBoxText()
-        language_combo.append("auto", "Automatic (Follow System)")
-        language_ids = {}
-        for layout_id, layout in self.host.layouts.keyboard_layouts.items():
-            language_id = layout.get("language", layout_id)
-            language_ids.setdefault(language_id, layout.get("label", language_id))
-        for language_id in self.host.language_detector.get_available_languages():
-            metadata = self.host.layouts.language_metadata.get(language_id, {})
-            language_ids.setdefault(language_id, metadata.get("label", language_id))
-        for language_id, language_name in sorted(
-            language_ids.items(), key=lambda item: item[1].lower()
-        ):
-            language_combo.append(language_id, language_name)
-        language_combo.set_active_id(
-            "auto" if self.host.auto_layout else self.host.language
-        )
         language_combo.connect("changed", self.on_settings_language_changed)
         self.language_combo = language_combo
+        self.populate_language_combo(language_combo)
         layout_page.attach(language_label, 0, 0, 1, 1)
         layout_page.attach(language_combo, 1, 0, 1, 1)
 
         self.detection_label = Gtk.Label(label="", xalign=0)
         self.detection_label.set_tooltip_text("Currently detected system language")
         layout_page.attach(self.detection_label, 0, 1, 2, 1)
-        detected = self.host.language_detector.detect_system_language()
+        detected = self.host.language_detector.detect_system_layout()
         self.host.language_detector.update_detection_label(detected)
 
         portrait_label = Gtk.Label(label="Portrait Layout", xalign=0)
@@ -323,6 +312,41 @@ class SettingsDialogController(ControllerBase):
         layout_page.attach(row_visibility_frame, 0, 5, 2, 1)
         self.settings_row_visibility_frame = row_visibility_frame
         self.settings_row_visibility_box = row_visibility_box
+
+        generated_frame = Gtk.Frame(label="Generated layouts")
+        generated_frame.set_tooltip_text(
+            "Layouts imported from the system XKB configuration."
+        )
+        generated_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4
+        )
+        generated_box.set_border_width(6)
+        generated_hint = Gtk.Label(
+            label=(
+                "Regenerate the XKB-derived layouts for the current "
+                "language. Built-in layouts are not overwritten."
+            ),
+            xalign=0,
+        )
+        generated_hint.set_line_wrap(True)
+        generated_box.pack_start(generated_hint, False, False, 0)
+        regenerate_button = Gtk.Button(label="Regenerate XKB layouts")
+        regenerate_button.set_tooltip_text(
+            "Rebuild the full, compact and mini layouts generated from the "
+            "system XKB layout for the current language."
+        )
+        regenerate_button.connect(
+            "clicked", self.on_settings_regenerate_xkb_clicked
+        )
+        generated_box.pack_start(regenerate_button, False, False, 0)
+        generated_status = Gtk.Label(label="", xalign=0)
+        generated_status.set_line_wrap(True)
+        generated_box.pack_start(generated_status, False, False, 0)
+        generated_frame.add(generated_box)
+        layout_page.attach(generated_frame, 0, 6, 2, 1)
+        self.settings_generated_layout_frame = generated_frame
+        self.settings_regenerate_xkb_button = regenerate_button
+        self.settings_generated_layout_status = generated_status
 
         theme_label = Gtk.Label(label="Theme", xalign=0)
         color_combo = Gtk.ComboBoxText()
@@ -540,7 +564,7 @@ class SettingsDialogController(ControllerBase):
         )
         notebook.append_page(system_page, Gtk.Label(label="System"))
         content.add(notebook)
-        dialog.set_default_size(420, 420)
+        dialog.set_default_size(440, 480)
 
         self.settings_dialog = dialog
         self._placement_snapshot = (
@@ -586,6 +610,9 @@ class SettingsDialogController(ControllerBase):
         self.settings_row_visibility_frame = None
         self.settings_row_visibility_box = None
         self.settings_row_visibility_checks = {}
+        self.settings_generated_layout_frame = None
+        self.settings_generated_layout_status = None
+        self.settings_regenerate_xkb_button = None
         self._syncing_row_visibility = False
         self.settings_opacity_scale = None
         self.kwin_rule_button = None
@@ -803,13 +830,7 @@ class SettingsDialogController(ControllerBase):
     def refresh_settings_comboboxes(self):
         if self.language_combo is None:
             return
-        self._syncing_layout_items = True
-        try:
-            self.language_combo.set_active_id(
-                "auto" if self.host.auto_layout else self.host.language
-            )
-        finally:
-            self._syncing_layout_items = False
+        self.populate_language_combo(self.language_combo)
         self.populate_orientation_layout_combo(
             self.portrait_layout_combo, ORIENTATION_PORTRAIT
         )
@@ -817,6 +838,54 @@ class SettingsDialogController(ControllerBase):
             self.landscape_layout_combo, ORIENTATION_LANDSCAPE
         )
         self.refresh_row_visibility_controls()
+
+    def populate_language_combo(self, combo):
+        self._syncing_layout_items = True
+        try:
+            combo.remove_all()
+            combo.append("auto", "Automatic (Follow System)")
+            language_ids = {}
+            for layout_id, layout in self.host.layouts.keyboard_layouts.items():
+                language_id = layout.get("language", layout_id)
+                metadata = self.host.layouts.language_metadata.get(
+                    language_id, {}
+                )
+                language_ids.setdefault(
+                    language_id,
+                    metadata.get("label")
+                    or layout.get("label", language_id),
+                )
+            for language_id in (
+                self.host.language_detector.get_available_languages()
+            ):
+                metadata = self.host.layouts.language_metadata.get(
+                    language_id, {}
+                )
+                language_ids.setdefault(
+                    language_id, metadata.get("label", language_id)
+                )
+            for language_id, language_name in sorted(
+                language_ids.items(), key=lambda item: item[1].lower()
+            ):
+                combo.append(language_id, language_name)
+            combo.set_active_id(
+                "auto" if self.host.auto_layout else self.host.language
+            )
+        finally:
+            self._syncing_layout_items = False
+
+    def on_settings_regenerate_xkb_clicked(self, widget):
+        status = self.settings_generated_layout_status
+        try:
+            options, model = self.host.language_detector.read_xkb_config()
+            message = self.host.layouts.regenerate_current_language(
+                options=options, model=model
+            )
+        except Exception as exc:
+            message = f"Could not regenerate layouts: {exc}"
+        if status is not None:
+            status.set_text(message)
+        self.refresh_settings_comboboxes()
 
     def refresh_row_visibility_controls(self):
         if self.settings_row_visibility_box is None:

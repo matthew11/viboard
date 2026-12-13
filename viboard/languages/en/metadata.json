@@ -2,6 +2,8 @@
   "id": "en",
   "label": "English",
   "system_codes": ["en", "en_US", "English (US)"],
+  "xkb_layout": "us",
+  "xkb_variant": "",
   "default_portrait": "default",
   "default_landscape": "default"
 }

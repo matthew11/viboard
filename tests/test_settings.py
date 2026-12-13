@@ -1,6 +1,6 @@
-"""Tests for reading and writing settings.conf."""
+"""Tests for reading and writing settings.json."""
 
-import configparser
+import json
 
 FULL_CONFIG = """\
 [DEFAULT]
@@ -118,27 +118,31 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
     keyboard.settings_io.save_settings()
 
-    parser = configparser.ConfigParser()
-    parser.read(isolated_home / "settings.conf")
+    with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
+        data = json.load(config_file)
+    assert data["version"] == 1
+    settings = data["settings"]
 
-    assert parser.getboolean("DEFAULT", "layout_lock") is False
-    assert parser.getboolean("DEFAULT", "tray_icon_enabled") is True
-    assert parser.getboolean("DEFAULT", "key_repeat_enabled") is True
-    assert parser.getint("DEFAULT", "key_repeat_interval_ms") == 50
-    assert parser.getint("DEFAULT", "lockscreen_height") == 420
-    assert parser.get("DEFAULT", "hold_priority") == "repeat"
-    assert parser.getboolean("DEFAULT", "alternatives_enabled") is False
-    assert parser.getboolean("DEFAULT", "show_altgr_values") is True
-    assert parser.get("DEFAULT", "show_shifted_values") == "non_letters"
-    assert parser.get("DEFAULT", "modifier_single_action") == "locked"
-    assert parser.get("DEFAULT", "modifier_double_action") == "off"
-    assert parser.get("DEFAULT", "modifier_long_action") == "panel"
-    assert parser.getint("DEFAULT", "modifier_long_press_delay_ms") == 650
-    assert parser.get("DEFAULT", "language") == "hu"
-    assert parser.getboolean("DEFAULT", "auto_show_on_focus") is True
-    assert parser.getboolean("DEFAULT", "auto_hide_enabled") is False
-    assert parser.get("hu", "layout_portrait") == "hu"
-    assert parser.get("hu", "layout_landscape") == "hu-full"
+    assert settings["layout_lock"] is False
+    assert settings["tray_icon_enabled"] is True
+    assert settings["key_repeat_enabled"] is True
+    assert settings["key_repeat_interval_ms"] == 50
+    assert settings["lockscreen_height"] == 420
+    assert settings["hold_priority"] == "repeat"
+    assert settings["alternatives_enabled"] is False
+    assert settings["show_altgr_values"] is True
+    assert settings["show_shifted_values"] == "non_letters"
+    assert settings["modifier_single_action"] == "locked"
+    assert settings["modifier_double_action"] == "off"
+    assert settings["modifier_long_action"] == "panel"
+    assert settings["modifier_long_press_delay_ms"] == 650
+    assert settings["language"] == "hu"
+    assert settings["auto_show_on_focus"] is True
+    assert settings["auto_hide_enabled"] is False
+    assert data["languages"]["hu"]["layout_preferences"] == {
+        "portrait": "hu",
+        "landscape": "hu-full",
+    }
 
 
 def test_key_repeat_defaults_to_enabled_with_100ms_interval(make_keyboard):

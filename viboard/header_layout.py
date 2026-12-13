@@ -1,8 +1,9 @@
 """Data-driven header-bar layout.
 
-The current release keeps the same header in every mode, but the on-disk
-format already supports per-mode layouts, optional items and future item
-options.  Parsing is deliberately forgiving: an invalid or partially unknown
+The config stores the normalized layout object in ``settings.json``. The
+current release keeps the same header in every mode, but the on-disk format
+already supports per-mode layouts, optional items and future item options.
+Parsing is deliberately forgiving: an invalid or partially unknown
 configuration falls back to the built-in defaults instead of leaving the
 window without a usable header.
 """
@@ -126,14 +127,17 @@ def _normalize_mode(raw):
 
 
 def parse_header_layout(raw):
-    """Parse the JSON config value, falling back to defaults on any error."""
+    """Parse the stored header layout object, falling back to defaults."""
     defaults = default_header_layouts()
-    if not raw or not str(raw).strip():
+    if isinstance(raw, dict):
+        data = raw
+    elif not raw or not str(raw).strip():
         return defaults
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        return defaults
+    else:
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return defaults
     if not isinstance(data, dict):
         return defaults
     modes = data.get("modes", data)
@@ -146,12 +150,8 @@ def parse_header_layout(raw):
 
 
 def dump_header_layout(layouts):
-    """Serialize layouts to the compact JSON value stored in settings.conf."""
-    return json.dumps(
-        {"version": 1, "modes": layouts},
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
+    """Serialize layouts as the JSON object stored in settings.json."""
+    return {"version": 1, "modes": layouts}
 
 
 def layout_for_mode(layouts, window_mode):

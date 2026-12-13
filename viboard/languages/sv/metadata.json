@@ -2,6 +2,8 @@
   "id": "sv",
   "label": "Swedish",
   "system_codes": ["sv", "sv_SE", "Swedish"],
+  "xkb_layout": "se",
+  "xkb_variant": "",
   "default_portrait": "default",
   "default_landscape": "default"
 }

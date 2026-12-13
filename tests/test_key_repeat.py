@@ -254,17 +254,17 @@ def test_hold_priority_is_independent_of_repeat_toggle(keyboard):
 
 
 def test_key_repeat_settings_are_saved(keyboard, isolated_home):
-    import configparser
+    import json
 
     keyboard.header_ui.set_hold_mode("repeat")
     keyboard.header_ui.set_key_repeat_enabled(False)
     keyboard.input.set_key_repeat_interval(250)
     keyboard.input.set_alternatives_enabled(False)
 
-    parser = configparser.ConfigParser()
-    parser.read(isolated_home / "settings.conf")
+    with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
+        settings = json.load(config_file)["settings"]
 
-    assert parser.getboolean("DEFAULT", "key_repeat_enabled") is False
-    assert parser.getint("DEFAULT", "key_repeat_interval_ms") == 250
-    assert parser.get("DEFAULT", "hold_priority") == "repeat"
-    assert parser.getboolean("DEFAULT", "alternatives_enabled") is False
+    assert settings["key_repeat_enabled"] is False
+    assert settings["key_repeat_interval_ms"] == 250
+    assert settings["hold_priority"] == "repeat"
+    assert settings["alternatives_enabled"] is False

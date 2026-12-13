@@ -33,6 +33,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
+- **Automatic XKB layout import**: Generates full, compact and mini layouts from the system keyboard layout when no packaged language package exists
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Optional tray icon**: Adds quick show/hide access while viboard keeps running in the background; the icon can be hidden in Settings without changing the window-close behavior
 - **uinput input backend**: Injects keys through Linux `uinput`
@@ -56,7 +57,7 @@ Binary packages and distribution repositories are not published yet. Build Viboa
 
 **For Debian/Ubuntu-based distributions:**
 ```bash
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-uinput gir1.2-ayatanaappindicator3-0.1 libgtk-layer-shell0 meson ninja-build --no-install-recommends
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-uinput gir1.2-ayatanaappindicator3-0.1 libgtk-layer-shell0 xkb-data meson ninja-build --no-install-recommends
 ```
 Optional for word suggestions:
 ```bash
@@ -65,7 +66,7 @@ sudo apt install hunspell-en-us   # or the dictionary of your language, e.g. hun
 
 **For Fedora-based distributions:**
 ```bash
-sudo dnf install python3-gobject python3-cairo gtk3 python3-uinput python3-setuptools libappindicator-gtk3 gtk-layer-shell meson ninja-build
+sudo dnf install python3-gobject python3-cairo gtk3 python3-uinput python3-setuptools libappindicator-gtk3 gtk-layer-shell xkeyboard-config meson ninja-build
 ```
 Optional for word suggestions:
 ```bash
@@ -79,7 +80,7 @@ sudo ln -sf /usr/bin/qdbus-qt6 /usr/local/bin/qdbus6
 
 **For Arch-based distributions:**
 ```bash
-sudo pacman -S python-gobject gtk3 python-uinput python-cairo libayatana-appindicator gtk-layer-shell meson ninja
+sudo pacman -S python-gobject gtk3 python-uinput python-cairo libayatana-appindicator gtk-layer-shell xkeyboard-config meson ninja
 ```
 Optional for word suggestions:
 ```bash
@@ -201,9 +202,9 @@ The Settings dialog is organized into five tabs:
 
 The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in the tray menu.
 
-The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is currently runtime-only and is not written to `settings.conf`.
+The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is stored per layout in `settings.json`, under the language's `layout_states` entry.
 
-The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.conf`.
+The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.json`.
 
 **Start Minimized** is independent of the tray icon. A minimized start hides the window; without a tray icon, relaunching Viboard or `viboard --toggle` shows it again.
 
@@ -219,21 +220,42 @@ The **Show Tray Icon** option in **Settings → General** controls whether viboa
 The **Show Alt Gr values** option displays the plain Alt Gr character in the lower right corner of each key. The **Shifted values** option displays the Shift character in the upper right corner and can be set to **All**, **Only non-letters** or **Off**. Without a character modifier held down the keys show these secondary hints; while Shift or Alt Gr is held, only the character that will actually be emitted is shown.
 
 ## Configuration
-viboard saves its settings to `~/.config/viboard/settings.conf`. This configuration file stores:
-- Background color
-- Theme style
-- Text prediction enabled/disabled state
-- Gesture typing enabled/disabled state
-- Key repeat state, hold priority, repeat interval, alternatives enabled state, modifier gesture actions and the modifier long-press delay
-- Alt Gr and shifted value display
-- Tray icon visibility
-- Start minimized enabled/disabled state
-- Keyboard layout
-- Opacity level
-- Text color
-- Window placement (`window_mode`), docked height (`dock_height`), docked monitor policy (`dock_monitor`), the last docked connector (`dock_last_output`) and the optional header layout (`header_layout`)
+viboard saves its settings to `~/.config/viboard/settings.json`. The file has three top-level keys:
 
-You can manually edit this file or use the built-in interface controls to customize viboard.
+```json
+{
+  "version": 1,
+  "settings": {
+    "language": "hu",
+    "auto_layout": true,
+    "window_mode": "floating"
+  },
+  "languages": {
+    "hu": {
+      "layout_preferences": {
+        "portrait": "hu",
+        "landscape": "hu-full"
+      },
+      "layout_states": {
+        "hu-full": {
+          "rows": {
+            "function_keys": {
+              "hidden": true
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+- **`settings`** stores the global and window settings: background color, theme style, text prediction, gesture typing, key repeat, modifier gestures, Alt Gr/shifted display, tray icon, start minimized, language, opacity, text color and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the structured header layout (`header_layout`).
+- **`languages`** groups everything tied to a language.
+  - **`layout_preferences`** stores the portrait and landscape layout choices.
+  - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
+
+The file is written atomically. You can manually edit it or use the built-in interface controls to customize viboard.
 
 ### Docked panel mode
 
@@ -251,15 +273,12 @@ The monitor lookup uses KWin's D-Bus information; it does not run external helpe
 
 ### Migrating from vboard
 
-Viboard uses a separate configuration directory, so it starts with default settings. To reuse your vboard settings, copy them manually:
-
-```bash
-mkdir -p ~/.config/viboard
-cp -a ~/.config/vboard/. ~/.config/viboard/
-```
+Viboard uses a separate configuration directory and the current JSON schema. The old `vboard` INI configuration is not imported; recreate the settings through the settings dialog. Layout packages can still be copied into `~/.config/viboard/languages/`.
 
 ## Customizing Keyboard Layout
-Keyboard layouts are JSON files. Packaged layouts are installed to:
+A complete format reference, including generated layouts, is in
+[docs/layouts.md](docs/layouts.md). Keyboard layouts are JSON files. Packaged
+layouts are installed to:
 
 ```bash
 /usr/share/viboard/viboard/languages/
@@ -292,6 +311,7 @@ Rows may carry optional metadata in `row_settings`. The keys are row indices as 
 - **`label`** – name shown in the UI. Defaults to `Row <index + 1>` (one-based).
 - **`hideable`** – whether the row may be hidden in Settings. Defaults to `false`.
 - **`takeover_rows`** – optional list of rows whose keys this row offers as long-press alternatives while they are hidden. Defaults to an empty list.
+- **`gap_top`** / **`gap_bottom`** – optional vertical space above and below the row, as a percentage of the final key height. Defaults to `0`.
 
 Rows without an entry receive the defaults above. `row_settings` itself is optional, and unknown fields are ignored so the schema can be extended later. The metadata does not change the keyboard layout; the actual hidden state will be stored separately in the user configuration, keyed by layout and row `id`.
 
@@ -329,6 +349,26 @@ A row can take over the keys of hidden rows through `takeover_rows`. The entry m
 While the referenced row is hidden, long-pressing a key in the receiving row also offers the corresponding key from the hidden row. Pairing is index-based: `hidden_index = visible_index + offset`. An offset of `0` maps the first key to the first key; a positive offset shifts the hidden row to later positions. Spacers are ignored when indexing, so they do not consume a takeover position. Out-of-range positions are ignored.
 
 The takeover is transitive, but only through hidden rows. If `B` takes over `A`, `C` takes over `B`, and both `A` and `B` are hidden, then `C` receives keys from both `B` and `A`. If only `B` is hidden, `C` receives `B` keys only. A visible intermediate row stops the chain. Offsets add up along the chain, and cycles are guarded against.
+
+Rows can also request vertical breathing room with `gap_top` and `gap_bottom`:
+
+```json
+"row_settings": {
+  "0": {
+    "id": "number_row",
+    "label": "Number row",
+    "gap_top": 0,
+    "gap_bottom": 50
+  },
+  "1": {
+    "id": "top_row",
+    "label": "Top row",
+    "gap_top": 25
+  }
+}
+```
+
+The values are percentages of the resulting key height: `50` leaves half a key of space. Because the keyboard keeps its fixed window size, the space is taken from every row's key height, so all visible rows keep the same key height. Adjacent rows add their gaps together (`gap_bottom` of the upper row plus `gap_top` of the lower row). Hidden rows are ignored. If a shaped multi-part key crosses a row boundary, no gap is inserted at that boundary so the key stays continuous.
 
 Long-press alternatives are declared per key:
 
@@ -400,23 +440,42 @@ Each language folder also contains a `metadata.json` file that names the default
 
 Viboard selects the layout that matches the current screen orientation: portrait screens use `default_portrait`, landscape screens use `default_landscape`. The orientation is read from the active monitor and follows monitor changes event-driven, so rotating the screen switches layouts on Wayland as well as X11.
 
-The language defaults can be overridden per language in **Settings** with the **Portrait Layout** and **Landscape Layout** selectors. Overrides are stored per language in `~/.config/viboard/settings.conf`, for example:
+The language defaults can be overridden per language in **Settings** with the **Portrait Layout** and **Landscape Layout** selectors. Overrides are stored per language in `~/.config/viboard/settings.json`, for example:
 
-```ini
-[hu]
-layout_portrait = hu
-layout_landscape = hu-full
+```json
+"languages": {
+  "hu": {
+    "layout_preferences": {
+      "portrait": "hu",
+      "landscape": "hu-full"
+    }
+  }
+}
 ```
+
+### Generated layouts from XKB
+
+When the active system keyboard layout has no matching language package, Viboard imports it from the system XKB configuration. The import creates three variants for the language:
+
+- **Full** – a 104/105-key PC layout with the function row, navigation cluster and numpad.
+- **Compact** – the five-row main block: letters, numbers, punctuation, arrows and modifiers.
+- **Mini** – a four-row layout; the number row and rare punctuation are available through long-press on the visible keys.
+
+The generated files are stored under `~/.config/viboard/languages/<language>/layouts/` with IDs such as `xkb-cz-full`, `xkb-cz-compact` and `xkb-cz-mini`. They are normal layout files: you can inspect them, select them in the layout pickers, or set one as the orientation default. The first time a layout is generated a dismissible warning banner explains where it came from. Because the file remains on disk, the warning is not shown again for the same layout.
+
+**Settings → Layout → Regenerate XKB layouts** rebuilds the generated layouts for the currently selected language. It refreshes existing generated files and creates the generated mirrors for a packaged language too, but it never overwrites the packaged layouts. Generated layouts only mirror what the system keymap can type; characters that require an input method (for example CJK conversion or Vietnamese tone input) are not provided by this import.
+
 
 ### Locking the Layout
 
 The header has a pin button next to the layout selector. When it is enabled the layout is locked and no longer follows screen orientation changes, so rotating the device keeps the current layout. While the lock is active the button is filled with the same colour as the keyboard keys, so it follows the selected theme; clicking it again unlocks the layout and returns to the layout for the current orientation.
 
-The same toggle is available in the tray menu and in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.conf`:
+The same toggle is available in the tray menu and in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.json`:
 
-```ini
-[DEFAULT]
-layout_lock = True
+```json
+"settings": {
+  "layout_lock": true
+}
 ```
 
 ### Key Repeat
@@ -432,18 +491,19 @@ When key repeat is switched off the priority is kept but has no effect: keys wit
 
 When the alternatives popup opens, keep holding and drag onto a character to select it; releasing emits the selected character. If no character is selected, the key's normal character is emitted. Moving the pointer past the gesture threshold before the hold delay starts gesture typing instead of opening the popup. Once key repeat has started, movement no longer switches to gesture typing, which avoids emitting the same word twice.
 
-The repeat state is also available in the tray menu and the native menu as **Key Repeat**, and the values are stored in `~/.config/viboard/settings.conf`:
+The repeat state is also available in the tray menu and the native menu as **Key Repeat**, and the values are stored in `~/.config/viboard/settings.json`:
 
-```ini
-[DEFAULT]
-key_repeat_enabled = True
-key_repeat_interval_ms = 100
-hold_priority = alternatives
-alternatives_enabled = True
-modifier_single_action = oneshot
-modifier_double_action = panel
-modifier_long_action = locked
-modifier_long_press_delay_ms = 400
+```json
+"settings": {
+  "key_repeat_enabled": true,
+  "key_repeat_interval_ms": 100,
+  "hold_priority": "alternatives",
+  "alternatives_enabled": true,
+  "modifier_single_action": "oneshot",
+  "modifier_double_action": "panel",
+  "modifier_long_action": "locked",
+  "modifier_long_press_delay_ms": 400
+}
 ```
 
 ### Modifier Keys
@@ -491,7 +551,7 @@ viboard follows the active system keyboard layout by default. You can also choos
 - Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources`) for the active layout.
 - Match it to the corresponding language package.
 - Switch the on-screen layout accordingly.
-- If the detected language is not available, fall back to **English** (a future fallback variant will make this visually explicit).
+- If no package matches the detected language or variant, generate full, compact and mini layouts from the system XKB configuration and show a one-time warning banner. If XKB import is unavailable, fall back to **English**.
 
 To add a new language without modifying source code:
 1. Create `~/.config/viboard/languages/<lang>/layouts/default.json`.

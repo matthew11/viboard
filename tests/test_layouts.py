@@ -48,6 +48,57 @@ def test_load_keyboard_layout_flattens_keys(tmp_path):
     assert config["key_map"] == {"a": "KEY_A", "F13": "KEY_F13"}
 
 
+def test_load_keyboard_layout_preserves_hidden_alternatives(tmp_path):
+    layout = valid_layout(
+        keys={
+            "a": {"label": "A"},
+            "b": {"label": "B"},
+            "c": {"label": "C"},
+            "1": {"label": "1", "shifted": "!"},
+        },
+        hidden_alternatives={"a": ["1"]},
+        alternative_include=["hidden"],
+    )
+    config = layouts.load_keyboard_layout(write_layout(tmp_path, layout))
+    assert config["hidden_alternatives"] == {"a": ("1",)}
+    assert config["alternative_include"] == ("hidden",)
+
+
+def test_hidden_alternatives_validation():
+    base_keys = {
+        "a": {"label": "A"},
+        "b": {"label": "B"},
+        "c": {"label": "C"},
+        "1": {"label": "1"},
+    }
+    valid = valid_layout(
+        keys=base_keys,
+        hidden_alternatives={"a": ["1"]},
+        alternative_include=["hidden"],
+    )
+    assert layouts.validate_keyboard_layout(valid, "test.json") is None
+
+    for bad in (
+        [],
+        "a",
+        {"a": []},
+        {"a": "1"},
+        {"a": [""]},
+        {"a": [1]},
+        {"x": ["1"]},
+        {"a": ["b"]},
+        {"a": ["z"]},
+    ):
+        with pytest.raises(ValueError):
+            layouts.validate_keyboard_layout(
+                valid_layout(
+                    keys=base_keys,
+                    hidden_alternatives=bad,
+                ),
+                "test.json",
+            )
+
+
 def test_load_keyboard_layout_default_row_settings(tmp_path):
     path = write_layout(tmp_path, valid_layout())
     config = layouts.load_keyboard_layout(path)
@@ -58,12 +109,16 @@ def test_load_keyboard_layout_default_row_settings(tmp_path):
             "label": "Row 1",
             "hideable": False,
             "takeover_rows": (),
+            "gap_top": 0,
+            "gap_bottom": 0,
         },
         {
             "id": "row_1",
             "label": "Row 2",
             "hideable": False,
             "takeover_rows": (),
+            "gap_top": 0,
+            "gap_bottom": 0,
         },
     )
 
@@ -90,12 +145,16 @@ def test_load_keyboard_layout_normalizes_row_settings(tmp_path):
             "label": "Letters",
             "hideable": True,
             "takeover_rows": (),
+            "gap_top": 0,
+            "gap_bottom": 0,
         },
         {
             "id": "row_1",
             "label": "Numbers",
             "hideable": False,
             "takeover_rows": (),
+            "gap_top": 0,
+            "gap_bottom": 0,
         },
     )
 
@@ -131,6 +190,34 @@ def test_load_keyboard_layout_normalizes_takeover_rows(tmp_path):
         {"id": "middle", "offset": 0},
         {"id": "source", "offset": 2},
     )
+
+
+def test_load_keyboard_layout_normalizes_row_gaps(tmp_path):
+    path = write_layout(
+        tmp_path,
+        valid_layout(
+            row_settings={
+                "0": {"gap_top": 12.5, "gap_bottom": 0},
+                "1": {"gap_bottom": 50},
+            }
+        ),
+    )
+    config = layouts.load_keyboard_layout(path)
+
+    assert config["row_settings"][0]["gap_top"] == 12.5
+    assert config["row_settings"][0]["gap_bottom"] == 0
+    assert config["row_settings"][1]["gap_top"] == 0
+    assert config["row_settings"][1]["gap_bottom"] == 50
+
+
+def test_invalid_row_gaps_raise():
+    for field in ("gap_top", "gap_bottom"):
+        for bad in ("10", True, -1, float("nan"), float("inf")):
+            with pytest.raises(ValueError):
+                layouts.validate_keyboard_layout(
+                    valid_layout(row_settings={"0": {field: bad}}),
+                    "test.json",
+                )
 
 
 def test_invalid_takeover_rows_raise():
@@ -176,6 +263,8 @@ def test_row_settings_ignore_unknown_fields(tmp_path):
         "label": "Row 1",
         "hideable": False,
         "takeover_rows": (),
+        "gap_top": 0,
+        "gap_bottom": 0,
     }
 
 
@@ -357,6 +446,8 @@ def test_compact_hungarian_layout_declares_generated_alternatives(tmp_path):
         "label": "Number row",
         "hideable": True,
         "takeover_rows": (),
+        "gap_top": 0,
+        "gap_bottom": 0,
     }
     assert config["row_settings"][1]["hideable"] is False
     for digit in "0123456789":

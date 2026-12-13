@@ -1,6 +1,6 @@
-"""Reading and writing settings.conf."""
+"""Reading and writing settings.json."""
 
-import configparser
+import json
 import os
 
 from .constants import (
@@ -12,6 +12,7 @@ from .constants import (
     ORIENTATION_PORTRAIT,
     SHIFTED_VALUES_OFF,
 )
+from .header_layout import dump_header_layout, parse_header_layout
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
     DOCK_HEIGHT_MAX,
@@ -26,191 +27,315 @@ from .panel import (
 from .context import ControllerBase
 
 
+CONFIG_VERSION = 1
+
+
 class SettingsIOController(ControllerBase):
     """Settings persistence and normalization."""
 
+    def _empty_config(self):
+        return {"version": CONFIG_VERSION, "settings": {}, "languages": {}}
 
     def read_settings(self):
         try:
             os.makedirs(self.host.CONFIG_DIR, exist_ok=True)
         except PermissionError:
-            print("Warning: No permission to create the config directory. Proceeding without it.")
+            print(
+                "Warning: No permission to create the config directory. "
+                "Proceeding without it."
+            )
+
+        data = None
+        if os.path.exists(self.host.CONFIG_FILE):
+            try:
+                with open(self.host.CONFIG_FILE, "r", encoding="utf-8") as config_file:
+                    data = json.load(config_file)
+                if not isinstance(data, dict):
+                    raise ValueError("config root must be an object")
+            except (OSError, ValueError, TypeError) as exc:
+                print(
+                    f"Warning: Could not read config file ({exc}). "
+                    "Using default values."
+                )
+                data = None
+
+        if data is None:
+            data = self._empty_config()
+        self.host.config.clear()
+        self.host.config.update(data)
 
         try:
-            if os.path.exists(self.host.CONFIG_FILE):
-                self.host.config.read(self.host.CONFIG_FILE)
-                self.host.bg_color = self.host.config.get(
-                    "DEFAULT", "bg_color", fallback="0,0,0"
-                ).replace(" ", "")
-                self.host.text_color = self.host.config.get("DEFAULT", "text_color", fallback="white")
-                self.host.style_variant = self.host.config.get(
-                    "DEFAULT", "style_variant", fallback="classic"
-                )
-                self.host.start_minimized = self.host.config.getboolean(
-                    "DEFAULT",
-                    "start_minimized",
-                    fallback=False,
-                )
-                self.host.tray_icon_enabled = self.host.config.getboolean(
-                    "DEFAULT",
-                    "tray_icon_enabled",
-                    fallback=True,
-                )
-                self.host.layout_lock = self.host.config.getboolean(
-                    "DEFAULT",
-                    "layout_lock",
-                    fallback=False,
-                )
-                self.host.key_repeat_enabled = self.host.config.getboolean(
-                    "DEFAULT",
-                    "key_repeat_enabled",
-                    fallback=True,
-                )
-                self.host.key_repeat_interval_ms = max(
-                    self.host.KEY_REPEAT_MIN_INTERVAL_MS,
-                    min(
-                        self.host.KEY_REPEAT_MAX_INTERVAL_MS,
-                        self.host.config.getint(
-                            "DEFAULT",
-                            "key_repeat_interval_ms",
-                            fallback=self.host.KEY_REPEAT_DEFAULT_INTERVAL_MS,
-                        ),
-                    ),
-                )
-                self.host.lockscreen_height = self.clamp_lockscreen_height(
-                    self.read_int_setting(
-                        "lockscreen_height",
-                        self.host.LOCKSCREEN_HEIGHT_DEFAULT,
-                    )
-                )
-                self.host.window_mode = self.normalize_window_mode(
-                    self.host.config.get(
-                        "DEFAULT",
-                        "window_mode",
-                        fallback=WINDOW_MODE_FLOATING,
-                    )
-                )
-                self.host.dock_height = self.clamp_dock_height(
-                    self.read_int_setting(
-                        "dock_height",
-                        DOCK_HEIGHT_DEFAULT,
-                    )
-                )
-                self.host.dock_monitor = self.normalize_dock_monitor(
-                    self.host.config.get(
-                        "DEFAULT",
-                        "dock_monitor",
-                        fallback=DOCK_MONITOR_BUILT_IN,
-                    )
-                )
-                self.host.dock_last_output = self.host.config.get(
-                    "DEFAULT", "dock_last_output", fallback=""
-                ).strip()
-                self.host.header_layout = self.host.config.get(
-                    "DEFAULT", "header_layout", fallback=""
-                )
-                hold_priority = self.host.config.get(
-                    "DEFAULT",
-                    "hold_priority",
-                    fallback=HOLD_PRIORITY_ALTERNATIVES,
-                ).strip().lower()
-                self.host.hold_priority = (
-                    hold_priority
-                    if hold_priority in HOLD_PRIORITIES
-                    else HOLD_PRIORITY_ALTERNATIVES
-                )
-                self.host.alternatives_enabled = self.host.config.getboolean(
-                    "DEFAULT",
-                    "alternatives_enabled",
-                    fallback=True,
-                )
-                self.host.show_altgr_values = self.host.config.getboolean(
-                    "DEFAULT",
-                    "show_altgr_values",
-                    fallback=False,
-                )
-                self.host.show_shifted_values = self.host.grid_ui.normalize_shifted_values_mode(
-                    self.host.config.get(
-                        "DEFAULT",
-                        "show_shifted_values",
-                        fallback=SHIFTED_VALUES_OFF,
-                    )
-                )
-                self.host.modifier_single_action = self.read_modifier_action(
-                    "modifier_single_action",
-                    MODIFIER_GESTURE_DEFAULTS["single"],
-                )
-                self.host.modifier_double_action = self.read_modifier_action(
-                    "modifier_double_action",
-                    MODIFIER_GESTURE_DEFAULTS["double"],
-                )
-                self.host.modifier_long_action = self.read_modifier_action(
-                    "modifier_long_action",
-                    MODIFIER_GESTURE_DEFAULTS["long"],
-                )
-                self.host.modifier_long_press_delay_ms = (
-                    self.host.input.clamp_modifier_long_press_delay(
-                        self.read_int_setting(
-                            "modifier_long_press_delay_ms",
-                            self.host.MODIFIER_LONG_PRESS_DEFAULT_MS,
-                        )
-                    )
-                )
-                self.host.language = self.host.language_detector.normalize_language(
-                    self.host.config.get("DEFAULT", "language", fallback="en")
-                )
-                self.host.auto_layout = self.host.config.getboolean(
-                    "DEFAULT", "auto_layout", fallback=True
-                )
-                self.host.auto_show_on_focus = self.host.config.getboolean(
-                    "DEFAULT", "auto_show_on_focus", fallback=True
-                )
-                try:
-                    self.host.auto_hide_enabled = self.host.config.getboolean(
-                        "DEFAULT", "auto_hide_enabled", fallback=True
-                    )
-                except ValueError:
-                    self.host.auto_hide_enabled = True
-                self.host.layout_preferences = self.read_layout_preferences()
-                self.read_window_local_settings()
+            self._apply_config_data(data)
+        except (TypeError, ValueError, KeyError) as exc:
+            print(
+                f"Warning: Could not apply config file ({exc}). "
+                "Using default values."
+            )
 
-        except (configparser.Error, ValueError) as exc:
-            print(f"Warning: Could not read config file ({exc}). Using default values.")
+    def _apply_config_data(self, data):
+        settings = data.get("settings", {})
+        if not isinstance(settings, dict):
+            settings = {}
+        languages = data.get("languages", {})
+        if not isinstance(languages, dict):
+            languages = {}
+
+        self.host.bg_color = self._read_str(settings, "bg_color", "0,0,0").replace(
+            " ", ""
+        )
+        self.host.text_color = self._read_str(settings, "text_color", "white")
+        self.host.style_variant = self._read_str(
+            settings, "style_variant", "classic"
+        )
+        self.host.start_minimized = self._read_bool(
+            settings, "start_minimized", False
+        )
+        self.host.tray_icon_enabled = self._read_bool(
+            settings, "tray_icon_enabled", True
+        )
+        self.host.layout_lock = self._read_bool(
+            settings, "layout_lock", False
+        )
+        self.host.key_repeat_enabled = self._read_bool(
+            settings, "key_repeat_enabled", True
+        )
+        self.host.key_repeat_interval_ms = max(
+            self.host.KEY_REPEAT_MIN_INTERVAL_MS,
+            min(
+                self.host.KEY_REPEAT_MAX_INTERVAL_MS,
+                self._read_int(
+                    settings,
+                    "key_repeat_interval_ms",
+                    self.host.KEY_REPEAT_DEFAULT_INTERVAL_MS,
+                ),
+            ),
+        )
+        self.host.lockscreen_height = self.clamp_lockscreen_height(
+            self._read_int(
+                settings,
+                "lockscreen_height",
+                self.host.LOCKSCREEN_HEIGHT_DEFAULT,
+            )
+        )
+        self.host.window_mode = self.normalize_window_mode(
+            self._read_str(settings, "window_mode", WINDOW_MODE_FLOATING)
+        )
+        self.host.dock_height = self.clamp_dock_height(
+            self._read_int(settings, "dock_height", DOCK_HEIGHT_DEFAULT)
+        )
+        self.host.dock_monitor = self.normalize_dock_monitor(
+            self._read_str(
+                settings, "dock_monitor", DOCK_MONITOR_BUILT_IN
+            )
+        )
+        self.host.dock_last_output = self._read_str(
+            settings, "dock_last_output", ""
+        ).strip()
+        self.host.header_layout = dump_header_layout(
+            parse_header_layout(settings.get("header_layout", ""))
+        )
+        hold_priority = self._read_str(
+            settings, "hold_priority", HOLD_PRIORITY_ALTERNATIVES
+        ).strip().lower()
+        self.host.hold_priority = (
+            hold_priority
+            if hold_priority in HOLD_PRIORITIES
+            else HOLD_PRIORITY_ALTERNATIVES
+        )
+        self.host.alternatives_enabled = self._read_bool(
+            settings, "alternatives_enabled", True
+        )
+        self.host.show_altgr_values = self._read_bool(
+            settings, "show_altgr_values", False
+        )
+        self.host.show_shifted_values = (
+            self.host.grid_ui.normalize_shifted_values_mode(
+                self._read_str(
+                    settings,
+                    "show_shifted_values",
+                    SHIFTED_VALUES_OFF,
+                )
+            )
+        )
+        self.host.modifier_single_action = self.read_modifier_action(
+            settings,
+            "modifier_single_action",
+            MODIFIER_GESTURE_DEFAULTS["single"],
+        )
+        self.host.modifier_double_action = self.read_modifier_action(
+            settings,
+            "modifier_double_action",
+            MODIFIER_GESTURE_DEFAULTS["double"],
+        )
+        self.host.modifier_long_action = self.read_modifier_action(
+            settings,
+            "modifier_long_action",
+            MODIFIER_GESTURE_DEFAULTS["long"],
+        )
+        self.host.modifier_long_press_delay_ms = (
+            self.host.input.clamp_modifier_long_press_delay(
+                self._read_int(
+                    settings,
+                    "modifier_long_press_delay_ms",
+                    self.host.MODIFIER_LONG_PRESS_DEFAULT_MS,
+                )
+            )
+        )
+        self.host.language = self.host.language_detector.normalize_language(
+            self._read_str(settings, "language", "en")
+        )
+        self.host.auto_layout = self._read_bool(settings, "auto_layout", True)
+        self.host.auto_show_on_focus = self._read_bool(
+            settings, "auto_show_on_focus", True
+        )
+        self.host.auto_hide_enabled = self._read_bool(
+            settings, "auto_hide_enabled", True
+        )
+        self.host.layout_preferences = self._read_layout_preferences(languages)
+        self.host.layout_states = self._read_layout_states(languages)
+        self.read_window_local_settings()
+
+    def _read_str(self, settings, key, default):
+        value = settings.get(key, default)
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(value)
+        return default
+
+    def _read_bool(self, settings, key, default):
+        value = settings.get(key, default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in ("1", "true", "yes", "on"):
+                return True
+            if normalized in ("0", "false", "no", "off"):
+                return False
+        return default
+
+    def _read_int(self, settings, key, default):
+        value = settings.get(key, default)
+        if isinstance(value, bool):
+            return default
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    def _read_layout_preferences(self, languages):
+        preferences = {}
+        for language, entry in languages.items():
+            if (
+                not isinstance(language, str)
+                or not language
+                or not isinstance(entry, dict)
+            ):
+                continue
+            raw_preferences = entry.get("layout_preferences")
+            if not isinstance(raw_preferences, dict):
+                continue
+
+            layout_preferences = {}
+            for orientation in (ORIENTATION_PORTRAIT, ORIENTATION_LANDSCAPE):
+                layout_key = raw_preferences.get(orientation)
+                if layout_key not in self.host.layouts.keyboard_layouts:
+                    continue
+                metadata = self.host.layouts.keyboard_layouts[layout_key]
+                if metadata.get("language", layout_key) == language:
+                    layout_preferences[orientation] = layout_key
+            if layout_preferences:
+                preferences[language] = layout_preferences
+        return preferences
+
+    def _read_layout_states(self, languages):
+        states = {}
+        for language, entry in languages.items():
+            if (
+                not isinstance(language, str)
+                or not language
+                or not isinstance(entry, dict)
+            ):
+                continue
+            raw_states = entry.get("layout_states")
+            if not isinstance(raw_states, dict):
+                continue
+
+            language_states = {}
+            for layout_id, raw_state in raw_states.items():
+                if (
+                    not isinstance(layout_id, str)
+                    or not layout_id
+                    or not isinstance(raw_state, dict)
+                ):
+                    continue
+
+                state = {
+                    key: value
+                    for key, value in raw_state.items()
+                    if key != "rows"
+                }
+                raw_rows = raw_state.get("rows")
+                rows = {}
+                if isinstance(raw_rows, dict):
+                    for row_id, raw_row in raw_rows.items():
+                        if (
+                            not isinstance(row_id, str)
+                            or not row_id
+                            or not isinstance(raw_row, dict)
+                        ):
+                            continue
+                        row_state = {
+                            key: value
+                            for key, value in raw_row.items()
+                            if key != "hidden"
+                        }
+                        hidden = raw_row.get("hidden")
+                        if hidden is True:
+                            row_state["hidden"] = True
+                        if row_state:
+                            rows[row_id] = row_state
+                if rows:
+                    state["rows"] = rows
+                if state:
+                    language_states[layout_id] = state
+
+            if language_states:
+                states[language] = language_states
+        return states
 
     def read_window_local_settings(self):
         """Read per-window state from the already loaded configuration."""
-        self.host.theme.opacity = self.host.config.get(
-            "DEFAULT", "opacity", fallback="0.90"
+        settings = self.host.config.get("settings", {})
+        if not isinstance(settings, dict):
+            settings = {}
+
+        self.host.theme.opacity = self._read_str(
+            settings, "opacity", "0.90"
         )
-        self.host.input.gesture_enabled = self.host.config.getboolean(
-            "DEFAULT", "gesture_enabled", fallback=True
+        self.host.input.gesture_enabled = self._read_bool(
+            settings, "gesture_enabled", True
         )
-        self.host.input.gesture_visual_feedback_enabled = self.host.config.getboolean(
-            "DEFAULT",
+        self.host.input.gesture_visual_feedback_enabled = self._read_bool(
+            settings,
             "gesture_visual_feedback_enabled",
-            fallback=True,
+            True,
         )
-        self.host.suggestions_ui.text_prediction_enabled = self.host.config.getboolean(
-            "DEFAULT",
+        self.host.suggestions_ui.text_prediction_enabled = self._read_bool(
+            settings,
             "text_prediction_enabled",
-            fallback=True,
+            True,
         )
-        self.host.width = self.host.config.getint("DEFAULT", "width", fallback=0)
-        self.host.height = self.host.config.getint("DEFAULT", "height", fallback=0)
-        pos_x_str = self.host.config.get("DEFAULT", "pos_x", fallback="0")
-        pos_y_str = self.host.config.get("DEFAULT", "pos_y", fallback="0")
-        try:
-            self.host.pos_x = int(pos_x_str)
-            self.host.pos_y = int(pos_y_str)
-        except ValueError:
-            self.host.pos_x = 0
-            self.host.pos_y = 0
+        self.host.width = self._read_int(settings, "width", 0)
+        self.host.height = self._read_int(settings, "height", 0)
+        self.host.pos_x = self._read_int(settings, "pos_x", 0)
+        self.host.pos_y = self._read_int(settings, "pos_y", 0)
         self.host.config_pos_x = self.host.pos_x
         self.host.config_pos_y = self.host.pos_y
 
-    def read_modifier_action(self, key, default):
-        value = self.host.config.get("DEFAULT", key, fallback=default)
-        value = str(value).strip().lower()
+    def read_modifier_action(self, settings, key, default):
+        value = self._read_str(settings, key, default).strip().lower()
         return value if value in MODIFIER_ACTIONS else default
 
     def clamp_lockscreen_height(self, height):
@@ -237,83 +362,140 @@ class SettingsIOController(ControllerBase):
             min(DOCK_HEIGHT_MAX, int(round(float(height)))),
         )
 
-    def read_int_setting(self, key, default):
-        try:
-            return self.host.config.getint("DEFAULT", key, fallback=default)
-        except ValueError:
-            return default
-
-    def read_layout_preferences(self):
-        preferences = {}
-        for section in self.host.config.sections():
-            entry = {}
-            for orientation in (ORIENTATION_PORTRAIT, ORIENTATION_LANDSCAPE):
-                layout_key = self.host.config.get(
-                    section, f"layout_{orientation}", fallback=None
-                )
-                if layout_key not in self.host.layouts.keyboard_layouts:
-                    continue
-                metadata = self.host.layouts.keyboard_layouts[layout_key]
-                if metadata.get("language", layout_key) == section:
-                    entry[orientation] = layout_key
-            if entry:
-                preferences[section] = entry
-        return preferences
-
-    def save_settings(self):
-        if self.host.lockscreen_mode:
-            return
-        self.host.config["DEFAULT"] = {
+    def _build_settings_data(self):
+        return {
             "bg_color": self.host.bg_color,
             "opacity": self.host.theme.opacity,
             "text_color": self.host.text_color,
             "style_variant": self.host.style_variant,
-            "text_prediction_enabled": str(self.host.suggestions_ui.text_prediction_enabled),
-            "start_minimized": str(self.host.start_minimized),
-            "tray_icon_enabled": str(self.host.tray_icon_enabled),
-            "layout_lock": str(self.host.layout_lock),
-            "key_repeat_enabled": str(self.host.key_repeat_enabled),
-            "key_repeat_interval_ms": str(self.host.key_repeat_interval_ms),
-            "lockscreen_height": str(self.host.lockscreen_height),
+            "text_prediction_enabled": self.host.suggestions_ui.text_prediction_enabled,
+            "start_minimized": self.host.start_minimized,
+            "tray_icon_enabled": self.host.tray_icon_enabled,
+            "layout_lock": self.host.layout_lock,
+            "key_repeat_enabled": self.host.key_repeat_enabled,
+            "key_repeat_interval_ms": self.host.key_repeat_interval_ms,
+            "lockscreen_height": self.host.lockscreen_height,
             "window_mode": self.host.window_mode,
-            "dock_height": str(self.host.dock_height),
+            "dock_height": self.host.dock_height,
             "dock_monitor": self.host.dock_monitor,
             "dock_last_output": self.host.dock_last_output,
-            "header_layout": self.host.header_layout,
+            "header_layout": dump_header_layout(
+                parse_header_layout(self.host.header_layout)
+            ),
             "hold_priority": self.host.hold_priority,
-            "alternatives_enabled": str(self.host.alternatives_enabled),
-            "show_altgr_values": str(self.host.show_altgr_values),
+            "alternatives_enabled": self.host.alternatives_enabled,
+            "show_altgr_values": self.host.show_altgr_values,
             "show_shifted_values": self.host.show_shifted_values,
             "modifier_single_action": self.host.modifier_single_action,
             "modifier_double_action": self.host.modifier_double_action,
             "modifier_long_action": self.host.modifier_long_action,
-            "modifier_long_press_delay_ms": str(
-                self.host.modifier_long_press_delay_ms
-            ),
-            "gesture_enabled": str(self.host.input.gesture_enabled),
-            "gesture_visual_feedback_enabled": str(
+            "modifier_long_press_delay_ms": self.host.modifier_long_press_delay_ms,
+            "gesture_enabled": self.host.input.gesture_enabled,
+            "gesture_visual_feedback_enabled": (
                 self.host.input.gesture_visual_feedback_enabled
             ),
             "language": self.host.language,
-            "auto_layout": str(self.host.auto_layout),
-            "auto_show_on_focus": str(self.host.auto_show_on_focus),
-            "auto_hide_enabled": str(self.host.auto_hide_enabled),
+            "auto_layout": self.host.auto_layout,
+            "auto_show_on_focus": self.host.auto_show_on_focus,
+            "auto_hide_enabled": self.host.auto_hide_enabled,
             "width": self.host.width,
             "height": self.host.height,
-            "pos_x": str(self.host.pos_x),
-            "pos_y": str(self.host.pos_y),
+            "pos_x": self.host.pos_x,
+            "pos_y": self.host.pos_y,
         }
+
+    def _build_languages_data(self):
+        languages = {}
 
         for language, preferences in self.host.layout_preferences.items():
             if not isinstance(language, str) or not language:
                 continue
-            if not self.host.config.has_section(language):
-                self.host.config.add_section(language)
-            for orientation, layout_key in preferences.items():
-                self.host.config.set(language, f"layout_{orientation}", layout_key)
+            if not isinstance(preferences, dict):
+                continue
+            clean = {}
+            for orientation in (ORIENTATION_PORTRAIT, ORIENTATION_LANDSCAPE):
+                layout_key = preferences.get(orientation)
+                if isinstance(layout_key, str) and layout_key:
+                    clean[orientation] = layout_key
+            if clean:
+                languages.setdefault(language, {})[
+                    "layout_preferences"
+                ] = clean
 
+        for language, states in self.host.layout_states.items():
+            if (
+                not isinstance(language, str)
+                or not language
+                or not isinstance(states, dict)
+            ):
+                continue
+            clean_states = {}
+            for layout_id, state in states.items():
+                if (
+                    not isinstance(layout_id, str)
+                    or not layout_id
+                    or not isinstance(state, dict)
+                ):
+                    continue
+                clean_state = {
+                    key: value
+                    for key, value in state.items()
+                    if key != "rows"
+                }
+                raw_rows = state.get("rows")
+                rows = {}
+                if isinstance(raw_rows, dict):
+                    for row_id, row_state in raw_rows.items():
+                        if (
+                            not isinstance(row_id, str)
+                            or not row_id
+                            or not isinstance(row_state, dict)
+                        ):
+                            continue
+                        clean_row = {
+                            key: value
+                            for key, value in row_state.items()
+                            if key != "hidden"
+                        }
+                        if row_state.get("hidden") is True:
+                            clean_row["hidden"] = True
+                        if clean_row:
+                            rows[row_id] = clean_row
+                if rows:
+                    clean_state["rows"] = rows
+                if clean_state:
+                    clean_states[layout_id] = clean_state
+            if clean_states:
+                languages.setdefault(language, {})[
+                    "layout_states"
+                ] = clean_states
+
+        return languages
+
+    def save_settings(self):
+        if self.host.lockscreen_mode:
+            return
+
+        data = {
+            "version": CONFIG_VERSION,
+            "settings": self._build_settings_data(),
+            "languages": self._build_languages_data(),
+        }
+        self.host.config.clear()
+        self.host.config.update(data)
+
+        temp_path = f"{self.host.CONFIG_FILE}.tmp"
         try:
-            with open(self.host.CONFIG_FILE, "w") as configfile:
-                self.host.config.write(configfile)
-        except (configparser.Error, IOError) as exc:
-            print(f"Warning: Could not write to config file ({exc}). Changes will not be saved.")
+            with open(temp_path, "w", encoding="utf-8") as config_file:
+                json.dump(data, config_file, indent=2, ensure_ascii=False)
+                config_file.write("\n")
+            os.replace(temp_path, self.host.CONFIG_FILE)
+        except (OSError, TypeError, ValueError) as exc:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            print(
+                f"Warning: Could not write to config file ({exc}). "
+                "Changes will not be saved."
+            )

@@ -14,6 +14,31 @@ from .widgets import ShrinkableLabel
 from .context import ControllerBase
 
 
+class KeyButton(Gtk.Button):
+    """Key button with a shrinkable minimum and a controllable row height."""
+
+    def __init__(self):
+        super().__init__()
+        self._row_height = 1
+
+    def set_row_height(self, height):
+        height = max(1, int(height))
+        if height == self._row_height:
+            return False
+        self._row_height = height
+        self.queue_resize()
+        return True
+
+    def get_row_height(self):
+        return self._row_height
+
+    def do_get_preferred_height(self):
+        return 1, self._row_height
+
+    def do_get_preferred_height_for_width(self, width):
+        return 1, self._row_height
+
+
 class KeyboardGridController(ControllerBase):
     """Builds and sizes the key grid and its labels."""
 
@@ -23,16 +48,25 @@ class KeyboardGridController(ControllerBase):
         self.grid_overlay = None
         self.key_buttons = {}
         self.key_parts = {}
+        self.key_button_placements = []
         self.key_label_cache = {}
         self.modifier_buttons = {}
+        self._gap_placements = []
         self.key_font_size = host.BASE_KEY_FONT_SIZE
         self._key_font_update_pending = False
         self._fit_update_pending = False
         self._fit_retry_count = 0
         self._sync_label_fit_pending = False
+        self._applying_row_gaps = False
+        self._row_gap_settings = ()
+        self._row_gap_boundaries = frozenset()
+        self._row_gap_last_height = None
+        self._row_gap_update_pending = False
+        self._row_gap_pending_height = None
+        self._row_gap_check_pending = False
 
     def rebuild_keyboard_grid(self):
-        self.grid.set_row_homogeneous(True)
+        self.grid.set_row_homogeneous(False)
         self.grid.set_column_homogeneous(True)
 
         for child in self.grid.get_children():
@@ -40,8 +74,13 @@ class KeyboardGridController(ControllerBase):
 
         self.key_buttons = {}
         self.key_parts = {}
+        self.key_button_placements = []
         self.key_label_cache = {}
         self.modifier_buttons = {}
+        self._gap_placements = []
+        self._row_gap_settings = ()
+        self._row_gap_boundaries = frozenset()
+        self._row_gap_last_height = None
 
         if self.host.layouts.current_layout_error is not None:
             self.grid.set_row_homogeneous(False)
@@ -68,6 +107,7 @@ class KeyboardGridController(ControllerBase):
         return True
 
     def on_grid_size_allocate(self, widget, allocation):
+        self.schedule_row_gap_update(allocation.height)
         if self.host.input.gesture_controller is not None:
             self.host.input.gesture_controller.refresh_layout_cache()
             self.host.input.gesture_controller.queue_overlay_draw()
@@ -365,12 +405,20 @@ class KeyboardGridController(ControllerBase):
     def get_key_placements(self):
         occupied = set()
         placements = []
+        self._gap_placements = []
         shapes_config = self.host.layouts.get_layout_config().get("key_shapes") or {}
         for row_index, keys in enumerate(self.host.layouts.get_active_key_rows()):
             col = 0
             for key_event in keys:
                 width, height = self.get_key_metrics(key_event)
                 if key_event.isspace():
+                    self._gap_placements.append(
+                        {
+                            "row": row_index,
+                            "col": col,
+                            "width": width,
+                        }
+                    )
                     col += width
                     continue
                 shapes = [
@@ -436,7 +484,7 @@ class KeyboardGridController(ControllerBase):
     def create_keys(self, grid):
         for placement in self.get_key_placements():
             key_event = placement["key"]
-            button = Gtk.Button()
+            button = KeyButton()
             button.set_can_focus(False)
             if placement["primary"]:
                 label_spec = self.get_key_label_spec(key_event)
@@ -454,6 +502,7 @@ class KeyboardGridController(ControllerBase):
             button.connect("button-release-event", self.host.input.on_key_button_release_event, key_event)
             button.connect("clicked", self.host.input.on_key_button_clicked, key_event)
             self.key_parts.setdefault(key_event, []).append(button)
+            self.key_button_placements.append((button, placement))
             if placement["primary"]:
                 self.key_buttons[key_event] = button
                 self.key_label_cache[key_event] = label_spec
@@ -471,6 +520,223 @@ class KeyboardGridController(ControllerBase):
                 placement["width"],
                 placement["height"],
             )
+
+        # Empty grid columns collapse entirely if no widget touches them.  A
+        # transparent spacer in each gap keeps the horizontal breathing room
+        # between key groups (for example the navigation cluster and numpad).
+        for gap in self._gap_placements:
+            spacer = Gtk.Box()
+            spacer.set_can_focus(False)
+            spacer.set_sensitive(False)
+            spacer.set_size_request(0, 0)
+            grid.attach(
+                spacer,
+                gap["col"],
+                gap["row"],
+                gap["width"],
+                1,
+            )
+            spacer.show()
+
+        self._row_gap_settings = self.host.layouts.get_visible_row_settings()
+        self._row_gap_boundaries = frozenset(
+            self._suppressed_row_boundaries()
+        )
+        self._row_gap_last_height = None
+        self.apply_row_gaps()
+
+    def _gap_percent(self, setting, field):
+        value = setting.get(field, 0)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value > 0
+        ):
+            return float(value)
+        return 0.0
+
+    def _suppressed_row_boundaries(self):
+        suppressed = set()
+        for _button, placement in self.key_button_placements:
+            row = placement["row"]
+            height = placement["height"]
+            if placement["joins"]["top"]:
+                suppressed.add(row - 1)
+            if placement["joins"]["bottom"]:
+                suppressed.add(row + height - 1)
+        return suppressed
+
+    def _distribute_gap_pixels(self, total_px, weights):
+        total_weight = sum(weights)
+        if total_px <= 0 or total_weight <= 0:
+            return [0] * len(weights)
+
+        exact = [total_px * weight / total_weight for weight in weights]
+        values = [int(value) for value in exact]
+        remainder = total_px - sum(values)
+        if remainder > 0:
+            order = sorted(
+                range(len(weights)),
+                key=lambda index: (
+                    exact[index] - values[index],
+                    weights[index],
+                ),
+                reverse=True,
+            )
+            for index in order[:remainder]:
+                values[index] += 1
+        return values
+
+    def _row_gap_metrics(self, settings, height):
+        row_count = len(settings)
+        if row_count <= 0:
+            return None
+
+        top_percent = [
+            self._gap_percent(setting, "gap_top") for setting in settings
+        ]
+        bottom_percent = [
+            self._gap_percent(setting, "gap_bottom") for setting in settings
+        ]
+
+        for boundary in self._row_gap_boundaries:
+            if 0 <= boundary < row_count - 1:
+                bottom_percent[boundary] = 0.0
+                top_percent[boundary + 1] = 0.0
+
+        total_percent = sum(top_percent) + sum(bottom_percent)
+        if height > 1:
+            key_height = max(
+                1,
+                int(height / (row_count + total_percent / 100.0)),
+            )
+            gap_total_px = max(0, height - row_count * key_height)
+            if total_percent > 0:
+                gap_px = self._distribute_gap_pixels(
+                    gap_total_px,
+                    top_percent + bottom_percent,
+                )
+                top_px = gap_px[:row_count]
+                bottom_px = gap_px[row_count:]
+            else:
+                top_px = [0] * row_count
+                bottom_px = [0] * row_count
+                bottom_px[-1] = gap_total_px
+        else:
+            key_height = max(
+                1,
+                int(round(self.host.BASE_KEY_HEIGHT * self.get_layout_scale())),
+            )
+            top_px = [
+                int(key_height * percent / 100.0) for percent in top_percent
+            ]
+            bottom_px = [
+                int(key_height * percent / 100.0)
+                for percent in bottom_percent
+            ]
+
+        return key_height, top_px, bottom_px
+
+    def schedule_row_gap_update(self, height):
+        self._row_gap_pending_height = height
+        if self._row_gap_update_pending:
+            return
+        self._row_gap_update_pending = True
+        GLib.idle_add(self._apply_pending_row_gaps)
+
+    def _apply_pending_row_gaps(self):
+        self._row_gap_update_pending = False
+        height = self._row_gap_pending_height
+        self._row_gap_pending_height = None
+        self.apply_row_gaps(height)
+        return False
+
+    def apply_row_gaps(self, height=None):
+        if self._applying_row_gaps or not self.key_button_placements:
+            return False
+
+        if height is None:
+            height = self.grid.get_allocated_height() if self.grid else 0
+        if height == self._row_gap_last_height:
+            return False
+
+        settings = self._row_gap_settings
+        if not settings:
+            settings = self.host.layouts.get_visible_row_settings()
+            self._row_gap_settings = settings
+        if not settings:
+            return False
+
+        metrics = self._row_gap_metrics(settings, height)
+        if metrics is None:
+            return False
+
+        key_height, top_px, bottom_px = metrics
+        changed = False
+        self._applying_row_gaps = True
+        try:
+            for button, placement in self.key_button_placements:
+                row = placement["row"]
+                row_span = placement["height"]
+                if row < 0 or row + row_span > len(settings):
+                    continue
+
+                internal_gap = sum(
+                    bottom_px[boundary] + top_px[boundary + 1]
+                    for boundary in range(row, row + row_span - 1)
+                )
+                desired_height = key_height * row_span + internal_gap
+                desired_top = top_px[row]
+                desired_bottom = bottom_px[row + row_span - 1]
+
+                if button.set_row_height(desired_height):
+                    changed = True
+                if button.get_margin_top() != desired_top:
+                    button.set_margin_top(desired_top)
+                    changed = True
+                if button.get_margin_bottom() != desired_bottom:
+                    button.set_margin_bottom(desired_bottom)
+                    changed = True
+        finally:
+            self._applying_row_gaps = False
+
+        self._row_gap_last_height = height
+        if changed:
+            self._force_row_gap_relayout()
+        return changed
+
+    def _force_row_gap_relayout(self):
+        """Force GTK to recompute the whole allocation chain.
+
+        GtkGrid can keep stale row allocations when a child's preferred
+        height changes during a resize. Checking the window and its
+        intermediate containers avoids rebuilding the whole key grid.
+        """
+        for widget in (
+            self.grid,
+            self.grid_overlay,
+            self.host.get_child(),
+            self.host,
+        ):
+            if widget is not None:
+                widget.queue_resize()
+        if self._row_gap_check_pending:
+            return
+        self._row_gap_check_pending = True
+        GLib.idle_add(self._check_row_gap_relayout)
+
+    def _check_row_gap_relayout(self):
+        self._row_gap_check_pending = False
+        for widget in (
+            self.grid,
+            self.grid_overlay,
+            self.host.get_child(),
+            self.host,
+        ):
+            check_resize = getattr(widget, "check_resize", None)
+            if check_resize is not None:
+                check_resize()
+        return False
 
     def get_button_label(self, key_event):
         key_labels = self.host.layouts.get_active_key_labels()
@@ -492,12 +758,24 @@ class KeyboardGridController(ControllerBase):
             if key_event in self.host.layouts.altgr_map:
                 return self.host.layouts.altgr_map[key_event]
 
+        if shift_active:
+            shifted_value = shifted_map.get(key_event)
+            if shifted_value:
+                # Letters whose Shift level is their uppercase form keep the
+                # CapsLock/Shift inversion behaviour.  Keys whose Shift level
+                # is a different character (Czech digits, Thai letters, ...)
+                # must show that character instead of an auto-cased label.
+                normal_case = (
+                    len(key_label) == 1
+                    and key_label.isalpha()
+                    and shifted_value == key_label.upper()
+                )
+                if not normal_case:
+                    return shifted_value
+
         if len(key_label) == 1 and key_label.isalpha():
             uppercase_active = shift_active != self.host.input.caps_lock_active
             return key_label.upper() if uppercase_active else key_label.lower()
-
-        if shift_active and key_event in shifted_map:
-            return shifted_map[key_event]
 
         return key_label
 

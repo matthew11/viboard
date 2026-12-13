@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from collections import namedtuple
 
@@ -19,6 +20,7 @@ KEY_ATTRIBUTE_FIELDS = (
     "height",
     "shape",
     "altgr",
+    "altgr_shift",
     "alternatives",
 )
 
@@ -29,6 +31,7 @@ ALTERNATIVE_INCLUDE_GROUPS = (
     "altgr_shift",
     "rare_letters",
     "shift",
+    "hidden",
 )
 AUTO_ALTERNATIVE_SOURCES = ("altgr", "shifted")
 
@@ -61,6 +64,7 @@ def _fallback_layout_metadata(path):
         "language": language,
         "variant": variant,
         "path": path,
+        "generated": None,
     }
 
 
@@ -90,6 +94,7 @@ def _extract_layout_metadata(path):
         "language": layout.get("language", "en"),
         "variant": layout.get("variant", "default"),
         "path": path,
+        "generated": layout.get("generated"),
     }
 
 
@@ -167,6 +172,8 @@ def discover_language_metadata(user_layout_dir=USER_LAYOUT_DIR):
                 "system_codes": metadata.get("system_codes", []),
                 "default_portrait": metadata.get("default_portrait"),
                 "default_landscape": metadata.get("default_landscape"),
+                "xkb_layout": metadata.get("xkb_layout"),
+                "xkb_variant": metadata.get("xkb_variant"),
             }
 
     return metadata_by_language
@@ -179,6 +186,7 @@ def _flatten_key_attributes(keys):
     key_heights = {}
     key_shapes = {}
     altgr = {}
+    altgr_shift = {}
     alternatives = {}
     for key, attributes in keys.items():
         if "label" in attributes:
@@ -193,6 +201,8 @@ def _flatten_key_attributes(keys):
             key_shapes[key] = attributes["shape"]
         if "altgr" in attributes:
             altgr[key] = attributes["altgr"]
+        if "altgr_shift" in attributes:
+            altgr_shift[key] = attributes["altgr_shift"]
         if "alternatives" in attributes:
             alternatives[key] = tuple(attributes["alternatives"])
     return (
@@ -202,6 +212,7 @@ def _flatten_key_attributes(keys):
         key_heights,
         key_shapes,
         altgr,
+        altgr_shift,
         alternatives,
     )
 
@@ -212,6 +223,8 @@ def _default_row_setting(index):
         "label": f"Row {index + 1}",
         "hideable": False,
         "takeover_rows": (),
+        "gap_top": 0,
+        "gap_bottom": 0,
     }
 
 
@@ -263,6 +276,22 @@ def _normalize_row_settings(raw_settings, row_count):
             raise ValueError(
                 f"row_settings hideable for row {key} must be a boolean"
             )
+
+        for field in ("gap_top", "gap_bottom"):
+            value = attributes.get(field)
+            if value is None:
+                continue
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                raise ValueError(
+                    f"row_settings {field} for row {key} must be a "
+                    "non-negative finite number"
+                )
+            settings[index][field] = value
 
         takeover_rows = attributes.get("takeover_rows")
         if takeover_rows is not None:
@@ -377,6 +406,7 @@ def load_keyboard_layout(path):
         key_heights,
         key_shapes,
         altgr,
+        altgr_shift,
         alternatives,
     ) = _flatten_key_attributes(keys or {})
     return {
@@ -395,10 +425,18 @@ def load_keyboard_layout(path):
         "key_heights": key_heights,
         "key_shapes": key_shapes,
         "altgr": altgr,
+        "altgr_shift": altgr_shift,
         "alternatives": alternatives,
         "key_map": layout.get("key_map", {}),
+        "hidden_alternatives": {
+            host: tuple(hidden_keys)
+            for host, hidden_keys in layout.get(
+                "hidden_alternatives", {}
+            ).items()
+        },
         "alternative_include": tuple(layout.get("alternative_include", ())),
         "auto_alternatives": tuple(layout.get("auto_alternatives", ())),
+        "generated": layout.get("generated"),
     }
 
 
@@ -499,6 +537,13 @@ def validate_keyboard_layout(layout, path):
                 raise ValueError(
                     f"keys altgr for {key} must be a non-empty string"
                 )
+            altgr_shift = attributes.get("altgr_shift")
+            if altgr_shift is not None and (
+                not isinstance(altgr_shift, str) or not altgr_shift
+            ):
+                raise ValueError(
+                    f"keys altgr_shift for {key} must be a non-empty string"
+                )
             for field in ("width", "height"):
                 value = attributes.get(field)
                 if value is None:
@@ -526,6 +571,42 @@ def validate_keyboard_layout(layout, path):
                         raise ValueError(
                             f"keys alternatives for {key} must be non-empty strings"
                         )
+
+    hidden_alternatives = layout.get("hidden_alternatives")
+    if hidden_alternatives is not None:
+        if not isinstance(hidden_alternatives, dict):
+            raise ValueError("hidden_alternatives must be an object")
+        visible_keys = {
+            key for row in layout["rows"] for key in row
+        }
+        known_keys = set(keys or {}) | set(layout.get("key_map", {}))
+        for host, hidden in hidden_alternatives.items():
+            if not isinstance(host, str) or not host:
+                raise ValueError(
+                    "hidden_alternatives keys must be non-empty strings"
+                )
+            if host not in visible_keys:
+                raise ValueError(
+                    f"hidden_alternatives host is not a visible key: {host}"
+                )
+            if not isinstance(hidden, list) or not hidden:
+                raise ValueError(
+                    f"hidden_alternatives for {host} must be a non-empty list"
+                )
+            for hidden_key in hidden:
+                if not isinstance(hidden_key, str) or not hidden_key:
+                    raise ValueError(
+                        f"hidden_alternatives for {host} must contain "
+                        "non-empty strings"
+                    )
+                if hidden_key in visible_keys:
+                    raise ValueError(
+                        f"hidden_alternatives key is visible: {hidden_key}"
+                    )
+                if hidden_key not in known_keys:
+                    raise ValueError(
+                        f"hidden_alternatives key is unknown: {hidden_key}"
+                    )
 
 
 def get_layout_choices(layouts):
