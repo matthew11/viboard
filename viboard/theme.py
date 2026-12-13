@@ -7,6 +7,7 @@ from .constants import (
 )
 from .environment import DESKTOP_ENV
 from .gtk import GLib, Gtk
+from .header_layout import layout_for_mode, parse_header_layout
 
 
 from .context import ControllerBase
@@ -22,6 +23,7 @@ class ThemeController(ControllerBase):
         self.css_screen = None
         self._css_provider_registered = False
         self._opacity_css_pending = False
+        self._syncing_color_controls = False
 
     def remove_css_provider(self):
         if self._css_provider_registered and self.css_screen is not None:
@@ -665,6 +667,15 @@ class ThemeController(ControllerBase):
                 color: {menu_text};
             }}
 
+            menu.viboard-menu menuitem image {{
+                color: {menu_text};
+            }}
+
+            menu.viboard-menu menuitem:hover image,
+            menu.viboard-menu menuitem:selected image {{
+                color: {menu_hover_text};
+            }}
+
             menu.viboard-menu menuitem radio {{
                 min-width: 14px;
                 min-height: 14px;
@@ -776,7 +787,10 @@ class ThemeController(ControllerBase):
         css += f"""
             #viboard-main #layout-lock-button,
             #viboard-main #key-repeat-button,
-            #viboard-main #auto-visibility-button {{
+            #viboard-main #auto-visibility-button,
+            #viboard-main #dock-bottom-button,
+            #viboard-main #dock-top-button,
+            #viboard-main #close-keyboard-button {{
                 min-width: 20px;
                 min-height: 20px;
                 padding: 3px;
@@ -790,7 +804,9 @@ class ThemeController(ControllerBase):
 
             #viboard-main #layout-lock-button.checked,
             #viboard-main #key-repeat-button.checked,
-            #viboard-main #auto-visibility-button.checked {{
+            #viboard-main #auto-visibility-button.checked,
+            #viboard-main #dock-bottom-button.checked,
+            #viboard-main #dock-top-button.checked {{
                 border: {lock_key_border};
                 background-color: {lock_key_background};
                 background-image: {lock_key_image};
@@ -916,6 +932,31 @@ class ThemeController(ControllerBase):
             }}
         """
 
+        # The configured header height is a minimum.  GTK adds the bar's
+        # natural content height on top of it, which keeps the setting working
+        # when the header items become editable.
+        header_layout = layout_for_mode(
+            parse_header_layout(self.host.header_layout),
+            self.host.window_mode,
+        )
+        header_height = header_layout.get("height", 0)
+        if header_height:
+            header_height = int(header_height)
+            # GTK3 CSS has no aspect-ratio property.  Reuse the configured
+            # header height for the menu button width instead of hard-coding a
+            # second size.  The button has a 1px border on each side, so the
+            # border box becomes square when the content width is 2px smaller.
+            header_button_width = max(0, header_height - 2)
+            css += f"""
+            #viboard-main headerbar {{
+                min-height: {header_height}px;
+            }}
+
+            #viboard-main #headbar-button {{
+                min-width: {header_button_width}px;
+            }}
+            """
+
         try:
             self.css_provider.load_from_data(css.encode("utf-8"))
         except GLib.GError as exc:
@@ -945,25 +986,47 @@ class ThemeController(ControllerBase):
         return False
 
     def change_color(self, widget):
-        selected_label = self.host.settings_ui.color_combobox.get_active_text()
-        selected_color = self.host.color_map.get(selected_label)
-        if selected_color is not None:
-            if selected_color == ONBOARD_BACKGROUND_PRESET:
-                self.host.style_variant = "onboard"
-            elif (
-                isinstance(selected_color, tuple)
-                and len(selected_color) == 2
-                and selected_color[0] == ENHANCED_BACKGROUND_PRESET
-            ):
-                self.host.style_variant = "enhanced"
-                self.host.bg_color = selected_color[1]
-        self.apply_css()
+        if self._syncing_color_controls:
+            return
+        self.set_color_by_label(widget.get_active_text())
 
-    def get_color_active_index(self):
-        active_label = None
+    def set_color_by_label(self, selected_label):
+        selected_color = self.host.color_map.get(selected_label)
+        if selected_color is None:
+            return
+        if selected_color == ONBOARD_BACKGROUND_PRESET:
+            self.host.style_variant = "onboard"
+        elif (
+            isinstance(selected_color, tuple)
+            and len(selected_color) == 2
+            and selected_color[0] == ENHANCED_BACKGROUND_PRESET
+        ):
+            self.host.style_variant = "enhanced"
+            self.host.bg_color = selected_color[1]
+        self.apply_css()
+        self.sync_color_controls()
+        self.host.settings_io.save_settings()
+
+    def sync_color_controls(self):
+        self._syncing_color_controls = True
+        try:
+            combo = self.host.settings_ui.color_combobox
+            if combo is not None:
+                index = self.get_color_active_index()
+                if combo.get_active() != index:
+                    combo.set_active(index)
+            refresh = getattr(
+                self.host.header_ui, "refresh_theme_selector", None
+            )
+            if refresh is not None:
+                refresh()
+        finally:
+            self._syncing_color_controls = False
+
+    def get_color_active_label(self):
         if self.host.style_variant == "onboard":
-            active_label = "Onboard Droid Theme"
-        elif self.host.style_variant == "enhanced":
+            return "Onboard Droid Theme"
+        if self.host.style_variant == "enhanced":
             for label, color in COLOR_CHOICES:
                 if (
                     isinstance(color, tuple)
@@ -971,9 +1034,20 @@ class ThemeController(ControllerBase):
                     and color[0] == ENHANCED_BACKGROUND_PRESET
                     and color[1] == self.host.bg_color
                 ):
-                    active_label = label
-                    break
+                    return label
+        return None
 
+    def get_color_short_label(self, label=None):
+        if label is None:
+            label = self.get_color_active_label()
+        if label is None:
+            return "Theme"
+        if label == "Onboard Droid Theme":
+            return "Onboard"
+        return label
+
+    def get_color_active_index(self):
+        active_label = self.get_color_active_label()
         if active_label is None:
             return -1
         for index, (label, _color) in enumerate(COLOR_CHOICES):

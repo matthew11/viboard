@@ -9,6 +9,55 @@ APP_ICON_NAME = BASE_APP_ID
 APP_ICON_FILE = f"{BASE_APP_ID}.svg"
 VERSION = "0.1.0"
 
+MENU_ICON_SHOW = "window-restore-symbolic"
+MENU_ICON_HIDE = "window-minimize-symbolic"
+MENU_ICON_SETTINGS = "preferences-system-symbolic"
+MENU_ICON_KEYBOARD_LAYOUT = "input-keyboard-symbolic"
+MENU_ICON_ABOUT = "help-about-symbolic"
+MENU_ICON_QUIT = "application-exit-symbolic"
+MENU_ICON_HOMEPAGE = "applications-internet-symbolic"
+MENU_ICON_REPORT_BUGS = "emblem-important-symbolic"
+MENU_ICON_START_MINIMIZED = "window-minimize-symbolic"
+
+MENU_ICON_SHOW_FALLBACKS = (
+    MENU_ICON_SHOW,
+    "view-visible-symbolic",
+    "view-reveal-symbolic",
+)
+MENU_ICON_HIDE_FALLBACKS = (
+    MENU_ICON_HIDE,
+    "view-conceal-symbolic",
+    "view-hidden-symbolic",
+)
+MENU_ICON_SETTINGS_FALLBACKS = (
+    MENU_ICON_SETTINGS,
+    "emblem-system-symbolic",
+)
+MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS = (
+    MENU_ICON_KEYBOARD_LAYOUT,
+    "preferences-desktop-keyboard-symbolic",
+)
+MENU_ICON_ABOUT_FALLBACKS = (
+    MENU_ICON_ABOUT,
+    "help-browser-symbolic",
+)
+MENU_ICON_QUIT_FALLBACKS = (
+    MENU_ICON_QUIT,
+    "system-shutdown-symbolic",
+    "window-close-symbolic",
+)
+MENU_ICON_HOMEPAGE_FALLBACKS = (
+    MENU_ICON_HOMEPAGE,
+    "web-browser-symbolic",
+    "network-workgroup-symbolic",
+)
+MENU_ICON_REPORT_BUGS_FALLBACKS = (
+    MENU_ICON_REPORT_BUGS,
+    "dialog-warning-symbolic",
+    "messagebox_warning-symbolic",
+    "dialog-warning",
+)
+
 MODIFIER_KEYS = (
     "Shift_L",
     "Shift_R",

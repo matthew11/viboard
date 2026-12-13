@@ -43,7 +43,7 @@ Implementation notes for gesture typing are documented in [GESTURE_TYPING.md](./
 
 ## Project status
 
-Viboard is an early independent fork. It does not have a public repository, homepage, release downloads, or an issue tracker yet. The **Homepage** and **Report bugs** menu items currently show a TODO dialog instead of sending users to the original vboard project. These links will be added once the Viboard repository is published.
+Viboard is an early independent fork. It does not have a public repository, homepage, release downloads, or an issue tracker yet. The **Homepage** and **Report bugs** buttons in the About window currently show a TODO dialog instead of sending users to the original vboard project. These links will be added once the Viboard repository is published.
 
 The project uses its own `0.x` semantic versioning scheme, starting at `0.1.0`.
 
@@ -192,18 +192,20 @@ When launched, viboard presents a compact keyboard with a minimal interface. The
 - **Right-click a key** - Send Shift + that key once
 - **Tray icon click** - Hide or show viboard
 - **Tray icon right-click** - Open tray controls when the tray backend supports a separate context menu
+- **Tray and header menus** - Use symbolic icons when the desktop icon theme provides them
 
 ## Settings
 
-The Settings dialog is organized into five tabs:
+The Settings dialog is organized into six tabs:
 
 - **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
 - **Appearance** – background theme, opacity, Alt Gr values and shifted values
+- **Header** – per-mode minimum height and the floating/docked header item editor
 - **System** – KDE window rules
 
-The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in the tray menu.
+The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in **Settings → Layout**.
 
 The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is stored per layout in `settings.json`, under the language's `layout_states` entry.
 
@@ -253,7 +255,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
 }
 ```
 
-- **`settings`** stores the global and window settings: background color, theme style, text prediction, gesture typing, key repeat, modifier gestures, Alt Gr/shifted display, tray icon, start minimized, language, opacity and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the structured header layout (`header_layout`).
+- **`settings`** stores the global and window settings: background color, theme style, text prediction, gesture typing, key repeat, modifier gestures, Alt Gr/shifted display, tray icon, start minimized, language, opacity and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the structured per-mode header layout and its minimum height (`header_layout`).
 - **`languages`** groups everything tied to a language.
   - **`layout_preferences`** stores the portrait and landscape layout choices.
   - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
@@ -273,6 +275,63 @@ In floating mode the installed KWin window rule remembers the window position, s
   - **Last used display** restores the monitor where the panel was last placed.
 
 The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell; on GNOME the window falls back to floating mode. GNOME support is planned through a Shell extension backend.
+
+### Header layout
+
+Floating mode and docked mode have independent header configurations, so the two modes can show different controls and use different heights. The configuration lives under `settings.header_layout`:
+
+```json
+"header_layout": {
+  "version": 1,
+  "modes": {
+    "floating": {
+      "enabled": true,
+      "show_close": true,
+      "height": 48,
+      "left": ["layout_lock", "key_repeat", "auto_visibility", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    },
+    "docked": {
+      "enabled": true,
+      "show_close": true,
+      "height": 48,
+      "left": ["layout_lock", "key_repeat", "auto_visibility", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    }
+  }
+}
+```
+
+`height` is a minimum height in pixels. It accepts values between 16 and 400, defaults to 48, and is stored separately for the two modes. The bar is never shorter than the configured value; GTK grows it further when its controls need more room. Removing header items lowers the natural content height, which lets the configured minimum take effect. The header height setting does not use `0`; set `enabled` to `false` to hide the header for a mode.
+
+The menu button follows the header bar's actual height, so it stays a square, touch-friendly target in both modes even when the content makes the bar taller than the configured minimum.
+
+**Settings → Header** has two pages, **Floating** and **Docked**, each with its own minimum height. The page matching the active window mode opens first. Both values are always editable, including while the other mode is active, and are applied when that mode is shown.
+
+The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, close, opacity slider, menu, separator and spacer. Stateful controls can appear only once per mode; **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
+
+**Dock to bottom** and **Dock to top** are optional toggle buttons and are not part of the default header. Adding one and clicking it docks the keyboard to that screen edge; clicking the active toggle again returns to floating mode. Clicking the other toggle moves the panel to the opposite edge. The active dock toggle is shown in the checked header-button style.
+
+The optional **Theme selector** shows the current theme name (for example **Onboard** or **Black**) and opens a radio menu with every available theme preset. It is not part of the default header. Selecting a theme applies it immediately, updates the **Settings → Appearance** theme combo and is stored in `settings.json`.
+
+The built-in window close button is a `Gtk.HeaderBar` window control: it cannot be moved into the left/right item lists, but it can be hidden per mode with the **Show close button** checkbox above the editors. Hiding it also frees the theme-dependent window-control slot in the header. The registry also provides an optional **Close** widget, which is not part of the default header: it can be placed on either side, reordered like any other item, and calls the same window-close behaviour. Use it together with the checkbox if you want to move the close action into the editable header layout.
+
+Selecting an item in either list opens its configurable values in the **Options** panel below the two lists. Options are stored per item in the `options` object, and only values different from the default are written:
+
+```json
+"right": [
+  {"id": "opacity", "options": {"width": 160, "show_icon": false}},
+  {"id": "menu"}
+],
+"left": [
+  {"id": "spacer", "options": {"width": 40}},
+  "layout_lock"
+]
+```
+
+The **opacity slider** has a `width` option in pixels (0–400, step 10). `0` or a missing value keeps the automatic behaviour and fills the available space; a positive value gives the slider a fixed width. Its `show_icon` option is a boolean (default `true`); set it to `false` to hide the opacity symbol next to the slider. The **spacer** has the same `width` option: `0` expands to fill the available space, a positive value creates a fixed-width spacer.
 
 ### Migrating from vboard
 
@@ -476,7 +535,7 @@ The header has a pin button next to the layout selector. When it is enabled the 
 
 The header also has an **Automatic visibility** button next to the pin and repeat buttons. It is the master switch for following text input focus: when checked, Viboard can show and hide itself automatically; when unchecked, all focus reports are ignored and the two options in **Settings → General → Automatic visibility** are disabled. The setting is stored as `auto_visibility_enabled`.
 
-The same toggle is available in the tray menu and in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.json`:
+The same toggle is available in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.json`:
 
 ```json
 "settings": {
@@ -497,7 +556,7 @@ When key repeat is switched off the priority is kept but has no effect: keys wit
 
 When the alternatives popup opens, keep holding and drag onto a character to select it; releasing emits the selected character. If no character is selected, the key's normal character is emitted. Moving the pointer past the gesture threshold before the hold delay starts gesture typing instead of opening the popup. Once key repeat has started, movement no longer switches to gesture typing, which avoids emitting the same word twice.
 
-The repeat state is also available in the tray menu and the native menu as **Key Repeat**, and the values are stored in `~/.config/viboard/settings.json`:
+The repeat state is configured in **Settings → Typing** as **Enable Key Repeat**, and the values are stored in `~/.config/viboard/settings.json`:
 
 ```json
 "settings": {

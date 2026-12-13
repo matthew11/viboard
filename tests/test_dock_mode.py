@@ -2,6 +2,19 @@
 
 from helpers import pump
 
+from viboard.panel import (
+    WINDOW_MODE_DOCK_BOTTOM,
+    WINDOW_MODE_DOCK_TOP,
+    WINDOW_MODE_FLOATING,
+)
+
+
+class FakeEvent:
+    def __init__(self, button=1, x=5, y=5):
+        self.button = button
+        self.x = x
+        self.y = y
+
 
 DOCK_CONFIG = """\
 [DEFAULT]
@@ -270,6 +283,100 @@ def test_settings_dock_height_is_always_sensitive(make_keyboard):
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
+
+
+class FakeApplication:
+    def __init__(self):
+        self.rebuilds = 0
+
+    def rebuild_normal_window(self):
+        self.rebuilds += 1
+
+
+def test_header_dock_buttons_toggle_modes(keyboard, monkeypatch):
+    application = FakeApplication()
+    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    header_ui = keyboard.header_ui
+
+    assert keyboard.window_mode == WINDOW_MODE_FLOATING
+
+    header_ui.toggle_dock_mode(WINDOW_MODE_DOCK_BOTTOM)
+    pump()
+    assert keyboard.window_mode == WINDOW_MODE_DOCK_BOTTOM
+    assert application.rebuilds == 1
+    assert (
+        keyboard.config["settings"]["window_mode"]
+        == WINDOW_MODE_DOCK_BOTTOM
+    )
+
+    # Toggling the active dock mode returns to floating.
+    header_ui.toggle_dock_mode(WINDOW_MODE_DOCK_BOTTOM)
+    pump()
+    assert keyboard.window_mode == WINDOW_MODE_FLOATING
+    assert application.rebuilds == 2
+
+    header_ui.toggle_dock_mode(WINDOW_MODE_DOCK_TOP)
+    pump()
+    assert keyboard.window_mode == WINDOW_MODE_DOCK_TOP
+    assert application.rebuilds == 3
+
+    # The two toggles switch directly between the two dock edges.
+    header_ui.toggle_dock_mode(WINDOW_MODE_DOCK_BOTTOM)
+    pump()
+    assert keyboard.window_mode == WINDOW_MODE_DOCK_BOTTOM
+    assert application.rebuilds == 4
+
+
+def test_header_dock_button_click_toggles(keyboard, monkeypatch):
+    application = FakeApplication()
+    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    header_ui = keyboard.header_ui
+    button = header_ui.dock_bottom_button
+
+    header_ui.on_dock_button_press_event(
+        button, FakeEvent(), WINDOW_MODE_DOCK_BOTTOM
+    )
+    header_ui.on_dock_button_release_event(
+        button, FakeEvent(), WINDOW_MODE_DOCK_BOTTOM
+    )
+    pump()
+
+    assert keyboard.window_mode == WINDOW_MODE_DOCK_BOTTOM
+    assert application.rebuilds == 1
+
+
+def test_header_dock_button_appearance_reflects_mode(keyboard):
+    header_ui = keyboard.header_ui
+
+    def is_checked(button):
+        return "checked" in button.get_style_context().list_classes()
+
+    keyboard.window_mode = WINDOW_MODE_FLOATING
+    header_ui.update_dock_button_appearance()
+    assert is_checked(header_ui.dock_bottom_button) is False
+    assert is_checked(header_ui.dock_top_button) is False
+
+    keyboard.window_mode = WINDOW_MODE_DOCK_BOTTOM
+    header_ui.update_dock_button_appearance()
+    assert is_checked(header_ui.dock_bottom_button) is True
+    assert is_checked(header_ui.dock_top_button) is False
+
+    keyboard.window_mode = WINDOW_MODE_DOCK_TOP
+    header_ui.update_dock_button_appearance()
+    assert is_checked(header_ui.dock_bottom_button) is False
+    assert is_checked(header_ui.dock_top_button) is True
+
+
+def test_dock_buttons_can_be_added_to_the_header(keyboard):
+    header_ui = keyboard.header_ui
+    assert header_ui.add_header_item(
+        "floating", "left", "dock_bottom"
+    )
+    assert header_ui.dock_bottom_button.get_parent() is header_ui.header
+    assert (
+        header_ui.header.get_children().count(header_ui.dock_bottom_button)
+        == 1
+    )
 
 
 def test_mode_change_requests_window_rebuild(make_keyboard, monkeypatch):

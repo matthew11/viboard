@@ -6,8 +6,17 @@ only used by the tray integration.
 
 import os
 
-from .constants import APP_DISPLAY_NAME
+from .constants import (
+    APP_DISPLAY_NAME,
+    MENU_ICON_ABOUT_FALLBACKS,
+    MENU_ICON_HIDE_FALLBACKS,
+    MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS,
+    MENU_ICON_QUIT_FALLBACKS,
+    MENU_ICON_SETTINGS_FALLBACKS,
+    MENU_ICON_SHOW_FALLBACKS,
+)
 from .gtk import Gio, GLib
+from .widgets import resolve_menu_icon_name
 
 
 STATUS_NOTIFIER_ITEM_XML = """
@@ -374,31 +383,25 @@ class StatusNotifierTrayIcon:
         return property_values.get(property_name)
 
     def menu_rows(self):
+        visible = self.window.get_visible()
+        show_icon = resolve_menu_icon_name(
+            MENU_ICON_HIDE_FALLBACKS if visible else MENU_ICON_SHOW_FALLBACKS
+        )
         rows = [
-            (1, {"label": "Hide" if self.window.get_visible() else "Show"}),
             (
-                2,
+                1,
                 {
-                    "label": "Text Prediction",
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.suggestions_ui.text_prediction_enabled),
-                },
-            ),
-            (13, {"label": "Settings"}),
-            (
-                12,
-                {
-                    "label": "Lock Layout",
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.layout_lock),
+                    "label": "Hide" if visible else "Show",
+                    "icon-name": show_icon,
                 },
             ),
             (
-                14,
+                13,
                 {
-                    "label": "Key Repeat",
-                    "toggle-type": "checkmark",
-                    "toggle-state": int(self.window.key_repeat_enabled),
+                    "label": "Settings",
+                    "icon-name": resolve_menu_icon_name(
+                        MENU_ICON_SETTINGS_FALLBACKS
+                    ),
                 },
             ),
             (
@@ -410,16 +413,33 @@ class StatusNotifierTrayIcon:
                 {
                     "label": "Keyboard Layout",
                     "children-display": "submenu",
+                    "icon-name": resolve_menu_icon_name(
+                        MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS
+                    ),
                 },
             ),
             (
                 self.MENU_SECOND_SEPARATOR_ID,
                 {"type": "separator", "enabled": False},
             ),
-            (8, {"label": "About"}),
-            (11, {"label": "Homepage"}),
-            (10, {"label": "Report bugs"}),
-            (9, {"label": "Quit"}),
+            (
+                8,
+                {
+                    "label": "About",
+                    "icon-name": resolve_menu_icon_name(
+                        MENU_ICON_ABOUT_FALLBACKS
+                    ),
+                },
+            ),
+            (
+                9,
+                {
+                    "label": "Quit",
+                    "icon-name": resolve_menu_icon_name(
+                        MENU_ICON_QUIT_FALLBACKS
+                    ),
+                },
+            ),
         ]
         return rows
 
@@ -499,20 +519,9 @@ class StatusNotifierTrayIcon:
 
         actions = {
             1: lambda: self.window.tray.on_tray_activate(None),
-            2: lambda: self.window.suggestions_ui.set_text_prediction_enabled(
-                not self.window.suggestions_ui.text_prediction_enabled
-            ),
             8: lambda: self.window.tray.on_tray_about(None),
             9: lambda: self.window.tray.on_tray_quit(None),
-            10: lambda: self.window.tray.on_report_bugs(None),
-            11: lambda: self.window.tray.on_tray_homepage(None),
-            12: lambda: self.window.header_ui.set_layout_lock(
-                not self.window.layout_lock
-            ),
             13: lambda: self.window.settings_ui.open_settings_dialog(None),
-            14: lambda: self.window.header_ui.set_key_repeat_enabled(
-                not self.window.key_repeat_enabled
-            ),
         }
         if item_id in actions:
             GLib.idle_add(actions[item_id])

@@ -1,6 +1,14 @@
 """Tests for the tray menu structure and the dbusmenu replies."""
 
 from viboard import window
+from viboard.constants import (
+    MENU_ICON_ABOUT_FALLBACKS,
+    MENU_ICON_HIDE_FALLBACKS,
+    MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS,
+    MENU_ICON_QUIT_FALLBACKS,
+    MENU_ICON_SETTINGS_FALLBACKS,
+    MENU_ICON_SHOW_FALLBACKS,
+)
 from viboard.gtk import Gtk
 
 from helpers import pump
@@ -16,6 +24,14 @@ def gtk_menu_labels(menu):
     return labels
 
 
+def menu_item_icon_name(item):
+    image = item.get_image()
+    if image is None:
+        return None
+    icon_name = image.get_icon_name()
+    return icon_name.icon_name if icon_name is not None else None
+
+
 def make_notifier(keyboard):
     notifier = window.StatusNotifierTrayIcon.__new__(window.StatusNotifierTrayIcon)
     notifier.window = keyboard
@@ -28,11 +44,32 @@ def test_gtk_menu_structure(keyboard):
     labels = gtk_menu_labels(menu)
 
     assert "Settings" in labels
-    assert "Lock Layout" in labels
-    assert "Key Repeat" in labels
+    assert "Start Minimized" in labels
     assert "Keyboard Layout" in labels
+    assert "About" in labels
+    assert "Quit" in labels
+    assert "Text Prediction" not in labels
+    assert "Lock Layout" not in labels
+    assert "Key Repeat" not in labels
+    assert "Homepage" not in labels
+    assert "Report bugs" not in labels
     assert not any(label and "Touch Typing" in label for label in labels)
     assert not any(label and "Visual Feedback" in label for label in labels)
+
+    items = {
+        child.get_label(): child
+        for child in menu.get_children()
+        if isinstance(child, Gtk.MenuItem)
+    }
+    for label, icon_names in (
+        ("Settings", MENU_ICON_SETTINGS_FALLBACKS),
+        ("Keyboard Layout", MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS),
+        ("About", MENU_ICON_ABOUT_FALLBACKS),
+        ("Quit", MENU_ICON_QUIT_FALLBACKS),
+    ):
+        assert isinstance(items[label], Gtk.ImageMenuItem)
+        assert menu_item_icon_name(items[label]) in icon_names
+    assert menu_item_icon_name(items["Hide"]) in MENU_ICON_HIDE_FALLBACKS
 
 
 def test_gtk_menu_layout_submenu_is_language_filtered(keyboard):
@@ -57,10 +94,39 @@ def test_native_menu_rows(keyboard):
     rows = {item_id: props for item_id, props in notifier.menu_rows()}
 
     assert rows[13]["label"] == "Settings"
-    assert rows[12]["label"] == "Lock Layout"
-    assert rows[14]["label"] == "Key Repeat"
+    assert rows[8]["label"] == "About"
+    assert rows[9]["label"] == "Quit"
+    assert rows[13]["icon-name"] in MENU_ICON_SETTINGS_FALLBACKS
+    assert rows[8]["icon-name"] in MENU_ICON_ABOUT_FALLBACKS
+    assert rows[9]["icon-name"] in MENU_ICON_QUIT_FALLBACKS
+    assert rows[notifier.MENU_LAYOUT_ID]["icon-name"] in (
+        MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS
+    )
+    assert rows[1]["icon-name"] in (
+        MENU_ICON_SHOW_FALLBACKS + MENU_ICON_HIDE_FALLBACKS
+    )
+    assert 2 not in rows
+    assert 10 not in rows
+    assert 11 not in rows
+    assert 12 not in rows
+    assert 14 not in rows
     assert 3 not in rows
     assert 4 not in rows
+
+
+def test_tray_toggle_icon_follows_visibility(keyboard, monkeypatch):
+    keyboard.tray.build_tray_menu()
+    item = keyboard.tray.tray_toggle_item
+
+    monkeypatch.setattr(keyboard, "get_visible", lambda: True)
+    keyboard.tray.update_tray_menu()
+    assert item.get_label() == "Hide"
+    assert menu_item_icon_name(item) in MENU_ICON_HIDE_FALLBACKS
+
+    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
+    keyboard.tray.update_tray_menu()
+    assert item.get_label() == "Show"
+    assert menu_item_icon_name(item) in MENU_ICON_SHOW_FALLBACKS
 
 
 def test_get_layout_honours_parent_id(keyboard):
@@ -83,16 +149,53 @@ def test_get_layout_honours_parent_id(keyboard):
     assert submenu_props["children-display"].unpack() == "submenu"
 
 
-def test_toggle_state_updates_include_layout_and_lock(keyboard):
+def test_toggle_state_updates_include_layout_items(keyboard):
     notifier = make_notifier(keyboard)
     updates = {item_id: state for item_id, state in notifier.get_toggle_state_updates()}
-    assert 12 in updates
-    assert 14 in updates
+    assert 12 not in updates
+    assert 14 not in updates
     layout_ids = [
         notifier.layout_item_id(index)
         for index in range(len(keyboard.tray.get_tray_layout_choices()))
     ]
     assert set(layout_ids) <= set(updates)
+
+
+def test_removed_tray_toggle_events_do_nothing(keyboard):
+    notifier = make_notifier(keyboard)
+    before = (
+        keyboard.suggestions_ui.text_prediction_enabled,
+        keyboard.layout_lock,
+        keyboard.key_repeat_enabled,
+    )
+
+    for item_id in (2, 12, 14):
+        notifier.handle_menu_event(item_id, "clicked")
+    pump()
+
+    assert (
+        keyboard.suggestions_ui.text_prediction_enabled,
+        keyboard.layout_lock,
+        keyboard.key_repeat_enabled,
+    ) == before
+
+
+def test_about_dialog_exposes_homepage_and_report_bugs(keyboard):
+    dialog = keyboard.tray.create_about_dialog()
+
+    homepage = dialog.get_widget_for_response(
+        keyboard.tray.ABOUT_HOMEPAGE_RESPONSE
+    )
+    report_bugs = dialog.get_widget_for_response(
+        keyboard.tray.ABOUT_REPORT_BUGS_RESPONSE
+    )
+
+    assert isinstance(homepage, Gtk.Button)
+    assert homepage.get_label() == "Homepage"
+    assert isinstance(report_bugs, Gtk.Button)
+    assert report_bugs.get_label() == "Report bugs"
+
+    dialog.destroy()
 
 
 def test_settings_event_opens_dialog(keyboard, monkeypatch):
@@ -106,16 +209,6 @@ def test_settings_event_opens_dialog(keyboard, monkeypatch):
     pump()
 
     assert opened == [True]
-
-
-def test_key_repeat_event_toggles_state(keyboard):
-    notifier = make_notifier(keyboard)
-    assert keyboard.key_repeat_enabled is True
-
-    notifier.handle_menu_event(14, "clicked")
-    pump()
-
-    assert keyboard.key_repeat_enabled is False
 
 
 def test_close_hides_without_tray_icon(keyboard, monkeypatch):

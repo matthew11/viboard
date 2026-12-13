@@ -7,6 +7,12 @@ from .constants import (
     APP_ICON_FILE,
     APP_ICON_NAME,
     APP_ID,
+    MENU_ICON_ABOUT_FALLBACKS,
+    MENU_ICON_HIDE_FALLBACKS,
+    MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS,
+    MENU_ICON_QUIT_FALLBACKS,
+    MENU_ICON_SETTINGS_FALLBACKS,
+    MENU_ICON_SHOW_FALLBACKS,
     VERSION,
 )
 from .environment import is_kde_environment
@@ -20,6 +26,7 @@ from .gtk import (
     Gtk,
 )
 from .tray_icon import StatusNotifierTrayIcon
+from .widgets import create_image_menu_item, set_menu_item_icon
 
 
 from .context import ControllerBase
@@ -28,15 +35,15 @@ from .context import ControllerBase
 class TrayController(ControllerBase):
     """Tray icon, menu and visibility behavior."""
 
+    ABOUT_HOMEPAGE_RESPONSE = 100
+    ABOUT_REPORT_BUGS_RESPONSE = 101
+
     def __init__(self, host):
         super().__init__(host)
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
-        self.tray_prediction_item = None
         self.tray_start_minimized_item = None
-        self.tray_lock_item = None
-        self.tray_key_repeat_item = None
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
@@ -146,10 +153,7 @@ class TrayController(ControllerBase):
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
-        self.tray_prediction_item = None
         self.tray_start_minimized_item = None
-        self.tray_lock_item = None
-        self.tray_key_repeat_item = None
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
@@ -158,16 +162,16 @@ class TrayController(ControllerBase):
 
     def build_tray_menu(self):
         tray_menu = Gtk.Menu()
-        self.tray_toggle_item = Gtk.MenuItem(label="Hide")
-        self.tray_toggle_item.connect("activate", self.on_tray_toggle)
+        self.tray_toggle_item = create_image_menu_item(
+            "Hide", MENU_ICON_HIDE_FALLBACKS, self.on_tray_toggle
+        )
         tray_menu.append(self.tray_toggle_item)
 
-        self.tray_prediction_item = Gtk.CheckMenuItem(label="Text Prediction")
-        self.tray_prediction_item.connect("toggled", self.on_tray_prediction_toggled)
-        tray_menu.append(self.tray_prediction_item)
-
-        settings_item = Gtk.MenuItem(label="Settings")
-        settings_item.connect("activate", self.host.settings_ui.open_settings_dialog)
+        settings_item = create_image_menu_item(
+            "Settings",
+            MENU_ICON_SETTINGS_FALLBACKS,
+            self.host.settings_ui.open_settings_dialog,
+        )
         tray_menu.append(settings_item)
 
         self.tray_start_minimized_item = Gtk.CheckMenuItem(label="Start Minimized")
@@ -176,19 +180,11 @@ class TrayController(ControllerBase):
         )
         tray_menu.append(self.tray_start_minimized_item)
 
-        self.tray_lock_item = Gtk.CheckMenuItem(label="Lock Layout")
-        self.tray_lock_item.connect("toggled", self.on_tray_lock_toggled)
-        tray_menu.append(self.tray_lock_item)
-
-        self.tray_key_repeat_item = Gtk.CheckMenuItem(label="Key Repeat")
-        self.tray_key_repeat_item.connect(
-            "toggled", self.on_tray_key_repeat_toggled
-        )
-        tray_menu.append(self.tray_key_repeat_item)
-
         tray_menu.append(Gtk.SeparatorMenuItem())
 
-        layout_item = Gtk.MenuItem(label="Keyboard Layout")
+        layout_item = create_image_menu_item(
+            "Keyboard Layout", MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS
+        )
         layout_menu = Gtk.Menu()
         layout_item.set_submenu(layout_menu)
         self.tray_layout_item = layout_item
@@ -198,20 +194,14 @@ class TrayController(ControllerBase):
 
         tray_menu.append(Gtk.SeparatorMenuItem())
 
-        about_item = Gtk.MenuItem(label="About")
-        about_item.connect("activate", self.on_tray_about)
+        about_item = create_image_menu_item(
+            "About", MENU_ICON_ABOUT_FALLBACKS, self.on_tray_about
+        )
         tray_menu.append(about_item)
 
-        homepage_item = Gtk.MenuItem(label="Homepage")
-        homepage_item.connect("activate", self.on_tray_homepage)
-        tray_menu.append(homepage_item)
-
-        report_bugs_item = Gtk.MenuItem(label="Report bugs")
-        report_bugs_item.connect("activate", self.on_report_bugs)
-        tray_menu.append(report_bugs_item)
-
-        quit_item = Gtk.MenuItem(label="Quit")
-        quit_item.connect("activate", self.on_tray_quit)
+        quit_item = create_image_menu_item(
+            "Quit", MENU_ICON_QUIT_FALLBACKS, self.on_tray_quit
+        )
         tray_menu.append(quit_item)
 
         tray_menu.show_all()
@@ -225,6 +215,10 @@ class TrayController(ControllerBase):
             return
 
         self.tray_toggle_item.set_label("Hide" if self.host.get_visible() else "Show")
+        set_menu_item_icon(
+            self.tray_toggle_item,
+            MENU_ICON_HIDE_FALLBACKS if self.host.get_visible() else MENU_ICON_SHOW_FALLBACKS,
+        )
         if hasattr(self.tray_icon, "emit_menu_updated"):
             self.tray_icon.emit_menu_updated()
 
@@ -278,21 +272,9 @@ class TrayController(ControllerBase):
     def on_tray_toggle(self, widget):
         self.on_tray_activate(None)
 
-    def on_tray_prediction_toggled(self, widget):
-        if not self._syncing_tray_items:
-            self.host.suggestions_ui.set_text_prediction_enabled(widget.get_active())
-
     def on_tray_start_minimized_toggled(self, widget):
         if not self._syncing_tray_items:
             self.host.set_start_minimized(widget.get_active())
-
-    def on_tray_lock_toggled(self, widget):
-        if not self._syncing_tray_items:
-            self.host.header_ui.set_layout_lock(widget.get_active())
-
-    def on_tray_key_repeat_toggled(self, widget):
-        if not self._syncing_tray_items:
-            self.host.header_ui.set_key_repeat_enabled(widget.get_active())
 
     def on_tray_layout_toggled(self, widget, layout_key):
         if not self._syncing_tray_items and widget.get_active():
@@ -342,14 +324,8 @@ class TrayController(ControllerBase):
     def sync_tray_items(self):
         self._syncing_tray_items = True
         try:
-            if self.tray_prediction_item is not None:
-                self.tray_prediction_item.set_active(self.host.suggestions_ui.text_prediction_enabled)
             if self.tray_start_minimized_item is not None:
                 self.tray_start_minimized_item.set_active(self.host.start_minimized)
-            if self.tray_lock_item is not None:
-                self.tray_lock_item.set_active(self.host.layout_lock)
-            if self.tray_key_repeat_item is not None:
-                self.tray_key_repeat_item.set_active(self.host.key_repeat_enabled)
             for layout_key, item in self.tray_layout_items.items():
                 item.set_active(layout_key == self.host.layouts.keyboard_layout)
         finally:
@@ -363,7 +339,7 @@ class TrayController(ControllerBase):
             self.host.layouts.keyboard_layout_choices
         )
 
-    def on_tray_about(self, widget):
+    def create_about_dialog(self):
         about_dialog = Gtk.AboutDialog()
         about_dialog.set_modal(True)
         about_dialog.set_program_name(APP_DISPLAY_NAME)
@@ -390,12 +366,33 @@ class TrayController(ControllerBase):
         about_dialog.set_license_type(Gtk.License.GPL_3_0)
         about_dialog.set_wrap_license(True)
         about_dialog.set_logo_icon_name(self.get_app_icon_name())
-        about_dialog.run()
+        about_dialog.add_button(
+            "Homepage", self.ABOUT_HOMEPAGE_RESPONSE
+        )
+        about_dialog.add_button(
+            "Report bugs", self.ABOUT_REPORT_BUGS_RESPONSE
+        )
+        return about_dialog
+
+    def on_tray_about(self, widget):
+        about_dialog = self.create_about_dialog()
+        while True:
+            response = about_dialog.run()
+            if response == self.ABOUT_HOMEPAGE_RESPONSE:
+                self.on_tray_homepage(parent=about_dialog)
+            elif response == self.ABOUT_REPORT_BUGS_RESPONSE:
+                self.on_report_bugs(parent=about_dialog)
+            else:
+                break
         about_dialog.destroy()
 
-    def show_todo_dialog(self, title, message):
+    def show_todo_dialog(self, title, message, parent=None):
         dialog = Gtk.MessageDialog(
-            transient_for=self.host.settings_ui.dialog_parent(),
+            transient_for=(
+                parent
+                if parent is not None
+                else self.host.settings_ui.dialog_parent()
+            ),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
@@ -405,18 +402,20 @@ class TrayController(ControllerBase):
         dialog.run()
         dialog.destroy()
 
-    def on_tray_homepage(self, widget=None):
+    def on_tray_homepage(self, widget=None, parent=None):
         self.show_todo_dialog(
             "Homepage is not available yet",
             "Viboard does not have a public repository or homepage yet. "
             "This will be added once the project is published.",
+            parent=parent,
         )
 
-    def on_report_bugs(self, widget=None):
+    def on_report_bugs(self, widget=None, parent=None):
         self.show_todo_dialog(
             "Bug reporting is not available yet",
             "Viboard does not have a public issue tracker yet. "
             "This will be added once the project is published.",
+            parent=parent,
         )
 
     def on_tray_quit(self, widget):

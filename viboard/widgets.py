@@ -3,6 +3,42 @@
 from .gtk import GLib, Gtk, Pango
 
 
+def resolve_menu_icon_name(icon_name):
+    """Return the first icon name available in the current icon theme."""
+    if isinstance(icon_name, str):
+        candidates = (icon_name,)
+    else:
+        candidates = tuple(name for name in icon_name if name)
+    if not candidates:
+        return None
+    theme = Gtk.IconTheme.get_default()
+    if theme is not None:
+        for name in candidates:
+            if theme.has_icon(name):
+                return name
+    return candidates[0]
+
+
+def create_image_menu_item(label, icon_name, callback=None):
+    """Build a menu item with a symbolic icon and an optional handler."""
+    item = Gtk.ImageMenuItem.new_with_label(label)
+    item.set_always_show_image(True)
+    set_menu_item_icon(item, icon_name)
+    if callback is not None:
+        item.connect("activate", callback)
+    return item
+
+
+def set_menu_item_icon(item, icon_name):
+    resolved = resolve_menu_icon_name(icon_name)
+    if not resolved:
+        item.set_image(None)
+        return
+    item.set_image(
+        Gtk.Image.new_from_icon_name(resolved, Gtk.IconSize.MENU)
+    )
+
+
 class ShrinkableLabel(Gtk.Label):
     MULTILINE_SCALE = 0.6
     MULTILINE_LINE_HEIGHT = 0.8
