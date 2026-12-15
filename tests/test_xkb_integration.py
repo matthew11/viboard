@@ -8,6 +8,7 @@ import pytest
 from helpers import pump
 
 from viboard import xkb_layouts
+from viboard.layouts import KeyAlternative
 
 
 @functools.lru_cache(maxsize=None)
@@ -329,6 +330,74 @@ def test_generated_mini_numbers_follow_the_layout(keyboard):
     assert key_event == "0"
     assert modifiers["Shift_L"] is True
     assert "0" in keyboard.layouts.get_key_alternatives("P")
+
+
+def test_generated_compact_and_mini_expose_function_key_alternatives(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.ensure_generated_layouts(
+        "cs", "cz", styles=("compact", "mini")
+    )
+    keyboard.layouts._apply_layout("xkb-cz-compact")
+    assert keyboard.layouts.get_row_key_alternatives("1") == (
+        KeyAlternative("F1", "F1"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("=") == (
+        KeyAlternative("F12", "F12"),
+    )
+    assert "F1" in [
+        label
+        for label, _value in keyboard.layouts.get_alternatives_for_press("1")
+    ]
+
+    keyboard.layouts._apply_layout("xkb-cz-mini")
+    assert "1" in keyboard.layouts.get_key_alternatives("Q")
+    assert keyboard.layouts.get_row_key_alternatives("Q") == (
+        KeyAlternative("F1", "F1"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("P") == (
+        KeyAlternative("F10", "F10"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("Tab") == (
+        KeyAlternative("F11", "F11"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("Backspace") == (
+        KeyAlternative("F12", "F12"),
+    )
+
+
+def test_generated_compact_number_row_is_hideable_with_takeover(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.ensure_generated_layouts(
+        "cs", "cz", styles=("compact",)
+    )
+    keyboard.layouts._apply_layout("xkb-cz-compact")
+    pump()
+
+    assert keyboard.layouts.get_row_visibility_options() == (
+        {
+            "id": "number_row",
+            "label": "Number row",
+            "hidden": False,
+        },
+    )
+    assert keyboard.layouts.get_row_key_alternatives("Q") == ()
+
+    assert keyboard.layouts.set_row_hidden("number_row", True) is True
+    pump()
+
+    assert "1" not in keyboard.grid_ui.key_buttons
+    assert "Q" in keyboard.grid_ui.key_buttons
+    q_alternatives = keyboard.layouts.get_row_key_alternatives("Q")
+    assert [item.key_event for item in q_alternatives] == ["1", "F1"]
+    bracket_alternatives = keyboard.layouts.get_row_key_alternatives("]")
+    assert [item.key_event for item in bracket_alternatives] == ["=", "F12"]
+
+    assert keyboard.layouts.set_row_hidden("number_row", False) is True
+    pump()
+    assert "1" in keyboard.grid_ui.key_buttons
+    assert keyboard.layouts.get_row_key_alternatives("Q") == ()
 
 
 def test_hu_full_variants_build_the_expected_keys(keyboard):

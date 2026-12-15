@@ -1,7 +1,10 @@
 """Tests for the tabbed settings dialog and its extra controls."""
 
+import pytest
+
 from helpers import pump
 
+from viboard.constants import COLOR_CHOICES
 from viboard.gtk import Gtk
 
 
@@ -109,19 +112,25 @@ def test_settings_layout_lock_checkbox_syncs_with_tray_state(keyboard):
     pump()
 
 
-def test_settings_opacity_scale_shares_the_header_adjustment(keyboard):
+def test_settings_opacity_scale_syncs_with_the_header(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
     scale = keyboard.settings_ui.settings_opacity_scale
     assert scale is not None
-    assert scale.get_adjustment() is keyboard.header_ui.opacity_adjustment
 
     scale.set_value(0.55)
     pump()
 
     assert keyboard.header_ui.opacity_scale.get_value() == 0.55
     assert keyboard.theme.opacity == "0.55"
+    assert keyboard.appearance["floating"]["opacity"] == "0.55"
+
+    keyboard.header_ui.opacity_scale.set_value(0.70)
+    pump()
+
+    assert scale.get_value() == 0.70
+    assert keyboard.appearance["floating"]["opacity"] == "0.70"
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -246,8 +255,43 @@ def test_settings_header_controls_are_wired(keyboard):
     pump()
     assert settings_ui.settings_header_height_spins == {}
     assert settings_ui.settings_header_show_close_checks == {}
+    assert settings_ui.settings_header_enabled_checks == {}
     assert settings_ui.settings_header_mode_stack is None
     assert settings_ui.settings_header_mode_switcher is None
+
+
+def test_settings_header_enabled_checkbox_per_mode(keyboard):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    checks = settings_ui.settings_header_enabled_checks
+    assert set(checks) == {"floating", "docked"}
+    assert checks["floating"].get_active() is True
+    assert checks["docked"].get_active() is True
+
+    checks["floating"].set_active(False)
+    pump()
+
+    assert header_ui.get_header_enabled("floating") is False
+    assert keyboard.get_titlebar() is None
+    assert header_ui.get_header_enabled("docked") is True
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "enabled"
+        ]
+        is False
+    )
+
+    header_ui.set_header_enabled("floating", True)
+    settings_ui.sync_header_controls()
+    pump()
+    assert checks["floating"].get_active() is True
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert settings_ui.settings_header_enabled_checks == {}
 
 
 def test_settings_header_mode_stack_follows_the_active_mode(keyboard):
@@ -377,6 +421,145 @@ def test_settings_header_editor_lists_and_edits_items(keyboard):
     assert settings_ui.settings_header_option_controls == {}
 
 
+def test_settings_appearance_tab_has_mode_stack(keyboard):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    stack = settings_ui.settings_appearance_mode_stack
+    switcher = settings_ui.settings_appearance_mode_switcher
+    assert stack is not None
+    assert switcher is not None
+    assert switcher.get_stack() is stack
+    assert len(stack.get_children()) == 2
+    assert stack.get_visible_child_name() == "floating"
+    assert set(settings_ui.appearance_theme_combos) == {
+        "floating",
+        "docked",
+    }
+    assert set(settings_ui.appearance_opacity_adjustments) == {
+        "floating",
+        "docked",
+    }
+    assert set(settings_ui.appearance_opacity_scales) == {
+        "floating",
+        "docked",
+    }
+    assert set(settings_ui.appearance_altgr_checks) == {
+        "floating",
+        "docked",
+    }
+    assert set(settings_ui.appearance_shifted_combos) == {
+        "floating",
+        "docked",
+    }
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert settings_ui.appearance_theme_combos == {}
+    assert settings_ui.appearance_opacity_adjustments == {}
+    assert settings_ui.appearance_opacity_scales == {}
+    assert settings_ui.appearance_altgr_checks == {}
+    assert settings_ui.appearance_shifted_combos == {}
+    assert settings_ui.settings_appearance_mode_stack is None
+    assert settings_ui.settings_appearance_mode_switcher is None
+
+
+def test_settings_appearance_stack_opens_active_mode(keyboard):
+    keyboard.window_mode = "dock_bottom"
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    assert (
+        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
+        == "docked"
+    )
+    assert (
+        settings_ui.settings_header_mode_stack.get_visible_child_name()
+        == "docked"
+    )
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def _select_combo_label(combo, label):
+    model = combo.get_model()
+    for index in range(len(model)):
+        if model[index][0] == label:
+            combo.set_active(index)
+            return
+    raise AssertionError(f"Missing combo item {label!r}")
+
+
+def test_settings_appearance_controls_edit_modes_independently(keyboard):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    docked_label, docked_color = COLOR_CHOICES[1]
+    _select_combo_label(
+        settings_ui.appearance_theme_combos["docked"], docked_label
+    )
+    pump()
+
+    assert keyboard.style_variant == "onboard"
+    assert keyboard.bg_color == "0,0,0"
+    assert keyboard.appearance["docked"]["style_variant"] == "enhanced"
+    assert keyboard.appearance["docked"]["bg_color"] == docked_color[1]
+    assert keyboard.appearance["floating"]["style_variant"] == "onboard"
+
+    settings_ui.appearance_opacity_adjustments["docked"].set_value(0.40)
+    pump()
+    assert keyboard.theme.opacity == "0.90"
+    assert keyboard.appearance["docked"]["opacity"] == "0.40"
+    assert settings_ui.appearance_opacity_adjustments[
+        "floating"
+    ].get_value() == pytest.approx(0.90)
+
+    settings_ui.appearance_altgr_checks["docked"].set_active(True)
+    pump()
+    assert keyboard.show_altgr_values is False
+    assert keyboard.appearance["docked"]["show_altgr_values"] is True
+
+    settings_ui.appearance_shifted_combos["docked"].set_active_id(
+        "non_letters"
+    )
+    pump()
+    assert keyboard.show_shifted_values == "off"
+    assert keyboard.appearance["docked"]["show_shifted_values"] == (
+        "non_letters"
+    )
+
+    floating_label, floating_color = COLOR_CHOICES[2]
+    _select_combo_label(
+        settings_ui.appearance_theme_combos["floating"], floating_label
+    )
+    pump()
+    assert keyboard.style_variant == "enhanced"
+    assert keyboard.bg_color == floating_color[1]
+    assert keyboard.header_ui.theme_selector.get_label() == floating_label
+
+    settings_ui.appearance_opacity_adjustments["floating"].set_value(0.55)
+    pump()
+    assert keyboard.theme.opacity == "0.55"
+    assert keyboard.header_ui.opacity_adjustment.get_value() == pytest.approx(
+        0.55
+    )
+
+    settings_ui.appearance_altgr_checks["floating"].set_active(True)
+    pump()
+    assert keyboard.show_altgr_values is True
+
+    settings_ui.appearance_shifted_combos["floating"].set_active_id("all")
+    pump()
+    assert keyboard.show_shifted_values == "all"
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_settings_auto_visibility_master_controls_the_group(
     keyboard, monkeypatch
 ):
@@ -414,3 +597,97 @@ def test_settings_auto_visibility_master_controls_the_group(
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
+
+
+def test_settings_header_title_controls(keyboard):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    checks = settings_ui.settings_header_title_checks
+    entries = settings_ui.settings_header_title_entries
+    assert set(checks) == {"floating", "docked"}
+    assert set(entries) == {"floating", "docked"}
+    assert checks["floating"].get_active() is True
+    assert checks["docked"].get_active() is True
+    assert entries["floating"].get_text() == ""
+    assert entries["docked"].get_text() == ""
+
+    checks["floating"].set_active(False)
+    pump()
+    assert header_ui.get_header_title_visible("floating") is False
+    assert header_ui.header.get_custom_title() is None
+    assert header_ui.get_header_title_visible("docked") is True
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "center"
+        ][0]["options"]["show"]
+        is False
+    )
+
+    entries["floating"].set_text("Home keys")
+    pump()
+    assert header_ui.get_header_title_text("floating") == "Home keys"
+    assert header_ui.header.get_custom_title() is None
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "center"
+        ][0]["options"]["text"]
+        == "Home keys"
+    )
+
+    checks["floating"].set_active(True)
+    pump()
+    assert header_ui.get_header_title_visible("floating") is True
+    assert header_ui.header.get_custom_title() is header_ui.title_label
+    assert header_ui.title_label.get_text() == "Home keys"
+
+    header_ui.set_header_title_text("floating", "Outside")
+    settings_ui.sync_header_controls()
+    pump()
+    assert entries["floating"].get_text() == "Outside"
+    header_ui.set_header_title_visible("floating", False)
+    settings_ui.sync_header_controls()
+    pump()
+    assert checks["floating"].get_active() is False
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert settings_ui.settings_header_title_checks == {}
+    assert settings_ui.settings_header_title_entries == {}
+
+
+def test_settings_header_title_markup(keyboard):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    entries = settings_ui.settings_header_title_entries
+    assert entries["floating"].get_text() == ""
+    entries["floating"].set_text("<b>Hello</b>")
+    pump()
+
+    assert header_ui.get_header_title_text("floating") == "<b>Hello</b>"
+    assert header_ui.title_label.get_text() == "Hello"
+    attributes = header_ui.title_label.get_attributes()
+    assert "weight bold" in attributes.to_string()
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "center"
+        ][0]["options"]["text"]
+        == "<b>Hello</b>"
+    )
+    assert header_ui.get_header_title_text("docked") == ""
+
+    header_ui.set_header_title_text("floating", "<i>Outside</i>")
+    settings_ui.sync_header_controls()
+    pump()
+    assert entries["floating"].get_text() == "<i>Outside</i>"
+    attributes = header_ui.title_label.get_attributes()
+    assert "style italic" in attributes.to_string()
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert settings_ui.settings_header_title_entries == {}

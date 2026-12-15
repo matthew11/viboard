@@ -1,9 +1,12 @@
 """Tests for the data-driven header layout."""
 
-import json
-
 from helpers import pump, pump_until
 
+from viboard.appearance import (
+    default_appearance,
+    dump_appearance,
+    parse_appearance,
+)
 from viboard.constants import (
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HOMEPAGE_FALLBACKS,
@@ -21,21 +24,19 @@ from viboard.header_layout import (
     HEADER_LAYOUT_FLOATING,
     HEADER_SECTION_CENTER,
     HEADER_SECTION_LEFT,
-    default_header_layouts,
-    dump_header_layout,
     get_item_option,
     header_layout_mode,
     normalize_header_height,
+    normalize_header_mode,
     normalize_item_options,
-    parse_header_layout,
 )
 
 
 def test_default_layout_reproduces_current_header():
-    layouts = default_header_layouts()
+    appearance = default_appearance()
 
     for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
-        layout = layouts[mode]
+        layout = appearance[mode]["header"]
         assert layout["enabled"] is True
         assert layout["show_close"] is True
         assert layout["height"] == HEADER_HEIGHT_DEFAULT
@@ -59,12 +60,12 @@ def test_header_layout_mode_mapping():
 
 
 def test_optional_header_items_are_available_but_not_default(keyboard):
-    layouts = default_header_layouts()
+    appearance = default_appearance()
     default_ids = {
         item["id"]
         for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED)
         for section in ("left", "center", "right")
-        for item in layouts[mode][section]
+        for item in appearance[mode]["header"][section]
     }
 
     header_ui = keyboard.header_ui
@@ -80,6 +81,36 @@ def test_optional_header_items_are_available_but_not_default(keyboard):
         assert header_ui.create_header_item({"id": item_id}) is widget
 
 
+def test_header_enabled_can_be_toggled_per_mode(keyboard):
+    header_ui = keyboard.header_ui
+
+    assert header_ui.get_header_enabled("floating") is True
+    assert header_ui.get_header_enabled("docked") is True
+    assert keyboard.get_titlebar() is header_ui.header
+
+    header_ui.set_header_enabled("floating", False)
+    assert header_ui.get_header_enabled("floating") is False
+    assert header_ui.get_header_enabled("docked") is True
+    assert keyboard.get_titlebar() is None
+    assert header_ui.header.get_parent() is None
+
+    parsed = parse_appearance(keyboard.appearance)
+    assert (
+        parsed[HEADER_LAYOUT_FLOATING]["header"]["enabled"] is False
+    )
+    assert parsed[HEADER_LAYOUT_DOCKED]["header"]["enabled"] is True
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "enabled"
+        ]
+        is False
+    )
+
+    header_ui.set_header_enabled("floating", True)
+    assert header_ui.get_header_enabled("floating") is True
+    assert keyboard.get_titlebar() is header_ui.header
+
+
 def test_header_show_close_can_be_toggled_per_mode(keyboard):
     header_ui = keyboard.header_ui
 
@@ -92,14 +123,20 @@ def test_header_show_close_can_be_toggled_per_mode(keyboard):
     assert header_ui.get_header_show_close("docked") is True
     assert header_ui.header.get_show_close_button() is False
 
-    parsed = parse_header_layout(keyboard.header_layout)
-    assert parsed[HEADER_LAYOUT_FLOATING]["show_close"] is False
-    assert parsed[HEADER_LAYOUT_DOCKED]["show_close"] is True
+    parsed = parse_appearance(keyboard.appearance)
+    assert (
+        parsed[HEADER_LAYOUT_FLOATING]["header"]["show_close"] is False
+    )
+    assert parsed[HEADER_LAYOUT_DOCKED]["header"]["show_close"] is True
 
     header_ui.set_header_show_close("docked", False)
-    parsed = parse_header_layout(keyboard.header_layout)
-    assert parsed[HEADER_LAYOUT_FLOATING]["show_close"] is False
-    assert parsed[HEADER_LAYOUT_DOCKED]["show_close"] is False
+    parsed = parse_appearance(keyboard.appearance)
+    assert (
+        parsed[HEADER_LAYOUT_FLOATING]["header"]["show_close"] is False
+    )
+    assert (
+        parsed[HEADER_LAYOUT_DOCKED]["header"]["show_close"] is False
+    )
 
     header_ui.set_header_show_close("floating", True)
     assert header_ui.header.get_show_close_button() is True
@@ -169,19 +206,18 @@ def test_item_options_are_normalized_and_clamped():
 
 def test_parse_keeps_valid_item_options_and_drops_invalid_ones():
     raw = {
-        "version": 1,
-        "modes": {
-            "floating": {
+        "floating": {
+            "header": {
                 "right": [
                     {"id": "opacity", "options": {"width": 160}},
                     {"id": "spacer", "options": {"width": -5}},
                     "menu",
                 ]
             }
-        },
+        }
     }
 
-    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
+    layout = parse_appearance(raw)[HEADER_LAYOUT_FLOATING]["header"]
 
     assert layout["right"][0]["options"] == {"width": 160}
     assert layout["right"][1]["options"] == {}
@@ -200,12 +236,12 @@ def test_item_option_setter_updates_only_the_target_item(keyboard):
     assert right[1]["options"] == {}
     assert get_item_option(right[0], "width") == 160
 
-    parsed = parse_header_layout(keyboard.header_layout)
-    assert parsed[HEADER_LAYOUT_FLOATING]["right"][0]["options"] == {
-        "width": 160
-    }
+    parsed = parse_appearance(keyboard.appearance)
+    assert parsed[HEADER_LAYOUT_FLOATING]["header"]["right"][0][
+        "options"
+    ] == {"width": 160}
     assert (
-        keyboard.config["settings"]["header_layout"]["modes"]["floating"][
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
             "right"
         ][0]["options"]
         == {"width": 160}
@@ -259,11 +295,17 @@ def test_opacity_show_icon_option_toggles_the_icon(keyboard):
         "floating", "right", 0, "show_icon", False
     )
     assert header_ui.opacity_icon.get_visible() is False
+    # show_all() must not bring the option-hidden icon back.
+    keyboard.show_all()
+    assert header_ui.opacity_icon.get_visible() is False
+    keyboard.hide()
+    keyboard.show_all()
+    assert header_ui.opacity_icon.get_visible() is False
     assert header_ui.get_header_items("floating", "right")[0]["options"] == {
         "show_icon": False
     }
     assert (
-        keyboard.config["settings"]["header_layout"]["modes"]["floating"][
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
             "right"
         ][0]["options"]
         == {"show_icon": False}
@@ -272,6 +314,8 @@ def test_opacity_show_icon_option_toggles_the_icon(keyboard):
     assert header_ui.set_header_item_option(
         "floating", "right", 0, "show_icon", True
     )
+    assert header_ui.opacity_icon.get_visible() is True
+    keyboard.show_all()
     assert header_ui.opacity_icon.get_visible() is True
     assert header_ui.get_header_items("floating", "right")[0]["options"] == {}
 
@@ -296,9 +340,8 @@ def test_spacer_width_option_controls_expansion(keyboard):
 
 def test_repeated_separators_and_spacers_are_kept():
     raw = {
-        "version": 1,
-        "modes": {
-            "floating": {
+        "floating": {
+            "header": {
                 "left": [
                     "layout_lock",
                     "separator",
@@ -307,10 +350,10 @@ def test_repeated_separators_and_spacers_are_kept():
                 ],
                 "right": ["opacity", "separator"],
             }
-        },
+        }
     }
 
-    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
+    layout = parse_appearance(raw)[HEADER_LAYOUT_FLOATING]["header"]
 
     assert [item["id"] for item in layout["left"]] == [
         "layout_lock",
@@ -326,16 +369,15 @@ def test_repeated_separators_and_spacers_are_kept():
 
 def test_repeated_singleton_items_are_still_dropped():
     raw = {
-        "version": 1,
-        "modes": {
-            "floating": {
+        "floating": {
+            "header": {
                 "left": ["layout_lock", "layout_lock"],
                 "right": ["menu", "menu"],
             }
-        },
+        }
     }
 
-    layout = parse_header_layout(raw)[HEADER_LAYOUT_FLOATING]
+    layout = parse_appearance(raw)[HEADER_LAYOUT_FLOATING]["header"]
 
     assert [item["id"] for item in layout["left"]] == ["layout_lock"]
     assert [item["id"] for item in layout["right"]] == ["menu"]
@@ -349,46 +391,47 @@ def test_header_height_is_normalized_and_independent_per_mode():
     assert normalize_header_height("not a number") == HEADER_HEIGHT_DEFAULT
     assert normalize_header_height(True) == HEADER_HEIGHT_DEFAULT
 
-    layouts = parse_header_layout(
-        '{"version":1,"modes":{'
-        '"floating":{"height":80},'
-        '"docked":{"height":120}}}'
-    )
-
-    assert layouts[HEADER_LAYOUT_FLOATING]["height"] == 80
-    assert layouts[HEADER_LAYOUT_DOCKED]["height"] == 120
-    # Sections that were not provided still inherit the defaults.
-    assert layouts[HEADER_LAYOUT_FLOATING]["enabled"] is True
-    assert layouts[HEADER_LAYOUT_DOCKED]["left"]
-
-
-def test_invalid_json_falls_back_to_defaults():
-    assert parse_header_layout("not json") == default_header_layouts()
-    assert parse_header_layout("") == default_header_layouts()
-    assert parse_header_layout(None) == default_header_layouts()
-
-
-def test_unknown_and_misplaced_items_are_dropped():
-    raw = json.dumps(
+    layouts = parse_appearance(
         {
-            "version": 1,
-            "modes": {
-                "floating": {
-                    "left": [
-                        "menu",
-                        "does_not_exist",
-                        "title",
-                        {"id": "opacity", "width": 90},
-                    ],
-                    "center": ["layout_lock", "title"],
-                    "right": ["menu", "opacity"],
-                }
-            },
+            "floating": {"header": {"height": 80}},
+            "docked": {"header": {"height": 120}},
         }
     )
 
-    layouts = parse_header_layout(raw)
-    layout = layouts[HEADER_LAYOUT_FLOATING]
+    assert layouts[HEADER_LAYOUT_FLOATING]["header"]["height"] == 80
+    assert layouts[HEADER_LAYOUT_DOCKED]["header"]["height"] == 120
+    # Sections that were not provided still inherit the defaults.
+    assert layouts[HEADER_LAYOUT_FLOATING]["header"]["enabled"] is True
+    assert layouts[HEADER_LAYOUT_DOCKED]["header"]["left"]
+
+
+def test_invalid_appearance_falls_back_to_defaults():
+    assert parse_appearance("not json") == default_appearance()
+    assert parse_appearance("") == default_appearance()
+    assert parse_appearance(None) == default_appearance()
+    assert normalize_header_mode(None) == default_appearance()[
+        HEADER_LAYOUT_FLOATING
+    ]["header"]
+
+
+def test_unknown_and_misplaced_items_are_dropped():
+    raw = {
+        "floating": {
+            "header": {
+                "left": [
+                    "menu",
+                    "does_not_exist",
+                    "title",
+                    {"id": "opacity", "width": 90},
+                ],
+                "center": ["layout_lock", "title"],
+                "right": ["menu", "opacity"],
+            }
+        }
+    }
+
+    layouts = parse_appearance(raw)
+    layout = layouts[HEADER_LAYOUT_FLOATING]["header"]
 
     assert [item["id"] for item in layout["left"]] == ["menu", "opacity"]
     assert layout["left"][1]["options"] == {"width": 90}
@@ -398,10 +441,10 @@ def test_unknown_and_misplaced_items_are_dropped():
 
 
 def test_partial_mode_config_inherits_default_sections():
-    layouts = parse_header_layout(
-        '{"version":1,"modes":{"floating":{"show_close":false}}}'
+    layouts = parse_appearance(
+        {"floating": {"header": {"show_close": False}}}
     )
-    layout = layouts[HEADER_LAYOUT_FLOATING]
+    layout = layouts[HEADER_LAYOUT_FLOATING]["header"]
 
     assert layout["show_close"] is False
     assert [item["id"] for item in layout["left"]] == [
@@ -414,23 +457,24 @@ def test_partial_mode_config_inherits_default_sections():
 
 
 def test_explicit_empty_section_clears_it():
-    layouts = parse_header_layout(
-        '{"version":1,"modes":{"floating":{"left":[]}}}'
+    layouts = parse_appearance(
+        {"floating": {"header": {"left": []}}}
     )
-    assert layouts[HEADER_LAYOUT_FLOATING]["left"] == []
+    assert layouts[HEADER_LAYOUT_FLOATING]["header"]["left"] == []
 
 
 def test_dump_and_parse_roundtrip():
-    layouts = default_header_layouts()
-    layouts[HEADER_LAYOUT_DOCKED]["show_close"] = False
-    layouts[HEADER_LAYOUT_DOCKED]["height"] = 96
+    appearance = default_appearance()
+    appearance[HEADER_LAYOUT_DOCKED]["header"]["show_close"] = False
+    appearance[HEADER_LAYOUT_DOCKED]["header"]["height"] = 96
 
-    parsed = parse_header_layout(dump_header_layout(layouts))
+    parsed = parse_appearance(dump_appearance(appearance))
 
-    assert parsed[HEADER_LAYOUT_DOCKED]["show_close"] is False
-    assert parsed[HEADER_LAYOUT_DOCKED]["height"] == 96
+    assert parsed[HEADER_LAYOUT_DOCKED]["header"]["show_close"] is False
+    assert parsed[HEADER_LAYOUT_DOCKED]["header"]["height"] == 96
     assert [
-        item["id"] for item in parsed[HEADER_LAYOUT_DOCKED]["right"]
+        item["id"]
+        for item in parsed[HEADER_LAYOUT_DOCKED]["header"]["right"]
     ] == ["opacity", "menu"]
 
 
@@ -453,11 +497,14 @@ def test_set_header_height_updates_only_the_selected_mode(keyboard):
         HEADER_HEIGHT_DEFAULT
     )
 
-    parsed = parse_header_layout(keyboard.header_layout)
-    assert parsed[HEADER_LAYOUT_FLOATING]["height"] == 80
-    assert parsed[HEADER_LAYOUT_DOCKED]["height"] == HEADER_HEIGHT_DEFAULT
+    parsed = parse_appearance(keyboard.appearance)
+    assert parsed[HEADER_LAYOUT_FLOATING]["header"]["height"] == 80
     assert (
-        keyboard.config["settings"]["header_layout"]["modes"]["floating"][
+        parsed[HEADER_LAYOUT_DOCKED]["header"]["height"]
+        == HEADER_HEIGHT_DEFAULT
+    )
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
             "height"
         ]
         == 80
@@ -514,9 +561,7 @@ def test_header_item_operations_update_only_the_selected_mode(keyboard):
         "layout_lock"
     )
 
-    saved = keyboard.config["settings"]["header_layout"]["modes"][
-        "floating"
-    ]
+    saved = keyboard.config["settings"]["appearance"]["floating"]["header"]
     assert [item["id"] for item in saved["left"]][0] == "layout_lock"
     assert [item["id"] for item in saved["right"]].count("separator") == 2
 
@@ -537,7 +582,7 @@ def test_header_item_operations_reject_invalid_requests(keyboard):
 def test_header_item_options_survive_move_and_side_change(make_keyboard):
     config = """\
 [DEFAULT]
-header_layout = {"version":1,"modes":{"floating":{"left":[{"id":"spacer","options":{"width":20}},{"id":"layout_lock"}],"right":[]}}}
+appearance = {"floating":{"header":{"left":[{"id":"spacer","options":{"width":20}},{"id":"layout_lock"}],"right":[]}}}
 """
     keyboard = make_keyboard(config_text=config)
     header_ui = keyboard.header_ui
@@ -574,7 +619,7 @@ text_prediction_enabled = False
 gesture_enabled = False
 auto_layout = False
 tray_icon_enabled = False
-header_layout = {"version":1,"modes":{"floating":{"right":["menu"]}}}
+appearance = {"floating":{"header":{"right":["menu"]}}}
 """
     keyboard = make_keyboard(config_text=config)
     opacity = keyboard.header_ui.opacity_control
@@ -596,7 +641,7 @@ text_prediction_enabled = False
 gesture_enabled = False
 auto_layout = False
 tray_icon_enabled = False
-header_layout = {"version":1,"modes":{"floating":{"height":16}}}
+appearance = {"floating":{"header":{"height":16}}}
 """
     keyboard = make_keyboard(config_text=config)
     keyboard.show_all()
@@ -685,7 +730,7 @@ text_prediction_enabled = False
 gesture_enabled = False
 auto_layout = False
 tray_icon_enabled = False
-header_layout = {"version":1,"modes":{"floating":{"enabled":false}}}
+appearance = {"floating":{"header":{"enabled":false}}}
 """
     keyboard = make_keyboard(config_text=config)
     pump()
@@ -700,10 +745,173 @@ text_prediction_enabled = False
 gesture_enabled = False
 auto_layout = False
 tray_icon_enabled = False
-header_layout = {"version":1,"modes":{"floating":{"show_close":false}}}
+appearance = {"floating":{"header":{"show_close":false}}}
 """
     keyboard = make_keyboard(config_text=config)
     pump()
 
     assert keyboard.header_ui.header is not None
     assert keyboard.header_ui.header.get_show_close_button() is False
+
+
+def test_separator_style_and_thickness_options(keyboard):
+    assert normalize_item_options(
+        "separator", {"style": "accent", "thickness": "4"}
+    ) == {"style": "accent", "thickness": 4}
+    assert normalize_item_options(
+        "separator", {"style": "bogus", "thickness": 99}
+    ) == {"thickness": 8}
+    assert normalize_item_options(
+        "separator", {"style": "subtle", "thickness": 2}
+    ) == {}
+
+    header_ui = keyboard.header_ui
+    assert header_ui.add_header_item("floating", "right", "separator")
+    right = header_ui.get_header_items("floating", "right")
+    index = [item["id"] for item in right].index("separator")
+    separators = [
+        child
+        for child in header_ui.header.get_children()
+        if isinstance(child, Gtk.Separator)
+    ]
+    assert len(separators) == 1
+    separator = separators[0]
+    assert separator.get_name() == "header-separator"
+    assert separator.get_style_context().has_class(
+        "header-separator-subtle"
+    )
+    assert separator.get_hexpand() is False
+    assert separator.get_property("width-request") == 2
+    assert separator.get_property("height-request") == 24
+
+    assert header_ui.set_header_item_option(
+        "floating", "right", index, "style", "dashed"
+    )
+    assert header_ui.set_header_item_option(
+        "floating", "right", index, "thickness", 4
+    )
+    separators = [
+        child
+        for child in header_ui.header.get_children()
+        if isinstance(child, Gtk.Separator)
+    ]
+    separator = separators[0]
+    style = separator.get_style_context()
+    assert style.has_class("header-separator-dashed")
+    assert not style.has_class("header-separator-subtle")
+    assert separator.get_property("width-request") == 4
+    assert separator.get_property("height-request") == 24
+    assert header_ui.get_header_items("floating", "right")[index][
+        "options"
+    ] == {"style": "dashed", "thickness": 4}
+    saved = keyboard.config["settings"]["appearance"]["floating"]["header"][
+        "right"
+    ][index]["options"]
+    assert saved == {"style": "dashed", "thickness": 4}
+
+
+def test_title_options_are_normalized():
+    assert normalize_item_options(
+        "title", {"show": False, "text": "  My keyboard  "}
+    ) == {"show": False, "text": "My keyboard"}
+    assert normalize_item_options(
+        "title", {"show": True, "text": "   "}
+    ) == {}
+
+
+def test_header_title_can_be_hidden_and_customized(keyboard):
+    header_ui = keyboard.header_ui
+
+    assert header_ui.get_header_title_visible("floating") is True
+    assert header_ui.get_header_title_text("floating") == ""
+    assert header_ui.title_label.get_text() == "Viboard"
+    assert header_ui.header.get_custom_title() is header_ui.title_label
+
+    header_ui.set_header_title_text("floating", "Saját cím")
+    assert header_ui.title_label.get_text() == "Saját cím"
+    assert header_ui.header.get_custom_title() is header_ui.title_label
+    layout = parse_appearance(keyboard.appearance)[HEADER_LAYOUT_FLOATING][
+        "header"
+    ]
+    assert layout["center"][0]["options"] == {"text": "Saját cím"}
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "center"
+        ][0]["options"]
+        == {"text": "Saját cím"}
+    )
+
+    header_ui.set_header_title_visible("floating", False)
+    assert header_ui.get_header_title_visible("floating") is False
+    assert header_ui.header.get_custom_title() is None
+    assert header_ui.header.get_title() == ""
+    layout = parse_appearance(keyboard.appearance)[HEADER_LAYOUT_FLOATING][
+        "header"
+    ]
+    assert layout["center"][0]["options"] == {
+        "show": False,
+        "text": "Saját cím",
+    }
+    assert header_ui.get_header_title_visible("docked") is True
+    assert header_ui.get_header_title_text("docked") == ""
+
+    header_ui.set_header_title_visible("floating", True)
+    assert header_ui.get_header_title_visible("floating") is True
+    assert header_ui.header.get_custom_title() is header_ui.title_label
+    assert header_ui.title_label.get_text() == "Saját cím"
+
+    header_ui.set_header_title_text("floating", "   ")
+    assert header_ui.get_header_title_text("floating") == ""
+    assert header_ui.title_label.get_text() == "Viboard"
+    layout = parse_appearance(keyboard.appearance)[HEADER_LAYOUT_FLOATING][
+        "header"
+    ]
+    assert layout["center"][0]["options"] == {}
+
+
+def test_header_title_supports_pango_markup(keyboard):
+    header_ui = keyboard.header_ui
+    markup = "<b>Saját</b> <i>cím</i>"
+
+    header_ui.set_header_title_text("floating", markup)
+    assert header_ui.title_label.get_text() == "Saját cím"
+    attributes = header_ui.title_label.get_attributes()
+    assert attributes is not None
+    attribute_text = attributes.to_string()
+    assert "weight bold" in attribute_text
+    assert "style italic" in attribute_text
+    layout = parse_appearance(keyboard.appearance)[HEADER_LAYOUT_FLOATING][
+        "header"
+    ]
+    assert layout["center"][0]["options"] == {"text": markup}
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "center"
+        ][0]["options"]["text"]
+        == markup
+    )
+
+    # Markup survives hiding/showing the title.
+    header_ui.set_header_title_visible("floating", False)
+    header_ui.set_header_title_visible("floating", True)
+    assert header_ui.title_label.get_text() == "Saját cím"
+    attributes = header_ui.title_label.get_attributes()
+    assert "weight bold" in attributes.to_string()
+    assert "style italic" in attributes.to_string()
+
+    # Valid markup can use named entities; invalid markup falls back to text.
+    header_ui.set_header_title_text("floating", "A &amp; B")
+    assert header_ui.title_label.get_text() == "A & B"
+    header_ui.set_header_title_text("floating", "<b>broken")
+    assert header_ui.title_label.get_text() == "<b>broken"
+    attributes = header_ui.title_label.get_attributes()
+    assert attributes is None or attributes.to_string() == ""
+
+    # Switching back to plain text clears previous formatting.
+    header_ui.set_header_title_text("floating", "Plain")
+    assert header_ui.title_label.get_text() == "Plain"
+    attributes = header_ui.title_label.get_attributes()
+    assert attributes is None or attributes.to_string() == ""
+
+    header_ui.set_header_title_text("floating", "   ")
+    assert header_ui.title_label.get_text() == "Viboard"

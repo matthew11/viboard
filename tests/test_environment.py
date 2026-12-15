@@ -19,6 +19,8 @@ def test_rule_remembers_the_window_position():
 
     assert values["positionrule"] == "4"
     assert values["wmclass"] == environment.APP_ID
+    assert values["title"] == environment.APP_DISPLAY_NAME
+    assert values["titlematch"] == "1"
     assert "position" not in values
 
 
@@ -31,6 +33,8 @@ def test_write_kwin_rule_sets_remember_position(tmp_path):
     config = read_rules(path)
     assert config.get(rule_name, "positionrule") == "4"
     assert config.get(rule_name, "wmclass") == environment.APP_ID
+    assert config.get(rule_name, "title") == environment.APP_DISPLAY_NAME
+    assert config.get(rule_name, "titlematch") == "1"
     assert rule_name in [
         item.strip()
         for item in config.get("General", "rules").split(",")
@@ -53,7 +57,8 @@ def test_write_kwin_rule_replaces_legacy_geometry(tmp_path):
         "positionrule = 2\n"
         "size = 600,300\n"
         "sizerule = 2\n"
-        "title = old title\n",
+        "title = old title\n"
+        "titlematch = 3\n",
         encoding="utf-8",
     )
 
@@ -64,7 +69,8 @@ def test_write_kwin_rule_replaces_legacy_geometry(tmp_path):
     assert not config.has_option(rule_name, "position")
     assert not config.has_option(rule_name, "size")
     assert not config.has_option(rule_name, "sizerule")
-    assert not config.has_option(rule_name, "title")
+    assert config.get(rule_name, "title") == environment.APP_DISPLAY_NAME
+    assert config.get(rule_name, "titlematch") == "1"
 
 
 def test_kwin_rule_installed_requires_our_app_id(tmp_path):

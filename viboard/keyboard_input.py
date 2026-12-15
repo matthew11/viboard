@@ -57,6 +57,8 @@ class KeyboardInputController(ControllerBase):
         self._press_can_gesture = False
         self._press_primary_emitted = False
         self._press_modifier_reset_pending = False
+        self._press_custom = False
+        self._press_alternatives = ()
         self._modifier_press_key = None
         self._modifier_press_widget = None
         self._modifier_delay_source = None
@@ -288,33 +290,39 @@ class KeyboardInputController(ControllerBase):
             self.host.grid_ui.update_key_labels()
 
     def _update_modifier_button(self, key_event):
-        button = self.host.grid_ui.modifier_buttons.get(key_event)
-        if button is None:
-            return
-
         state = self.modifier_states[key_event]
-        style_context = button.get_style_context()
-        for css_class in (
-            "active-modifier",
-            "active-command-modifier",
-            "locked-modifier",
-            "direct-modifier",
-        ):
-            style_context.remove_class(css_class)
+        button = self.host.grid_ui.modifier_buttons.get(key_event)
+        if button is not None:
+            style_context = button.get_style_context()
+            for css_class in (
+                "active-modifier",
+                "active-command-modifier",
+                "locked-modifier",
+                "direct-modifier",
+            ):
+                style_context.remove_class(css_class)
 
-        if state in (MODIFIER_ONESHOT, MODIFIER_LOCKED):
-            modifier_class = (
-                "active-command-modifier"
-                if key_event.startswith(("Shift", "Ctrl", "Alt", "Super"))
-                else "active-modifier"
+            if state in (MODIFIER_ONESHOT, MODIFIER_LOCKED):
+                modifier_class = (
+                    "active-command-modifier"
+                    if key_event.startswith(("Shift", "Ctrl", "Alt", "Super"))
+                    else "active-modifier"
+                )
+                style_context.add_class(modifier_class)
+                if state == MODIFIER_LOCKED:
+                    style_context.add_class("locked-modifier")
+            elif state == MODIFIER_DIRECT_LOCKED:
+                style_context.add_class("direct-modifier")
+
+            button.set_tooltip_text(self.get_modifier_tooltip(key_event))
+
+        header_ui = getattr(self.host, "header_ui", None)
+        if header_ui is not None:
+            update_header = getattr(
+                header_ui, "update_header_key_modifier_state", None
             )
-            style_context.add_class(modifier_class)
-            if state == MODIFIER_LOCKED:
-                style_context.add_class("locked-modifier")
-        elif state == MODIFIER_DIRECT_LOCKED:
-            style_context.add_class("direct-modifier")
-
-        button.set_tooltip_text(self.get_modifier_tooltip(key_event))
+            if update_header is not None:
+                update_header(key_event)
 
     def get_modifier_tooltip(self, key_event):
         state = self.modifier_states.get(key_event, MODIFIER_OFF)
@@ -406,6 +414,60 @@ class KeyboardInputController(ControllerBase):
             return False
 
         self.start_press_session(widget, event, key_event)
+        return False
+
+    def on_header_key_press_event(self, widget, event, spec):
+        """Handle a configured header key with optional alternatives."""
+        key_event = spec.get("key", "Esc")
+        if event.type in (
+            Gdk.EventType._2BUTTON_PRESS,
+            Gdk.EventType._3BUTTON_PRESS,
+        ):
+            if (
+                event.type == Gdk.EventType._2BUTTON_PRESS
+                and key_event in self.modifiers
+            ):
+                self.start_modifier_press(widget, event, key_event)
+            return True
+
+        self.cancel_press_session()
+        self.host.suggestions_ui.clear_suggestion_override(update=False)
+
+        if event.button == 3:
+            if key_event not in self.modifiers:
+                self.emit_configured_key(key_event, force_shift=True)
+            return True
+
+        if event.button != 1:
+            return False
+
+        if key_event == "CapsLock":
+            self.toggle_caps_lock()
+            self.consume_modifiers()
+            return False
+
+        if key_event in self.modifiers:
+            self.start_modifier_press(widget, event, key_event)
+            return False
+
+        options = []
+        for alternative in spec.get("alternatives", ()):
+            key = alternative.get("key")
+            if not key:
+                continue
+            label = alternative.get("label") or spec.get(
+                "attribute_labels", {}
+            ).get(key, key)
+            options.append((label, KeyAlternative(key, label)))
+
+        self.start_press_session(
+            widget,
+            event,
+            key_event,
+            alternatives=tuple(options),
+            custom=True,
+            allow_gesture=False,
+        )
         return False
 
     def start_modifier_press(self, widget, event, key_event):
@@ -629,15 +691,37 @@ class KeyboardInputController(ControllerBase):
         self._modifier_double_press = False
         self._modifier_double_key = None
 
-    def start_press_session(self, widget, event, key_event):
+    def start_press_session(
+        self,
+        widget,
+        event,
+        key_event,
+        alternatives=(),
+        custom=False,
+        allow_gesture=True,
+    ):
         self.cancel_press_session()
 
-        hold_action = self.get_hold_action(key_event)
+        if custom:
+            hold_action = None
+            if (
+                self.host.alternatives_enabled
+                and alternatives
+                and (
+                    not self.host.key_repeat_enabled
+                    or self.host.hold_priority == HOLD_PRIORITY_ALTERNATIVES
+                )
+            ):
+                hold_action = HOLD_ACTION_ALTERNATIVES
+            elif self.host.key_repeat_enabled:
+                hold_action = HOLD_ACTION_REPEAT
+        else:
+            hold_action = self.get_hold_action(key_event)
         if self.host.suggestions_ui.has_active_command_modifier():
             # Shortcuts must be emitted immediately; neither long-press
             # alternatives nor key repeat should take over a modified key.
             hold_action = None
-        can_gesture = self.can_start_gesture(key_event)
+        can_gesture = allow_gesture and self.can_start_gesture(key_event)
 
         self._press_widget = widget
         self._press_key_event = key_event
@@ -647,6 +731,8 @@ class KeyboardInputController(ControllerBase):
         self._press_can_gesture = can_gesture
         self._press_primary_emitted = False
         self._press_modifier_reset_pending = False
+        self._press_custom = custom
+        self._press_alternatives = tuple(alternatives)
 
         # Gesture-capable keys and keys with an alternatives popup must wait:
         # their primary character is emitted on release, or by the hold action.
@@ -654,7 +740,7 @@ class KeyboardInputController(ControllerBase):
         # because the whole hold is one logical key event.
         if not can_gesture and hold_action != HOLD_ACTION_ALTERNATIVES:
             keep_modifiers = hold_action == HOLD_ACTION_REPEAT
-            self.emit_key(key_event, keep_modifiers=keep_modifiers)
+            self.emit_press_key(key_event, keep_modifiers=keep_modifiers)
             if keep_modifiers:
                 self._press_modifier_reset_pending = True
             self._press_primary_emitted = True
@@ -687,6 +773,8 @@ class KeyboardInputController(ControllerBase):
         self._press_hold_action = None
         self._press_can_gesture = False
         self._press_primary_emitted = False
+        self._press_custom = False
+        self._press_alternatives = ()
 
     def can_start_gesture(self, key_event):
         return (
@@ -730,7 +818,10 @@ class KeyboardInputController(ControllerBase):
         ):
             return False
 
-        options = self.host.layouts.get_alternatives_for_press(key_event)
+        if self._press_custom:
+            options = self._press_alternatives
+        else:
+            options = self.host.layouts.get_alternatives_for_press(key_event)
         if not options:
             return False
 
@@ -819,13 +910,16 @@ class KeyboardInputController(ControllerBase):
 
             emitted = False
             if isinstance(selected, KeyAlternative):
-                self.emit_key(selected.key_event)
+                if self._press_custom:
+                    self.emit_configured_key(selected.key_event)
+                else:
+                    self.emit_key(selected.key_event)
                 emitted = True
             elif selected is not None:
                 emitted = self.emit_character(selected)
 
             if not emitted and not self._press_primary_emitted:
-                self.emit_key(press_key_event)
+                self.emit_press_key(press_key_event)
             self.cancel_press_session()
             return False
 
@@ -836,7 +930,7 @@ class KeyboardInputController(ControllerBase):
                     widget, event, press_key_event
                 )
             if not handled and not self._press_primary_emitted:
-                self.emit_key(press_key_event)
+                self.emit_press_key(press_key_event)
             self.cancel_press_session()
             return False
 
@@ -845,7 +939,7 @@ class KeyboardInputController(ControllerBase):
             return False
 
         if not self._press_primary_emitted:
-            self.emit_key(press_key_event)
+            self.emit_press_key(press_key_event)
         self.cancel_press_session()
         return False
 
@@ -859,7 +953,7 @@ class KeyboardInputController(ControllerBase):
         if self._press_widget is not widget or self._press_state != "pending":
             return False
         if not self._press_primary_emitted:
-            self.emit_key(key_event)
+            self.emit_press_key(key_event)
         self.cancel_press_session()
         return False
 
@@ -884,7 +978,7 @@ class KeyboardInputController(ControllerBase):
                 return False
             self._press_state = "repeat"
             if not self._press_primary_emitted:
-                self.emit_key(key_event, keep_modifiers=True)
+                self.emit_press_key(key_event, keep_modifiers=True)
                 self._press_modifier_reset_pending = True
                 self._press_primary_emitted = True
 
@@ -897,13 +991,51 @@ class KeyboardInputController(ControllerBase):
     def repeat_key(self, key_event):
         if self._repeat_key_event != key_event:
             return False
-        self.emit_key(key_event, keep_modifiers=True)
+        self.emit_press_key(key_event, keep_modifiers=True)
         return True
 
     def emit_shifted_key(self, key_event):
         modifiers = dict(self.modifiers)
         modifiers["Shift_L"] = True
         self.emit_key(key_event, modifiers)
+
+    def emit_press_key(self, key_event, keep_modifiers=False):
+        if self._press_custom:
+            self.emit_configured_key(
+                key_event, keep_modifiers=keep_modifiers
+            )
+        else:
+            self.emit_key(key_event, keep_modifiers=keep_modifiers)
+
+    def emit_configured_key(
+        self, key, keep_modifiers=False, force_shift=False
+    ):
+        """Emit a configured key name or layout character."""
+        if isinstance(key, str) and len(key) == 1:
+            key_event, layout_modifiers = self.character_to_key_event(key)
+            if key_event is not None:
+                modifiers = dict(self.modifiers)
+                for modifier, active in layout_modifiers.items():
+                    if active:
+                        modifiers[modifier] = True
+                if force_shift:
+                    modifiers["Shift_L"] = True
+                if self.gesture_controller is not None:
+                    self.gesture_controller.note_non_gesture_key()
+                self.host.suggestions_ui.track_current_word(
+                    key_event, modifiers
+                )
+                self.backend.emit_key(key_event, modifiers)
+                if not keep_modifiers:
+                    self.consume_modifiers()
+                return True
+
+        modifiers = None
+        if force_shift:
+            modifiers = dict(self.modifiers)
+            modifiers["Shift_L"] = True
+        self.emit_key(key, modifiers=modifiers, keep_modifiers=keep_modifiers)
+        return True
 
     def emit_key(self, key_event, modifiers=None, keep_modifiers=False):
         active_modifiers = self.modifiers if modifiers is None else modifiers

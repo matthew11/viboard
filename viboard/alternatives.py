@@ -193,7 +193,8 @@ class AlternativesPopup:
             cell.get_style_context().add_class("alternatives-cell")
             cell.set_can_focus(False)
             cell.set_size_request(cell_width, cell_height)
-            cell.set_tooltip_text(option.label)
+            if not getattr(self.keyboard, "lockscreen_mode", False):
+                cell.set_tooltip_text(option.label)
 
             if self.char_mode:
                 label = Gtk.Label(label=option.label)

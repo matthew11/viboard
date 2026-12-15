@@ -638,6 +638,47 @@ class KeyboardGridController(ControllerBase):
 
         return key_height, top_px, bottom_px
 
+    def prepare_for_window_height(self, target_window_height):
+        """Update key row heights before shrinking the window.
+
+        GtkWindow is non-resizable in docked mode and follows the preferred
+        height of its content.  If the key rows still advertise the old, larger
+        natural height when the surface is shrunk, GTK briefly allocates the
+        smaller size (labels collapse) and then requests the old height again
+        before the asynchronous row-gap idle runs.  Recompute the row heights
+        synchronously for the target height so the content prefers the smaller
+        size as soon as the resize request arrives.
+        """
+        if not self.key_button_placements or self.grid is None:
+            return False
+        if self.host.panel_mode.is_docked:
+            current_window_height = 0
+            try:
+                current_window_height = int(self.host.get_allocated_height())
+            except (AttributeError, TypeError, ValueError):
+                current_window_height = 0
+            if current_window_height <= 1:
+                try:
+                    _width, size_height = self.host.get_size()
+                    current_window_height = int(size_height)
+                except (AttributeError, TypeError, ValueError):
+                    current_window_height = 0
+            current_grid_height = int(self.grid.get_allocated_height())
+            if (
+                current_window_height <= 1
+                or current_grid_height <= 1
+                or target_window_height >= current_window_height
+            ):
+                return False
+            non_grid_height = max(
+                0, current_window_height - current_grid_height
+            )
+            target_grid_height = max(
+                1, int(round(float(target_window_height))) - non_grid_height
+            )
+            return self.apply_row_gaps(target_grid_height)
+        return False
+
     def schedule_row_gap_update(self, height):
         self._row_gap_pending_height = height
         if self._row_gap_update_pending:
@@ -838,26 +879,18 @@ class KeyboardGridController(ControllerBase):
             self.schedule_sync_label_fit()
 
     def set_show_altgr_values(self, enabled, sync_controls=True):
-        enabled = bool(enabled)
-        if enabled == self.host.show_altgr_values:
-            return
-
-        self.host.show_altgr_values = enabled
-        if sync_controls:
-            self.host.settings_ui.sync_display_controls()
-        self.update_key_labels()
-        self.host.settings_io.save_settings()
+        self.host.appearance_ui.set_show_altgr_values(
+            self.host.appearance_ui.active_mode(),
+            enabled,
+            sync_controls=sync_controls,
+        )
 
     def set_show_shifted_values(self, mode, sync_controls=True):
-        mode = self.normalize_shifted_values_mode(mode)
-        if mode == self.host.show_shifted_values:
-            return
-
-        self.host.show_shifted_values = mode
-        if sync_controls:
-            self.host.settings_ui.sync_display_controls()
-        self.update_key_labels()
-        self.host.settings_io.save_settings()
+        self.host.appearance_ui.set_show_shifted_values(
+            self.host.appearance_ui.active_mode(),
+            mode,
+            sync_controls=sync_controls,
+        )
 
     def normalize_shifted_values_mode(self, mode):
         value = str(mode).strip().lower().replace("-", "_")

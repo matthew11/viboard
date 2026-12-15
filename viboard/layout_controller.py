@@ -10,7 +10,7 @@ from .constants import (
     ORIENTATION_PORTRAIT,
 )
 from .gtk import Gdk, GLib
-from .keymaps import merge_key_map
+from .keymaps import F_KEYS, merge_key_map
 from .layouts import (
     KeyAlternative,
     discover_language_metadata,
@@ -1060,7 +1060,37 @@ class LayoutController(ControllerBase):
     def refresh_row_key_alternatives(self):
         config = self.get_layout_config()
         alternatives = {}
-        if config is not None and self.hidden_row_ids:
+        if config is None:
+            self.row_key_alternatives = alternatives
+            return
+
+        labels = self.get_active_key_labels()
+        hidden_key_extras = {}
+        if "hidden" in (config.get("alternative_include") or ()):
+            hidden_map = config.get("hidden_alternatives") or {}
+            visible = set(self._visible_key_events())
+            if isinstance(hidden_map, dict):
+                for host, hidden_list in hidden_map.items():
+                    if not isinstance(hidden_list, (list, tuple)):
+                        continue
+                    collected = []
+                    seen = {host}
+                    for hidden_key in hidden_list:
+                        if hidden_key not in F_KEYS or hidden_key in seen:
+                            continue
+                        seen.add(hidden_key)
+                        collected.append(
+                            KeyAlternative(
+                                hidden_key,
+                                labels.get(hidden_key, hidden_key),
+                            )
+                        )
+                    if collected:
+                        hidden_key_extras[host] = tuple(collected)
+                        if host in visible:
+                            alternatives[host] = collected
+
+        if self.hidden_row_ids:
             rows = config["rows"]
             settings = config.get("row_settings") or ()
             if len(settings) == len(rows):
@@ -1072,7 +1102,6 @@ class LayoutController(ControllerBase):
                     [key for key in row if not key.isspace()]
                     for row in rows
                 ]
-                labels = self.get_active_key_labels()
 
                 for row_index, setting in enumerate(settings):
                     if setting["id"] in self.hidden_row_ids:
@@ -1084,8 +1113,10 @@ class LayoutController(ControllerBase):
                     for key_index, visible_key in enumerate(
                         row_keys[row_index]
                     ):
+                        existing = list(alternatives.get(visible_key, ()))
                         seen = {visible_key}
-                        collected = []
+                        seen.update(item.key_event for item in existing)
+                        collected = existing
                         for reference in references:
                             for alternative in self._collect_hidden_row_keys(
                                 key_index,
@@ -1100,11 +1131,22 @@ class LayoutController(ControllerBase):
                                     continue
                                 seen.add(alternative.key_event)
                                 collected.append(alternative)
+                                for extra in hidden_key_extras.get(
+                                    alternative.key_event, ()
+                                ):
+                                    if extra.key_event in seen:
+                                        continue
+                                    seen.add(extra.key_event)
+                                    collected.append(extra)
 
                         if collected:
-                            alternatives[visible_key] = tuple(collected)
+                            alternatives[visible_key] = collected
 
-        self.row_key_alternatives = alternatives
+        self.row_key_alternatives = {
+            host: tuple(values)
+            for host, values in alternatives.items()
+            if values
+        }
 
     def apply_backend_key_map(self):
         config = self.get_layout_config()
@@ -1193,6 +1235,11 @@ class LayoutController(ControllerBase):
         self.host.tray.sync_tray_items()
         self.host.settings_io.save_settings()
         self.refresh_header_layout_selector()
+        refresh_header_keys = getattr(
+            self.host.header_ui, "refresh_header_key_labels", None
+        )
+        if refresh_header_keys is not None:
+            refresh_header_keys()
         self.host.settings_ui.refresh_row_visibility_controls()
         if rebuilt and self.host.input.gesture_controller is not None:
             self.host.input.gesture_controller.refresh_layout_cache()

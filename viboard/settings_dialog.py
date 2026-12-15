@@ -31,12 +31,16 @@ from .header_layout import (
     get_item_option,
     header_layout_mode,
 )
+from .keymaps import DEFAULT_KEY_MAP
 from .panel import (
     DOCK_HEIGHT_MAX,
     DOCK_HEIGHT_MIN,
     DOCK_HEIGHT_STEP,
     DOCK_MONITOR_LABELS,
     DOCK_MONITOR_POLICIES,
+    DOCK_RESIZE_HANDLE_HEIGHT_MAX,
+    DOCK_RESIZE_HANDLE_HEIGHT_MIN,
+    DOCK_RESIZE_HANDLE_HEIGHT_STEP,
     WINDOW_MODES,
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
@@ -46,6 +50,32 @@ from .panel import (
 
 from .context import ControllerBase
 from .xkb_layouts import DEFAULT_STYLE, STYLES
+
+
+def header_key_suggestion_display(value, label=None):
+    """Format a key suggestion with an optional layout label."""
+    if isinstance(label, str):
+        label = " ".join(label.split())
+    else:
+        label = ""
+    if label and label != value:
+        return f"{value} — {label}"
+    return value
+
+
+def header_key_completion_match(
+    completion, key, tree_iter, _user_data=None
+):
+    """Match a typed fragment against a key value or its display label."""
+    model = completion.get_model()
+    if model is None:
+        return False
+    query = (key or "").strip().casefold()
+    if not query:
+        return True
+    value = str(model.get_value(tree_iter, 0) or "")
+    display = str(model.get_value(tree_iter, 1) or "")
+    return query in value.casefold() or query in display.casefold()
 
 
 class SettingsDialogController(ControllerBase):
@@ -70,15 +100,20 @@ class SettingsDialogController(ControllerBase):
         self.settings_lockscreen_height = None
         self.settings_window_mode_combo = None
         self.settings_dock_height = None
+        self.settings_dock_resize_handle_height = None
         self.settings_dock_monitor_combo = None
         self.settings_header_height_spins = {}
         self.settings_header_show_close_checks = {}
+        self.settings_header_enabled_checks = {}
+        self.settings_header_title_checks = {}
+        self.settings_header_title_entries = {}
         self.settings_header_mode_stack = None
         self.settings_header_mode_switcher = None
         self.settings_header_item_lists = {}
         self.settings_header_add_buttons = {}
         self.settings_header_options_boxes = {}
         self.settings_header_option_controls = {}
+        self.settings_header_alternative_editors = {}
         self.settings_modifier_action_combos = {}
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
@@ -97,6 +132,13 @@ class SettingsDialogController(ControllerBase):
         self.landscape_layout_combo = None
         self.detection_label = None
         self.color_combobox = None
+        self.appearance_theme_combos = {}
+        self.appearance_opacity_adjustments = {}
+        self.appearance_opacity_scales = {}
+        self.appearance_altgr_checks = {}
+        self.appearance_shifted_combos = {}
+        self.settings_appearance_mode_stack = None
+        self.settings_appearance_mode_switcher = None
         self._placement_snapshot = None
         self._syncing_hold_controls = False
         self._syncing_display_controls = False
@@ -108,6 +150,94 @@ class SettingsDialogController(ControllerBase):
     def create_settings_page(self):
         page = Gtk.Grid(column_spacing=12, row_spacing=10)
         page.set_border_width(12)
+        return page
+
+    def create_appearance_mode_page(self, mode):
+        page = self.create_settings_page()
+        active_mode = self.host.appearance_ui.active_mode()
+        visual = self.host.appearance_ui.get_visual(mode)
+
+        theme_label = Gtk.Label(label="Theme", xalign=0)
+        theme_combo = Gtk.ComboBoxText()
+        for label, _color in COLOR_CHOICES:
+            theme_combo.append_text(label)
+        theme_combo.set_active(
+            self.host.theme.get_color_index_for(
+                visual["style_variant"], visual["bg_color"]
+            )
+        )
+        theme_combo.connect(
+            "changed", self.on_settings_appearance_theme_changed, mode
+        )
+        theme_combo.set_name("combobox")
+        for cell in theme_combo.get_cells():
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+            cell.set_property("width_chars", 3)
+        page.attach(theme_label, 0, 0, 1, 1)
+        page.attach(theme_combo, 1, 0, 1, 1)
+        self.appearance_theme_combos[mode] = theme_combo
+        if mode == active_mode:
+            self.color_combobox = theme_combo
+
+        opacity_label = Gtk.Label(label="Opacity", xalign=0)
+        adjustment = Gtk.Adjustment.new(
+            float(visual["opacity"]), 0.0, 1.0, 0.05, 0.05, 0.0
+        )
+        opacity_scale = Gtk.Scale(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            adjustment=adjustment,
+        )
+        opacity_scale.set_digits(2)
+        opacity_scale.set_draw_value(True)
+        opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        opacity_scale.set_tooltip_text("opacity")
+        opacity_scale.set_size_request(120, -1)
+        opacity_scale.connect(
+            "value-changed",
+            self.on_settings_appearance_opacity_changed,
+            mode,
+        )
+        page.attach(opacity_label, 0, 1, 1, 1)
+        page.attach(opacity_scale, 1, 1, 1, 1)
+        self.appearance_opacity_adjustments[mode] = adjustment
+        self.appearance_opacity_scales[mode] = opacity_scale
+        if mode == active_mode:
+            self.settings_opacity_scale = opacity_scale
+
+        altgr_values_check = Gtk.CheckButton(label="Show Alt Gr values")
+        altgr_values_check.set_active(visual["show_altgr_values"])
+        altgr_values_check.set_tooltip_text(
+            "Show the Alt Gr character in the lower right corner of each key."
+        )
+        altgr_values_check.connect(
+            "toggled", self.on_settings_appearance_altgr_toggled, mode
+        )
+        page.attach(altgr_values_check, 0, 2, 2, 1)
+        self.appearance_altgr_checks[mode] = altgr_values_check
+        if mode == active_mode:
+            self.settings_altgr_values_check = altgr_values_check
+
+        shifted_values_label = Gtk.Label(label="Shifted values", xalign=0)
+        shifted_values_combo = Gtk.ComboBoxText()
+        for shifted_mode in SHIFTED_VALUES_MODES:
+            shifted_values_combo.append(
+                shifted_mode, SHIFTED_VALUES_LABELS[shifted_mode]
+            )
+        shifted_values_combo.set_active_id(visual["show_shifted_values"])
+        shifted_values_combo.set_tooltip_text(
+            "Show the Shift character in the upper right corner of each key. "
+            "Only non-letters hides shifted alphabetic characters."
+        )
+        shifted_values_combo.connect(
+            "changed",
+            self.on_settings_appearance_shifted_changed,
+            mode,
+        )
+        page.attach(shifted_values_label, 0, 3, 1, 1)
+        page.attach(shifted_values_combo, 1, 3, 1, 1)
+        self.appearance_shifted_combos[mode] = shifted_values_combo
+        if mode == active_mode:
+            self.settings_shifted_values_combo = shifted_values_combo
         return page
 
     def create_header_mode_page(self, mode):
@@ -135,8 +265,23 @@ class SettingsDialogController(ControllerBase):
         )
         height_box.pack_start(height_spin, False, False, 0)
         height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
-        page.attach(height_label, 0, 0, 1, 1)
-        page.attach(height_box, 1, 0, 1, 1)
+        show_header_check = Gtk.CheckButton(label="Show header")
+        show_header_check.set_active(
+            self.host.header_ui.get_header_enabled(mode)
+        )
+        show_header_check.set_tooltip_text(
+            "Show the header in this mode. When disabled, the header and "
+            "its controls are hidden."
+        )
+        show_header_check.connect(
+            "toggled",
+            self.on_settings_header_enabled_toggled,
+            mode,
+        )
+        self.settings_header_enabled_checks[mode] = show_header_check
+        page.attach(show_header_check, 0, 0, 2, 1)
+        page.attach(height_label, 0, 1, 1, 1)
+        page.attach(height_box, 1, 1, 1, 1)
         show_close_check = Gtk.CheckButton(label="Show close button")
         show_close_check.set_active(
             self.host.header_ui.get_header_show_close(mode)
@@ -150,7 +295,38 @@ class SettingsDialogController(ControllerBase):
             mode,
         )
         self.settings_header_show_close_checks[mode] = show_close_check
-        page.attach(show_close_check, 0, 1, 2, 1)
+        page.attach(show_close_check, 0, 2, 2, 1)
+        title_check = Gtk.CheckButton(label="Show title")
+        title_check.set_active(
+            self.host.header_ui.get_header_title_visible(mode)
+        )
+        title_check.set_tooltip_text(
+            "Show the title in the centre of this mode's header."
+        )
+        title_check.connect(
+            "toggled",
+            self.on_settings_header_title_toggled,
+            mode,
+        )
+        self.settings_header_title_checks[mode] = title_check
+        page.attach(title_check, 0, 3, 2, 1)
+        title_label = Gtk.Label(label="Title text", xalign=0)
+        title_entry = Gtk.Entry()
+        title_entry.set_hexpand(True)
+        title_entry.set_placeholder_text(APP_DISPLAY_NAME)
+        title_entry.set_text(self.host.header_ui.get_header_title_text(mode))
+        title_entry.set_tooltip_text(
+            "Pango markup is supported, for example <b>bold</b> or "
+            f"<i>italic</i>. Leave empty to use {APP_DISPLAY_NAME}."
+        )
+        title_entry.connect(
+            "changed",
+            self.on_settings_header_title_text_changed,
+            mode,
+        )
+        self.settings_header_title_entries[mode] = title_entry
+        page.attach(title_label, 0, 4, 1, 1)
+        page.attach(title_entry, 1, 4, 1, 1)
         sides_box = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=10
         )
@@ -171,8 +347,8 @@ class SettingsDialogController(ControllerBase):
             True,
             0,
         )
-        page.attach(sides_box, 0, 2, 2, 1)
-        page.attach(self.create_header_options_panel(mode), 0, 3, 2, 1)
+        page.attach(sides_box, 0, 5, 2, 1)
+        page.attach(self.create_header_options_panel(mode), 0, 6, 2, 1)
         return page
 
     def create_header_options_panel(self, mode):
@@ -219,6 +395,17 @@ class SettingsDialogController(ControllerBase):
         self.settings_header_add_buttons[(mode, section)] = add_button
         return frame
 
+    def _header_item_display_label(self, item_id, item):
+        spec = HEADER_ITEM_REGISTRY.get(item_id, {})
+        default_label = spec.get("label", item_id)
+        if item_id != "key":
+            return default_label
+        key = get_item_option(item, "key") or "Esc"
+        label = get_item_option(item, "label")
+        if label and label != key:
+            return f"Key: {label} ({key})"
+        return f"Key: {key}"
+
     def create_header_item_row(self, mode, section, index, item, count):
         row = Gtk.ListBoxRow()
         row.set_activatable(False)
@@ -227,7 +414,9 @@ class SettingsDialogController(ControllerBase):
         box.set_border_width(4)
         item_id = item.get("id", "")
         spec = HEADER_ITEM_REGISTRY.get(item_id, {})
-        label = Gtk.Label(label=spec.get("label", item_id), xalign=0)
+        label = Gtk.Label(
+            label=self._header_item_display_label(item_id, item), xalign=0
+        )
         label.set_hexpand(True)
         label.set_ellipsize(Pango.EllipsizeMode.END)
         description = spec.get("description")
@@ -315,7 +504,10 @@ class SettingsDialogController(ControllerBase):
         dialog = Gtk.Dialog(
             title=f"Options for {APP_DISPLAY_NAME}",
             transient_for=self.dialog_parent(),
-            modal=True,
+            # Keep settings non-modal: the keyboard stays interactive for live
+            # preview, and a modal grab would block the lock-screen overlay
+            # window while the screen is locked.
+            modal=False,
         )
         dialog.add_button("Close", Gtk.ResponseType.CLOSE)
         dialog.connect("response", self.on_settings_dialog_response)
@@ -331,7 +523,10 @@ class SettingsDialogController(ControllerBase):
         general_page = self.create_settings_page()
         typing_page = self.create_settings_page()
         layout_page = self.create_settings_page()
-        appearance_page = self.create_settings_page()
+        appearance_page = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=10
+        )
+        appearance_page.set_border_width(12)
         header_page = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=10
         )
@@ -343,9 +538,7 @@ class SettingsDialogController(ControllerBase):
         prediction_check.connect("toggled", self.on_settings_prediction_toggled)
         general_page.attach(prediction_check, 0, 0, 2, 1)
 
-        gesture_check = Gtk.CheckButton(
-            label="Touch Typing (requires app restart)"
-        )
+        gesture_check = Gtk.CheckButton(label="Touch Typing")
         gesture_check.set_active(self.host.input.gesture_enabled)
         gesture_check.connect("toggled", self.on_settings_gesture_toggled)
         general_page.attach(gesture_check, 0, 1, 2, 1)
@@ -615,61 +808,28 @@ class SettingsDialogController(ControllerBase):
         self.settings_regenerate_xkb_button = regenerate_button
         self.settings_generated_layout_status = generated_status
 
-        theme_label = Gtk.Label(label="Theme", xalign=0)
-        color_combo = Gtk.ComboBoxText()
-        for label, _color in COLOR_CHOICES:
-            color_combo.append_text(label)
-        self.color_combobox = color_combo
-        color_combo.set_active(self.host.theme.get_color_active_index())
-        color_combo.connect("changed", self.host.theme.change_color)
-        color_combo.set_name("combobox")
-        for cell in color_combo.get_cells():
-            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
-            cell.set_property("width_chars", 3)
-        appearance_page.attach(theme_label, 0, 0, 1, 1)
-        appearance_page.attach(color_combo, 1, 0, 1, 1)
-
-        opacity_label = Gtk.Label(label="Opacity", xalign=0)
-        opacity_scale = Gtk.Scale(
-            orientation=Gtk.Orientation.HORIZONTAL,
-            adjustment=self.host.header_ui.opacity_adjustment,
+        appearance_mode_stack = Gtk.Stack()
+        appearance_mode_stack.set_transition_type(
+            Gtk.StackTransitionType.CROSSFADE
         )
-        opacity_scale.set_digits(2)
-        opacity_scale.set_draw_value(True)
-        opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
-        opacity_scale.set_tooltip_text("opacity")
-        opacity_scale.set_size_request(120, -1)
-        opacity_scale.connect("value-changed", self.host.theme.on_opacity_changed)
-        appearance_page.attach(opacity_label, 0, 1, 1, 1)
-        appearance_page.attach(opacity_scale, 1, 1, 1, 1)
-        self.settings_opacity_scale = opacity_scale
-
-        altgr_values_check = Gtk.CheckButton(label="Show Alt Gr values")
-        altgr_values_check.set_active(self.host.show_altgr_values)
-        altgr_values_check.set_tooltip_text(
-            "Show the Alt Gr character in the lower right corner of each key."
+        appearance_mode_stack.set_transition_duration(120)
+        appearance_mode_stack.set_hexpand(True)
+        for mode, mode_label in (
+            (HEADER_LAYOUT_FLOATING, "Floating"),
+            (HEADER_LAYOUT_DOCKED, "Docked"),
+        ):
+            appearance_mode_stack.add_titled(
+                self.create_appearance_mode_page(mode), mode, mode_label
+            )
+        appearance_mode_switcher = Gtk.StackSwitcher()
+        appearance_mode_switcher.set_stack(appearance_mode_stack)
+        appearance_mode_switcher.set_halign(Gtk.Align.START)
+        appearance_page.pack_start(
+            appearance_mode_switcher, False, False, 0
         )
-        altgr_values_check.connect(
-            "toggled", self.on_settings_altgr_values_toggled
-        )
-        appearance_page.attach(altgr_values_check, 0, 2, 2, 1)
-        self.settings_altgr_values_check = altgr_values_check
-
-        shifted_values_label = Gtk.Label(label="Shifted values", xalign=0)
-        shifted_values_combo = Gtk.ComboBoxText()
-        for mode in SHIFTED_VALUES_MODES:
-            shifted_values_combo.append(mode, SHIFTED_VALUES_LABELS[mode])
-        shifted_values_combo.set_active_id(self.host.show_shifted_values)
-        shifted_values_combo.set_tooltip_text(
-            "Show the Shift character in the upper right corner of each key. "
-            "Only non-letters hides shifted alphabetic characters."
-        )
-        shifted_values_combo.connect(
-            "changed", self.on_settings_shifted_values_changed
-        )
-        appearance_page.attach(shifted_values_label, 0, 3, 1, 1)
-        appearance_page.attach(shifted_values_combo, 1, 3, 1, 1)
-        self.settings_shifted_values_combo = shifted_values_combo
+        appearance_page.pack_start(appearance_mode_stack, False, False, 0)
+        self.settings_appearance_mode_stack = appearance_mode_stack
+        self.settings_appearance_mode_switcher = appearance_mode_switcher
 
         header_mode_stack = Gtk.Stack()
         header_mode_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -805,8 +965,36 @@ class SettingsDialogController(ControllerBase):
             "changed", self.on_settings_dock_monitor_changed
         )
         self.settings_dock_monitor_combo = dock_monitor_combo
-        system_page.attach(dock_monitor_label, 0, 4, 1, 1)
-        system_page.attach(dock_monitor_combo, 1, 4, 1, 1)
+        system_page.attach(dock_monitor_label, 0, 5, 1, 1)
+        system_page.attach(dock_monitor_combo, 1, 5, 1, 1)
+
+        handle_size_label = Gtk.Label(
+            label="Resize handle height", xalign=0
+        )
+        handle_size = Gtk.SpinButton.new_with_range(
+            DOCK_RESIZE_HANDLE_HEIGHT_MIN,
+            DOCK_RESIZE_HANDLE_HEIGHT_MAX,
+            DOCK_RESIZE_HANDLE_HEIGHT_STEP,
+        )
+        handle_size.set_numeric(True)
+        handle_size.set_value(self.host.dock_resize_handle_height)
+        handle_size.set_tooltip_text(
+            "Height of the docked resize handle in pixels. A larger value "
+            "makes the handle easier to grab with a finger and applies "
+            "immediately."
+        )
+        handle_size.connect(
+            "value-changed",
+            self.on_settings_dock_resize_handle_height_changed,
+        )
+        self.settings_dock_resize_handle_height = handle_size
+        handle_size_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        handle_size_box.pack_start(handle_size, False, False, 0)
+        handle_size_box.pack_start(Gtk.Label(label="px"), False, False, 0)
+        system_page.attach(handle_size_label, 0, 4, 1, 1)
+        system_page.attach(handle_size_box, 1, 4, 1, 1)
 
         if not (
             self.host.panel_mode.panel_backend is not None
@@ -822,7 +1010,7 @@ class SettingsDialogController(ControllerBase):
             )
             dock_hint.set_line_wrap(True)
             dock_hint.set_sensitive(False)
-            system_page.attach(dock_hint, 0, 5, 2, 1)
+            system_page.attach(dock_hint, 0, 6, 2, 1)
 
         modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
         typing_page.attach(modifier_section, 0, 4, 2, 1)
@@ -898,6 +1086,12 @@ class SettingsDialogController(ControllerBase):
                 header_layout_mode(self.host.window_mode)
             )
             self.settings_header_mode_stack.set_transition_duration(120)
+        if self.settings_appearance_mode_stack is not None:
+            self.settings_appearance_mode_stack.set_transition_duration(0)
+            self.settings_appearance_mode_stack.set_visible_child_name(
+                header_layout_mode(self.host.window_mode)
+            )
+            self.settings_appearance_mode_stack.set_transition_duration(120)
 
     def on_settings_dialog_response(self, dialog, response_id):
         dialog.destroy()
@@ -922,15 +1116,20 @@ class SettingsDialogController(ControllerBase):
         self.settings_lockscreen_height = None
         self.settings_window_mode_combo = None
         self.settings_dock_height = None
+        self.settings_dock_resize_handle_height = None
         self.settings_dock_monitor_combo = None
         self.settings_header_height_spins = {}
         self.settings_header_show_close_checks = {}
+        self.settings_header_enabled_checks = {}
+        self.settings_header_title_checks = {}
+        self.settings_header_title_entries = {}
         self.settings_header_mode_stack = None
         self.settings_header_mode_switcher = None
         self.settings_header_item_lists = {}
         self.settings_header_add_buttons = {}
         self.settings_header_options_boxes = {}
         self.settings_header_option_controls = {}
+        self.settings_header_alternative_editors = {}
         self.settings_modifier_action_combos = {}
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
@@ -952,6 +1151,13 @@ class SettingsDialogController(ControllerBase):
         self.landscape_layout_combo = None
         self.detection_label = None
         self.color_combobox = None
+        self.appearance_theme_combos = {}
+        self.appearance_opacity_adjustments = {}
+        self.appearance_opacity_scales = {}
+        self.appearance_altgr_checks = {}
+        self.appearance_shifted_combos = {}
+        self.settings_appearance_mode_stack = None
+        self.settings_appearance_mode_switcher = None
         if snapshot is not None:
             GLib.idle_add(self.host.panel_mode.apply_placement_changes, snapshot)
 
@@ -1052,17 +1258,31 @@ class SettingsDialogController(ControllerBase):
             return
         self.host.input.set_alternatives_enabled(widget.get_active())
 
-    def on_settings_altgr_values_toggled(self, widget):
+    def on_settings_appearance_theme_changed(self, widget, mode):
         if self._syncing_display_controls:
             return
-        self.host.grid_ui.set_show_altgr_values(widget.get_active())
+        label = widget.get_active_text()
+        if label is not None:
+            self.host.appearance_ui.set_theme(mode, label)
 
-    def on_settings_shifted_values_changed(self, widget):
+    def on_settings_appearance_opacity_changed(self, widget, mode):
         if self._syncing_display_controls:
             return
-        mode = widget.get_active_id()
-        if mode is not None:
-            self.host.grid_ui.set_show_shifted_values(mode)
+        self.host.appearance_ui.set_opacity(mode, widget.get_value())
+
+    def on_settings_appearance_altgr_toggled(self, widget, mode):
+        if self._syncing_display_controls:
+            return
+        self.host.appearance_ui.set_show_altgr_values(
+            mode, widget.get_active()
+        )
+
+    def on_settings_appearance_shifted_changed(self, widget, mode):
+        if self._syncing_display_controls:
+            return
+        value = widget.get_active_id()
+        if value is not None:
+            self.host.appearance_ui.set_show_shifted_values(mode, value)
 
     def on_settings_key_repeat_interval_changed(self, widget):
         self.host.input.set_key_repeat_interval(widget.get_value())
@@ -1080,10 +1300,24 @@ class SettingsDialogController(ControllerBase):
             self.host.settings_io.save_settings()
 
     def on_settings_dock_height_changed(self, widget):
-        height = self.host.settings_io.clamp_dock_height(widget.get_value())
-        if height != self.host.dock_height:
-            self.host.dock_height = height
+        height = self.host.settings_io.clamp_dock_height(
+            widget.get_value()
+        )
+        if height == self.host.dock_height:
+            return
+        self.host.dock_height = height
+        if self.host.panel_mode.is_docked:
+            self.host.panel_mode.apply_dock_height()
+        else:
             self.host.settings_io.save_settings()
+        if self._placement_snapshot is not None:
+            mode, _old_height, monitor = self._placement_snapshot
+            self._placement_snapshot = (mode, height, monitor)
+
+    def on_settings_dock_resize_handle_height_changed(self, widget):
+        if self._syncing_display_controls:
+            return
+        self.host.set_dock_resize_handle_height(widget.get_value())
 
     def on_settings_dock_monitor_changed(self, widget):
         policy = widget.get_active_id()
@@ -1096,6 +1330,11 @@ class SettingsDialogController(ControllerBase):
             return
         self.host.header_ui.set_header_height(mode, widget.get_value())
 
+    def on_settings_header_enabled_toggled(self, widget, mode):
+        if self._syncing_header_controls:
+            return
+        self.host.header_ui.set_header_enabled(mode, widget.get_active())
+
     def on_settings_header_show_close_toggled(self, widget, mode):
         if self._syncing_header_controls:
             return
@@ -1103,10 +1342,25 @@ class SettingsDialogController(ControllerBase):
             mode, widget.get_active()
         )
 
+    def on_settings_header_title_toggled(self, widget, mode):
+        if self._syncing_header_controls:
+            return
+        self.host.header_ui.set_header_title_visible(
+            mode, widget.get_active()
+        )
+
+    def on_settings_header_title_text_changed(self, widget, mode):
+        if self._syncing_header_controls:
+            return
+        self.host.header_ui.set_header_title_text(mode, widget.get_text())
+
     def sync_header_controls(self):
         if (
             not self.settings_header_height_spins
             and not self.settings_header_show_close_checks
+            and not self.settings_header_enabled_checks
+            and not self.settings_header_title_checks
+            and not self.settings_header_title_entries
         ):
             return
         self._syncing_header_controls = True
@@ -1121,6 +1375,20 @@ class SettingsDialogController(ControllerBase):
                 value = self.host.header_ui.get_header_show_close(mode)
                 if check.get_active() != value:
                     check.set_active(value)
+            for mode, check in (
+                self.settings_header_enabled_checks.items()
+            ):
+                value = self.host.header_ui.get_header_enabled(mode)
+                if check.get_active() != value:
+                    check.set_active(value)
+            for mode, check in self.settings_header_title_checks.items():
+                value = self.host.header_ui.get_header_title_visible(mode)
+                if check.get_active() != value:
+                    check.set_active(value)
+            for mode, entry in self.settings_header_title_entries.items():
+                value = self.host.header_ui.get_header_title_text(mode)
+                if entry.get_text() != value:
+                    entry.set_text(value)
         finally:
             self._syncing_header_controls = False
 
@@ -1160,6 +1428,12 @@ class SettingsDialogController(ControllerBase):
             if key[0] == mode
         ]:
             del self.settings_header_option_controls[key]
+        for key in [
+            key
+            for key in self.settings_header_alternative_editors
+            if key[0] == mode
+        ]:
+            del self.settings_header_alternative_editors[key]
         if hint:
             label = Gtk.Label(label=hint, xalign=0)
             label.set_line_wrap(True)
@@ -1196,7 +1470,9 @@ class SettingsDialogController(ControllerBase):
         box = self.settings_header_options_boxes.get(mode)
         if box is None:
             return
-        title = Gtk.Label(label=spec.get("label", item_id), xalign=0)
+        title = Gtk.Label(
+            label=self._header_item_display_label(item_id, item), xalign=0
+        )
         box.pack_start(title, False, False, 0)
         schema = spec.get("options", {})
         if not schema:
@@ -1215,12 +1491,15 @@ class SettingsDialogController(ControllerBase):
             label = Gtk.Label(
                 label=descriptor.get("label", key), xalign=0
             )
+            if descriptor.get("type") == "key_list":
+                label.set_valign(Gtk.Align.START)
             row.pack_start(label, False, False, 0)
             control = self.create_header_option_control(
                 mode, section, index, key, descriptor, item
             )
             if control is not None:
-                row.pack_start(control, False, False, 0)
+                expand = descriptor.get("type") in ("str", "key_list")
+                row.pack_start(control, expand, expand, 0)
                 unit = descriptor.get("unit")
                 if unit:
                     row.pack_start(Gtk.Label(label=unit), False, False, 0)
@@ -1290,7 +1569,257 @@ class SettingsDialogController(ControllerBase):
                 key,
             )
             return control
+        if option_type == "str":
+            control = Gtk.Entry()
+            control.set_hexpand(True)
+            control.set_text(
+                str(value)
+                if value is not None
+                else str(descriptor.get("default", ""))
+            )
+            control.connect(
+                "changed",
+                self.on_settings_header_option_str_changed,
+                mode,
+                section,
+                index,
+                key,
+            )
+            if key == "key":
+                self.attach_header_key_completion(control)
+            return control
+        if option_type == "key_list":
+            return self.create_header_alternatives_editor(
+                mode, section, index, key, value or []
+            )
         return None
+
+    def get_header_key_suggestions(self):
+        """Return ``(value, display)`` key suggestions for completions."""
+        suggestions = {}
+
+        def add(value, label=None):
+            if not isinstance(value, str):
+                return
+            value = value.strip()
+            if not value:
+                return
+            display = header_key_suggestion_display(value, label)
+            existing = suggestions.get(value)
+            if existing is None:
+                suggestions[value] = display
+            elif display != value and existing == value:
+                suggestions[value] = display
+
+        for token in DEFAULT_KEY_MAP:
+            add(token)
+
+        layouts = getattr(self.host, "layouts", None)
+        labels = {}
+        rows = []
+        if layouts is not None:
+            try:
+                labels = layouts.get_active_key_labels() or {}
+            except (AttributeError, TypeError, ValueError):
+                labels = {}
+            try:
+                rows = layouts.get_active_key_rows() or []
+            except (AttributeError, TypeError, ValueError):
+                rows = []
+        for row in rows:
+            for token in row:
+                if not isinstance(token, str):
+                    continue
+                add(token, labels.get(token))
+
+        lookup = {}
+        if layouts is not None:
+            lookup = getattr(layouts, "layout_character_lookup", {}) or {}
+        for char in lookup:
+            add(char)
+        return tuple(suggestions.items())
+
+    def refresh_header_key_completion(self, entry):
+        if entry is None:
+            return
+        completion = entry.get_completion()
+        if completion is None:
+            return
+        store = completion.get_model()
+        if store is None:
+            return
+        store.clear()
+        for value, display in self.get_header_key_suggestions():
+            store.append([value, display])
+
+    def attach_header_key_completion(self, entry):
+        store = Gtk.ListStore(str, str)
+        completion = Gtk.EntryCompletion()
+        completion.set_model(store)
+        completion.set_text_column(1)
+        completion.set_minimum_key_length(0)
+        completion.set_popup_completion(True)
+        completion.set_inline_selection(False)
+        completion.set_inline_completion(False)
+        completion.set_match_func(header_key_completion_match, None)
+        completion.connect(
+            "match-selected",
+            self.on_header_key_completion_match_selected,
+            entry,
+        )
+        entry.set_completion(completion)
+        entry.connect(
+            "focus-in-event", self.on_header_key_entry_focus_in
+        )
+        self.refresh_header_key_completion(entry)
+        return completion
+
+    def on_header_key_entry_focus_in(self, entry, event):
+        self.refresh_header_key_completion(entry)
+        return False
+
+    def on_header_key_completion_match_selected(
+        self, completion, model, tree_iter, entry
+    ):
+        value = model.get_value(tree_iter, 0)
+        if not value:
+            return False
+        entry.set_text(value)
+        entry.set_position(-1)
+        return True
+
+    def create_header_alternatives_editor(
+        self, mode, section, index, key, alternatives
+    ):
+        container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        container.set_hexpand(True)
+        rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        container.pack_start(rows_box, False, False, 0)
+        editor = {"rows_box": rows_box, "rows": []}
+        self.settings_header_alternative_editors[(mode, key)] = editor
+        for alternative in alternatives:
+            if not isinstance(alternative, dict):
+                continue
+            self.append_header_alternative_row(
+                editor,
+                mode,
+                section,
+                index,
+                key,
+                alternative.get("key", ""),
+                alternative.get("label", ""),
+            )
+        add_button = Gtk.Button(label="Add alternative")
+        add_button.connect(
+            "clicked",
+            self.on_settings_header_alternative_add,
+            mode,
+            section,
+            index,
+            key,
+            editor,
+        )
+        container.pack_start(add_button, False, False, 0)
+        return container
+
+    def append_header_alternative_row(
+        self, editor, mode, section, index, key, key_value, label_value
+    ):
+        row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        key_entry = Gtk.Entry()
+        key_entry.set_width_chars(8)
+        key_entry.set_placeholder_text("Key")
+        key_entry.set_text(str(key_value or ""))
+        label_entry = Gtk.Entry()
+        label_entry.set_hexpand(True)
+        label_entry.set_placeholder_text("Label")
+        label_entry.set_text(str(label_value or ""))
+        remove_button = Gtk.Button(label="✕")
+        remove_button.set_relief(Gtk.ReliefStyle.NONE)
+        remove_button.set_tooltip_text("Remove alternative")
+        row_data = {
+            "box": row_box,
+            "key_entry": key_entry,
+            "label_entry": label_entry,
+        }
+        editor["rows"].append(row_data)
+        row_box.pack_start(key_entry, False, False, 0)
+        row_box.pack_start(label_entry, True, True, 0)
+        row_box.pack_start(remove_button, False, False, 0)
+        key_entry.connect(
+            "changed",
+            self.on_settings_header_alternative_changed,
+            editor,
+            mode,
+            section,
+            index,
+            key,
+        )
+        self.attach_header_key_completion(key_entry)
+        label_entry.connect(
+            "changed",
+            self.on_settings_header_alternative_changed,
+            editor,
+            mode,
+            section,
+            index,
+            key,
+        )
+        remove_button.connect(
+            "clicked",
+            self.on_settings_header_alternative_remove,
+            editor,
+            row_data,
+            mode,
+            section,
+            index,
+            key,
+        )
+        editor["rows_box"].pack_start(row_box, False, False, 0)
+
+    def on_settings_header_alternative_add(
+        self, widget, mode, section, index, key, editor
+    ):
+        self.append_header_alternative_row(
+            editor, mode, section, index, key, "", ""
+        )
+        editor["rows_box"].show_all()
+
+    def on_settings_header_alternative_remove(
+        self, widget, editor, row_data, mode, section, index, key
+    ):
+        if row_data in editor["rows"]:
+            editor["rows"].remove(row_data)
+        parent = row_data["box"].get_parent()
+        if parent is not None:
+            parent.remove(row_data["box"])
+        self.save_header_alternatives(
+            editor, mode, section, index, key
+        )
+
+    def on_settings_header_alternative_changed(
+        self, widget, editor, mode, section, index, key
+    ):
+        self.save_header_alternatives(
+            editor, mode, section, index, key
+        )
+
+    def save_header_alternatives(
+        self, editor, mode, section, index, key
+    ):
+        alternatives = []
+        for row_data in editor["rows"]:
+            key_text = row_data["key_entry"].get_text().strip()
+            if not key_text:
+                continue
+            label_text = row_data["label_entry"].get_text().strip()
+            entry = {"key": key_text}
+            if label_text:
+                entry["label"] = label_text
+            alternatives.append(entry)
+        self.host.header_ui.set_header_item_option(
+            mode, section, index, key, alternatives
+        )
 
     def on_settings_header_option_int_changed(
         self, widget, mode, section, index, key
@@ -1314,6 +1843,13 @@ class SettingsDialogController(ControllerBase):
             self.host.header_ui.set_header_item_option(
                 mode, section, index, key, value
             )
+
+    def on_settings_header_option_str_changed(
+        self, widget, mode, section, index, key
+    ):
+        self.host.header_ui.set_header_item_option(
+            mode, section, index, key, widget.get_text()
+        )
 
     def rebuild_header_add_menu(self, mode, section):
         add_button = self.settings_header_add_buttons.get((mode, section))
@@ -1635,25 +2171,44 @@ class SettingsDialogController(ControllerBase):
                 )
         self.host.tray.sync_tray_items()
 
+    def sync_appearance_controls(self):
+        if not self.appearance_theme_combos:
+            return
+        self._syncing_display_controls = True
+        try:
+            for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
+                visual = self.host.appearance_ui.get_visual(mode)
+                theme_combo = self.appearance_theme_combos.get(mode)
+                if theme_combo is not None:
+                    index = self.host.theme.get_color_index_for(
+                        visual["style_variant"], visual["bg_color"]
+                    )
+                    if theme_combo.get_active() != index:
+                        theme_combo.set_active(index)
+                adjustment = self.appearance_opacity_adjustments.get(mode)
+                if adjustment is not None:
+                    value = float(visual["opacity"])
+                    if abs(adjustment.get_value() - value) > 1e-6:
+                        adjustment.set_value(value)
+                altgr_check = self.appearance_altgr_checks.get(mode)
+                if altgr_check is not None:
+                    if altgr_check.get_active() != visual["show_altgr_values"]:
+                        altgr_check.set_active(visual["show_altgr_values"])
+                shifted_combo = self.appearance_shifted_combos.get(mode)
+                if shifted_combo is not None:
+                    if (
+                        shifted_combo.get_active_id()
+                        != visual["show_shifted_values"]
+                    ):
+                        shifted_combo.set_active_id(
+                            visual["show_shifted_values"]
+                        )
+        finally:
+            self._syncing_display_controls = False
+
     def sync_display_controls(self):
         self._syncing_display_controls = True
         try:
-            if self.settings_altgr_values_check is not None:
-                if (
-                    self.settings_altgr_values_check.get_active()
-                    != self.host.show_altgr_values
-                ):
-                    self.settings_altgr_values_check.set_active(
-                        self.host.show_altgr_values
-                    )
-            if self.settings_shifted_values_combo is not None:
-                if (
-                    self.settings_shifted_values_combo.get_active_id()
-                    != self.host.show_shifted_values
-                ):
-                    self.settings_shifted_values_combo.set_active_id(
-                        self.host.show_shifted_values
-                    )
             if self.settings_auto_visibility_check is not None:
                 if (
                     self.settings_auto_visibility_check.get_active()
@@ -1699,6 +2254,13 @@ class SettingsDialogController(ControllerBase):
                     self.host.dock_height
                 ):
                     self.settings_dock_height.set_value(self.host.dock_height)
+            if self.settings_dock_resize_handle_height is not None:
+                if int(self.settings_dock_resize_handle_height.get_value()) != (
+                    self.host.dock_resize_handle_height
+                ):
+                    self.settings_dock_resize_handle_height.set_value(
+                        self.host.dock_resize_handle_height
+                    )
             if self.settings_dock_monitor_combo is not None:
                 if (
                     self.settings_dock_monitor_combo.get_active_id()
@@ -1709,6 +2271,7 @@ class SettingsDialogController(ControllerBase):
                     )
         finally:
             self._syncing_display_controls = False
+        self.sync_appearance_controls()
 
     def sync_hold_controls(self):
         self._syncing_hold_controls = True

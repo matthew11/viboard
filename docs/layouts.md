@@ -399,14 +399,14 @@ There are four sources, and they are merged:
    | `altgr_shift` | Non-alphabetic Shift+AltGr (level 4) characters of visible keys. |
    | `rare_letters` | Alphabetic AltGr and Shift+AltGr characters of visible keys. |
    | `shift` | All Shift-level values of visible keys. |
-   | `hidden` | Characters of hidden keys, attached to the visible host keys declared in `hidden_alternatives`. |
+   | `hidden` | Characters of hidden keys, attached to the visible host keys declared in `hidden_alternatives`. Multi-character hidden function keys (`F1`–`F12`) are attached as key alternatives instead of characters. |
 
    `altgr`, `altgr_shift` and `rare_letters` are normally used together:
    the first two cover symbols, `rare_letters` covers letters. For example,
    the generated compact layout uses:
 
    ```json
-   "alternative_include": ["altgr", "altgr_shift", "rare_letters"]
+   "alternative_include": ["altgr", "altgr_shift", "rare_letters", "hidden"]
    ```
 
 3. **`auto_alternatives`**
@@ -442,7 +442,9 @@ There are four sources, and they are merged:
      and must not appear in `rows`.
    - With `"alternative_include": ["hidden"]`, the characters of the hidden
      keys are attached to the host key. This is how the mini layout hides its
-     number row and rare punctuation.
+     number row and rare punctuation. Hidden keys with a multi-character
+     control label, such as `F1`–`F12`, become key alternatives that emit
+     that key event instead.
 
 ### Resolution and reachability
 
@@ -523,6 +525,9 @@ Rules:
   a visible key offers the corresponding hidden key. Pairing is index-based:
   `hidden_index = visible_index + offset`. Gap entries are ignored, so they do
   not consume positions. Out-of-range positions are ignored.
+- If a taken-over hidden key itself carries hidden key alternatives (for
+  example an `F1`–`F12` alternative), those alternatives are inherited by the
+  visible key's popup as well.
 - Takeover is transitive but only through hidden rows: if `B` takes over
   hidden `A` and `C` takes over hidden `B`, `C` receives keys from both. A
   visible intermediate row stops the chain. Offsets add along the chain.
@@ -774,16 +779,15 @@ and Enter, so the row ends flush at column 30.
   - The template is 46 units wide.
 - **Compact**
   - Five-row main block.
-  - Uses `alternative_include: ["altgr", "altgr_shift", "rare_letters"]` to
-    expose AltGr characters on long-press.
+  - Uses `alternative_include: ["altgr", "altgr_shift", "rare_letters", "hidden"]` to expose AltGr characters and hidden key alternatives on long-press.
+  - Hidden `F1`–`F12` keys are offered as long-press alternatives on the number row: `1`–`0` carry F1–F10, `-` carries F11 and `=` carries F12.
+  - The number row (`number_row`) is hideable; the QWERTY row below declares `takeover_rows` for it, so hiding the number row moves its keys and their F-key alternatives to the QWERTY row's long-press options.
 - **Mini**
-  - Four rows. The number row, rare punctuation and the ISO extra key are
-    hidden keys.
+  - Four rows. The number row, rare punctuation and the ISO extra key are hidden keys.
   - `hidden_alternatives` attaches them to visible keys.
-  - `alternative_include: ["accents", "hidden"]` provides accented vowels and
-    the hidden characters.
-  - Digits are attached to Q–P by character, not by physical position, so
-    layouts such as Hungarian and AZERTY still put the correct digits there.
+  - `alternative_include: ["accents", "hidden"]` provides accented vowels, the hidden characters and long-press key alternatives.
+  - Digits are attached to Q–P by character, not by physical position, so layouts such as Hungarian and AZERTY still put the correct digits there.
+  - `F1`–`F12` are offered as long-press alternatives on the top row: Q–P carry F1–F10, Tab carries F11 and Backspace carries F12.
 
 ### Generated marker
 

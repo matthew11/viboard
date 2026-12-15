@@ -5,7 +5,6 @@ from .constants import APP_DISPLAY_NAME, APP_ID, BASE_APP_ID
 
 
 KWIN_RULES_SYSTEM_FILE = "/etc/xdg/kwinrulesrc"
-KWIN_RULE_LEGACY_OPTIONS = ("title", "titlematch")
 KWIN_RULE_GEOMETRY_OPTIONS = ("position", "positionrule", "size", "sizerule")
 
 
@@ -103,6 +102,11 @@ def get_kwin_rule_values():
         "wmclass": APP_ID,
         "wmclassmatch": "1",
         "wmclasscomplete": "false",
+        # Restrict the rule to the keyboard toplevel. Dialogs such as the
+        # settings or About window have their own titles, so they keep normal
+        # focus and stacking behaviour.
+        "title": APP_DISPLAY_NAME,
+        "titlematch": "1",
         "above": "true",
         "aboverule": "2",
         "acceptfocus": "false",
@@ -199,8 +203,6 @@ def write_kwin_rule(config_file=None):
     for option in list(config.options(rule_name)):
         if option.endswith("[$d]"):
             config.remove_option(rule_name, option)
-    for option in KWIN_RULE_LEGACY_OPTIONS:
-        config.remove_option(rule_name, option)
     for option in KWIN_RULE_GEOMETRY_OPTIONS:
         config.remove_option(rule_name, option)
 

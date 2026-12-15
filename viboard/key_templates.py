@@ -168,12 +168,28 @@ def _main_placements(
 
 
 def compact_template(include_lsgt=True):
-    """The five-row main block without the function/navigation/numpad area."""
+    """The five-row main block without the function/navigation/numpad area.
+
+    The number row can be hidden; the QWERTY row below takes over its keys
+    and their alternatives as long-press options.
+    """
     return Template(
         name="compact",
         rows=5,
         width=MAIN_WIDTH,
         placements=tuple(_main_placements(include_lsgt=include_lsgt)),
+        row_settings={
+            0: {
+                "id": "number_row",
+                "label": "Number row",
+                "hideable": True,
+            },
+            1: {
+                "takeover_rows": [
+                    {"id": "number_row", "offset": 0},
+                ],
+            },
+        },
     )
 
 

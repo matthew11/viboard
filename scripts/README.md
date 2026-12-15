@@ -32,6 +32,15 @@ This directory contains helper scripts used by viboard installation and integrat
   - Convenience helper for local development installs.
   - Handles `meson setup`, `meson compile`, and `meson install` with options for build dir, prefix, and sudo.
 
+- capture-screenshots.py
+  - Renders the images in `screenshots/` with real GTK widgets inside
+    `Gtk.OffscreenWindow`s, so it never captures the user's desktop.
+  - Requires GTK 3, PyGObject, Pillow (`python3-pil`) and a display where GTK
+    can initialise; the windows themselves are never mapped.
+  - `--list` shows the scenarios; repeat `--only NAME` to render a subset.
+  - Hardware integration (uinput, tray, focus detection) is stubbed like in the
+    GUI test suite.
+
 - install-dev-desktop.sh
   - Registers a **Viboard (Development)** desktop entry that runs the source tree directly.
   - Compiles `dev/viboard-dev-launcher.c` and uses a separate desktop/Wayland app ID, so it coexists with a normal installation.

@@ -24,14 +24,15 @@ from .constants import (
     SHIFTED_VALUES_OFF,
 )
 from .dictionaries import DictionaryService
+from .dock_resize import DockResizeHandle
 from .gtk import Gdk, GLib, Gtk, Pango
 from .input_backends import (
     InputBackendUnavailable,
     NullInputBackend,
     UInputBackend,
 )
+from .appearance import AppearanceController
 from .header_bar import HeaderController
-from .header_layout import parse_header_layout
 from .keyboard_grid import KeyboardGridController
 from .keyboard_input import KeyboardInputController
 from .language_detection import LanguageDetectionController
@@ -39,6 +40,7 @@ from .layout_controller import LayoutController
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
     DOCK_MONITOR_BUILT_IN,
+    DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT,
     WINDOW_MODE_FLOATING,
 )
 from .panel_mode import PanelModeController
@@ -103,9 +105,10 @@ class VirtualKeyboard(Gtk.Window):
     lockscreen_height = shared_setting("lockscreen_height")
     window_mode = shared_setting("window_mode")
     dock_height = shared_setting("dock_height")
+    dock_resize_handle_height = shared_setting("dock_resize_handle_height")
     dock_monitor = shared_setting("dock_monitor")
     dock_last_output = shared_setting("dock_last_output")
-    header_layout = shared_setting("header_layout")
+    appearance = shared_setting("appearance")
     hold_priority = shared_setting("hold_priority")
     alternatives_enabled = shared_setting("alternatives_enabled")
     show_altgr_values = shared_setting("show_altgr_values")
@@ -155,6 +158,7 @@ class VirtualKeyboard(Gtk.Window):
         # Feature controllers. They own their feature state and use this window
         # only for shared preferences, geometry and GTK lifecycle access.
         self.theme = ThemeController(self)
+        self.appearance_ui = AppearanceController(self)
         self.settings_io = SettingsIOController(self)
         self.tray = TrayController(self)
         self.panel_mode = PanelModeController(
@@ -214,9 +218,11 @@ class VirtualKeyboard(Gtk.Window):
             self.lockscreen_height = self.LOCKSCREEN_HEIGHT_DEFAULT
             self.window_mode = WINDOW_MODE_FLOATING
             self.dock_height = DOCK_HEIGHT_DEFAULT
+            self.dock_resize_handle_height = (
+                DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT
+            )
             self.dock_monitor = DOCK_MONITOR_BUILT_IN
             self.dock_last_output = ""
-            self.header_layout = ""
             self.hold_priority = HOLD_PRIORITY_ALTERNATIVES
             self.alternatives_enabled = True
             self.auto_show_on_focus = True
@@ -240,9 +246,7 @@ class VirtualKeyboard(Gtk.Window):
                     "Warning: Could not read local window settings "
                     f"({exc}). Using default values."
                 )
-        self.header_ui._header_layouts = parse_header_layout(
-            getattr(self, "header_layout", "")
-        )
+        self.appearance_ui.sync_live_from_store()
         self.layouts.current_orientation = self.layouts.get_screen_orientation()
         self.layouts.keyboard_layout = self.layouts.resolve_layout_for_orientation(
             self.language, self.layouts.current_orientation
@@ -282,6 +286,11 @@ class VirtualKeyboard(Gtk.Window):
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(content)
+        # Only packed into the content box by PanelModeController when the
+        # window is actually docked.
+        self.dock_resize_handle = DockResizeHandle(
+            self, self.dock_resize_handle_height
+        )
 
         self.warning_banner = WarningBanner()
         content.pack_start(self.warning_banner, False, False, 0)
@@ -352,6 +361,13 @@ class VirtualKeyboard(Gtk.Window):
         grid.connect("size-allocate", self.grid_ui.on_grid_size_allocate)
         self.grid_ui.grid = grid
         grid_overlay.add(grid)
+        self.dock_resize_preview = Gtk.Label()
+        self.dock_resize_preview.set_name("dock-resize-preview")
+        self.dock_resize_preview.set_no_show_all(True)
+        self.dock_resize_preview.set_halign(Gtk.Align.CENTER)
+        self.dock_resize_preview.set_valign(Gtk.Align.CENTER)
+        self.dock_resize_preview.set_can_focus(False)
+        grid_overlay.add_overlay(self.dock_resize_preview)
         self.theme.apply_css()
         if self.suggestions_ui.text_prediction_enabled:
             GLib.idle_add(self.suggestions_ui.update_suggestion_bar_scale)
@@ -592,6 +608,16 @@ class VirtualKeyboard(Gtk.Window):
             self.settings_ui.sync_display_controls()
         self.settings_io.save_settings()
 
+    def set_dock_resize_handle_height(self, height, sync_controls=True):
+        height = self.settings_io.clamp_dock_resize_handle_height(height)
+        if height == self.dock_resize_handle_height:
+            return
+        self.dock_resize_handle_height = height
+        self.dock_resize_handle.set_handle_size(height)
+        if sync_controls:
+            self.settings_ui.sync_display_controls()
+        self.settings_io.save_settings()
+
     def refresh_settings_ui(self):
         """Re-render widgets that depend on settings changed in another window.
 
@@ -684,6 +710,7 @@ class VirtualKeyboard(Gtk.Window):
             GLib.source_remove(self.panel_mode._keep_above_timer_id)
             self.panel_mode._keep_above_timer_id = None
         self.panel_mode.update_active_tracking(False)
+        self.panel_mode.destroy_resize_guide()
         if self.panel_mode._monitors_signal_id is not None:
             try:
                 screen = self.get_screen()

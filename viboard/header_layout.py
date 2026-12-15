@@ -1,14 +1,12 @@
 """Data-driven header-bar layout and widget registry.
 
-The config stores the normalized layout object in ``settings.json``. Floating
-and docked modes have independent layouts. The registry below defines which
-items exist, which sides accept them, and whether they may appear more than
-once. Parsing is deliberately forgiving: an invalid or partially unknown
+A mode's header configuration lives under
+``settings.appearance[mode].header``. The registry below defines which items
+exist, which sides accept them, and whether they may appear more than once.
+Parsing is deliberately forgiving: an invalid or partially unknown
 configuration falls back to the built-in defaults instead of leaving the
 window without a usable header.
 """
-
-import json
 
 
 HEADER_SECTION_LEFT = "left"
@@ -94,6 +92,48 @@ HEADER_ITEM_REGISTRY = {
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
     },
+    "key": {
+        "label": "Key",
+        "description": "Send a configured keyboard key, with optional alternatives",
+        "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
+        "allow_multiple": True,
+        "options": {
+            "key": {
+                "type": "str",
+                "label": "Key",
+                "default": "Esc",
+                "hint": (
+                    "Key name (Tab, Esc, Enter, Backspace, F1, "
+                    "arrows, ...) or a single character"
+                ),
+            },
+            "label": {
+                "type": "str",
+                "label": "Label",
+                "default": "",
+                "hint": "Text shown on the button. Empty uses the key label.",
+            },
+            "width": {
+                "type": "int",
+                "label": "Width",
+                "min": 0,
+                "max": 400,
+                "step": 10,
+                "default": 0,
+                "unit": "px",
+                "hint": "0 = automatic",
+            },
+            "alternatives": {
+                "type": "key_list",
+                "label": "Alternatives",
+                "default": [],
+                "hint": (
+                    "Long-press choices. Each has a key and an optional "
+                    "label."
+                ),
+            },
+        },
+    },
     "opacity": {
         "label": "Opacity slider",
         "description": "Change the keyboard opacity",
@@ -129,16 +169,65 @@ HEADER_ITEM_REGISTRY = {
         "description": "Keyboard title in the centre",
         "sections": {HEADER_SECTION_CENTER},
         "allow_multiple": False,
+        "options": {
+            "show": {
+                "type": "bool",
+                "label": "Show title",
+                "default": True,
+                "hint": "Show the title in the centre of the header",
+            },
+            "text": {
+                "type": "str",
+                "label": "Title text",
+                "default": "",
+                "hint": (
+                    "Leave empty to use the application name. Pango markup "
+                    "such as <b>bold</b> and <i>italic</i> is supported."
+                ),
+            },
+        },
     },
     "separator": {
         "label": "Separator",
-        "description": "Vertical divider between controls",
+        "description": "Visible vertical divider between controls",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": True,
+        "options": {
+            "style": {
+                "type": "choice",
+                "label": "Style",
+                "choices": (
+                    "subtle",
+                    "strong",
+                    "accent",
+                    "dashed",
+                    "dotted",
+                ),
+                "choice_labels": {
+                    "subtle": "Subtle line",
+                    "strong": "Strong line",
+                    "accent": "Accent colour",
+                    "dashed": "Dashed",
+                    "dotted": "Dotted",
+                },
+                "default": "subtle",
+                "hint": "Visual style of the divider line",
+            },
+            "thickness": {
+                "type": "int",
+                "label": "Thickness",
+                "min": 1,
+                "max": 8,
+                "step": 1,
+                "default": 2,
+                "unit": "px",
+                "hint": "Width of the divider line",
+            },
+        },
     },
     "spacer": {
         "label": "Spacer",
-        "description": "Pushes the neighbouring items apart",
+        "description": "Invisible gap; 0 fills the available space",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": True,
         "options": {
@@ -194,6 +283,36 @@ def normalize_option_value(descriptor, value):
         if value in descriptor.get("choices", ()):
             return value
         return default
+    if option_type == "str":
+        if not isinstance(value, str):
+            return default
+        normalized = value.strip()
+        return normalized or default
+    if option_type == "key_list":
+        if not isinstance(value, list):
+            return []
+        normalized = []
+        for entry in value:
+            if isinstance(entry, str):
+                entry = {"key": entry}
+            if not isinstance(entry, dict):
+                continue
+            key = entry.get("key")
+            if not isinstance(key, str):
+                continue
+            key = key.strip()
+            if not key:
+                continue
+            label = entry.get("label", "")
+            if not isinstance(label, str):
+                label = ""
+            label = label.strip()
+            item = {"key": key}
+            if label:
+                item["label"] = label
+            if item not in normalized:
+                normalized.append(item)
+        return normalized
     return default
 
 
@@ -231,7 +350,7 @@ def _item(item_id):
     return {"id": item_id, "options": {}}
 
 
-def _default_mode_layout():
+def default_header_mode_layout():
     return {
         "enabled": True,
         "show_close": True,
@@ -247,13 +366,6 @@ def _default_mode_layout():
         ],
         "center": [_item("title")],
         "right": [_item("opacity"), _item("menu")],
-    }
-
-
-def default_header_layouts():
-    return {
-        HEADER_LAYOUT_FLOATING: _default_mode_layout(),
-        HEADER_LAYOUT_DOCKED: _default_mode_layout(),
     }
 
 
@@ -318,8 +430,8 @@ def _normalize_section(entries, section, seen):
     return normalized
 
 
-def _normalize_mode(raw):
-    default = _default_mode_layout()
+def normalize_header_mode(raw):
+    default = default_header_mode_layout()
     if not isinstance(raw, dict):
         return default
     layout = {
@@ -337,36 +449,3 @@ def _normalize_mode(raw):
         entries = raw[section] if section in raw else default[section]
         layout[section] = _normalize_section(entries, section, seen)
     return layout
-
-
-def parse_header_layout(raw):
-    """Parse the stored header layout object, falling back to defaults."""
-    defaults = default_header_layouts()
-    if isinstance(raw, dict):
-        data = raw
-    elif not raw or not str(raw).strip():
-        return defaults
-    else:
-        try:
-            data = json.loads(raw)
-        except (TypeError, ValueError):
-            return defaults
-    if not isinstance(data, dict):
-        return defaults
-    modes = data.get("modes", data)
-    if not isinstance(modes, dict):
-        return defaults
-    layouts = {}
-    for mode in HEADER_LAYOUT_MODES:
-        layouts[mode] = _normalize_mode(modes.get(mode))
-    return layouts
-
-
-def dump_header_layout(layouts):
-    """Serialize layouts as the JSON object stored in settings.json."""
-    return {"version": 1, "modes": layouts}
-
-
-def layout_for_mode(layouts, window_mode):
-    key = header_layout_mode(window_mode)
-    return layouts.get(key) or _default_mode_layout()

@@ -19,6 +19,7 @@ class KeyboardHost(Protocol):
 
     tray: Any
     theme: Any
+    appearance_ui: Any
     settings_io: Any
     panel_mode: Any
     header_ui: Any

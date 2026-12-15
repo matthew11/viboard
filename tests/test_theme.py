@@ -74,8 +74,16 @@ def test_header_theme_selector_changes_theme_and_syncs_settings(keyboard):
         keyboard.settings_ui.color_combobox.get_active_text()
         == target_label
     )
-    assert keyboard.config["settings"]["style_variant"] == "enhanced"
-    assert keyboard.config["settings"]["bg_color"] == target_color[1]
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"][
+            "style_variant"
+        ]
+        == "enhanced"
+    )
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["bg_color"]
+        == target_color[1]
+    )
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -134,9 +142,8 @@ def test_theme_css_styles_viboard_menus(keyboard):
 def test_theme_css_uses_the_active_mode_header_height(make_keyboard):
     keyboard = make_keyboard(
         "[DEFAULT]\n"
-        "style_variant = onboard\n"
-        'header_layout = {"version":1,"modes":{'
-        '"floating":{"height":80},"docked":{"height":120}}}\n'
+        'appearance = {"floating":{"header":{"height":80}},'
+        '"docked":{"header":{"height":120}}}\n'
     )
 
     keyboard.theme.apply_css()
@@ -164,12 +171,19 @@ def test_theme_css_styles_dock_buttons(keyboard):
     assert "#close-keyboard-button" in css
     assert "#dock-bottom-button.checked" in css
     assert "#dock-top-button.checked" in css
+    assert "#header-key-button.checked" in css
+    assert "#header-separator" in css
+    assert "header-separator-subtle" in css
+    assert "header-separator-strong" in css
+    assert "header-separator-accent" in css
+    assert "header-separator-dashed" in css
+    assert "header-separator-dotted" in css
 
 
 def test_unknown_theme_falls_back_and_shows_warning(make_keyboard):
     keyboard = make_keyboard(
         "[DEFAULT]\n"
-        "style_variant = classic\n"
+        'appearance = {"floating":{"style_variant":"classic"}}\n'
         "language = en\n"
         "auto_layout = False\n"
     )

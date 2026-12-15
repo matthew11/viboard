@@ -70,22 +70,43 @@ def test_generate_layouts_returns_requested_styles():
     assert "KP_Plus" in full_numpad["keys"]
     assert full["keys"]["\\"]["width"] == 3
     assert full_numpad["keys"]["\\"]["width"] == 3
-    assert "F1" not in compact["keys"]
+    assert "F1" not in {key for row in compact["rows"] for key in row}
+    assert compact["keys"]["F1"] == {"label": "F1"}
+    assert compact["hidden_alternatives"]["1"] == ["F1"]
+    assert compact["hidden_alternatives"]["0"] == ["F10"]
+    assert compact["hidden_alternatives"]["-"] == ["F11"]
+    assert compact["hidden_alternatives"]["="] == ["F12"]
     assert "1" in mini["keys"]
     assert "1" not in {key for row in mini["rows"] for key in row}
-    assert mini["hidden_alternatives"]["Q"] == ["1"]
+    assert mini["hidden_alternatives"]["Q"] == ["1", "F1"]
+    assert mini["hidden_alternatives"]["P"] == ["0", "F10"]
+    assert mini["hidden_alternatives"]["Tab"] == ["F11"]
+    assert mini["hidden_alternatives"]["Backspace"] == ["F12"]
+    assert mini["keys"]["F12"] == {"label": "F12"}
     assert mini["alternative_include"] == ["accents", "hidden"]
     assert compact["alternative_include"] == [
         "altgr",
         "altgr_shift",
         "rare_letters",
+        "hidden",
     ]
     assert "alternative_include" not in full
     assert "alternative_include" not in full_numpad
     assert "alternatives" not in mini["keys"]["Q"]
     assert full["row_settings"] == {"0": {"gap_bottom": 50}}
     assert full_numpad["row_settings"] == {"0": {"gap_bottom": 50}}
-    assert "row_settings" not in compact
+    assert compact["row_settings"] == {
+        "0": {
+            "id": "number_row",
+            "label": "Number row",
+            "hideable": True,
+        },
+        "1": {
+            "takeover_rows": [
+                {"id": "number_row", "offset": 0},
+            ],
+        },
+    }
     assert "row_settings" not in mini
 
     # Default sizes are implied by KEY_WIDTHS and are not written.
@@ -102,8 +123,10 @@ def test_mini_declares_hidden_alternatives_and_accent_groups():
         "hu", "hu", styles=("mini",)
     )["mini"]
     assert mini["alternative_include"] == ["accents", "hidden"]
-    assert mini["hidden_alternatives"]["Q"] == ["1"]
-    assert mini["hidden_alternatives"]["P"] == ["`"]
+    assert mini["hidden_alternatives"]["Q"] == ["1", "F1"]
+    assert mini["hidden_alternatives"]["P"] == ["`", "F10"]
+    assert mini["hidden_alternatives"]["Tab"] == ["F11"]
+    assert mini["hidden_alternatives"]["Backspace"] == ["F12"]
     assert mini["hidden_alternatives"][","] == [";", "'"]
     assert "'" in mini["keys"]
     visible = {key for row in mini["rows"] for key in row}

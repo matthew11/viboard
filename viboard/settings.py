@@ -15,6 +15,9 @@ window: opacity is forced to 1.0, and text prediction and swipe typing are
 forced off.  Those must not modify the user's normal-window preference.
 """
 
+from .appearance import default_appearance
+
+
 class KeyboardSettings:
     """Live settings shared by all keyboard windows."""
 
@@ -22,6 +25,7 @@ class KeyboardSettings:
         self.config = {}
         self.layout_preferences = {}
         self.layout_states = {}
+        self.appearance = default_appearance()
 
 
 def shared_setting(name):

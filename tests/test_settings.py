@@ -3,7 +3,16 @@
 import json
 from types import SimpleNamespace
 
-from viboard.constants import SHIFTED_VALUES_MODES, SHIFTED_VALUES_OFF
+from viboard.appearance import (
+    APPEARANCE_DOCKED,
+    APPEARANCE_FLOATING,
+    default_appearance,
+)
+from viboard.constants import (
+    COLOR_CHOICES,
+    SHIFTED_VALUES_MODES,
+    SHIFTED_VALUES_OFF,
+)
 from viboard.settings_io import SettingsIOController
 from viboard.window import VirtualKeyboard
 
@@ -91,9 +100,7 @@ def read_settings(settings=None, languages=None):
 
 FULL_CONFIG = """\
 [DEFAULT]
-bg_color = 10, 20, 30
-opacity = 0.75
-style_variant = enhanced
+appearance = {"floating":{"style_variant":"enhanced","bg_color":"10, 20, 30","opacity":"0.75","show_altgr_values":true,"show_shifted_values":"non_letters"}}
 text_prediction_enabled = False
 start_minimized = True
 tray_icon_enabled = False
@@ -110,8 +117,6 @@ key_repeat_interval_ms = 250
 lockscreen_height = 500
 hold_priority = repeat
 alternatives_enabled = False
-show_altgr_values = True
-show_shifted_values = non_letters
 modifier_single_action = locked
 modifier_double_action = off
 modifier_long_action = panel
@@ -164,8 +169,9 @@ def test_missing_colour_options_keep_defaults_and_load_prefs():
             }
         },
     )
-    assert host.bg_color == "0,0,0"
-    assert host.theme.opacity == "0.90"
+    assert host.appearance == default_appearance()
+    assert host.appearance[APPEARANCE_FLOATING]["bg_color"] == "0,0,0"
+    assert host.appearance[APPEARANCE_FLOATING]["opacity"] == "0.90"
     assert host.language == "hu"
     assert host.layout_preferences == {
         "hu": {"portrait": "hu", "landscape": "hu-full"}
@@ -208,6 +214,15 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
         data = json.load(config_file)
     assert data["version"] == 1
     settings = data["settings"]
+    for legacy in (
+        "bg_color",
+        "opacity",
+        "style_variant",
+        "show_altgr_values",
+        "show_shifted_values",
+        "header_layout",
+    ):
+        assert legacy not in settings
 
     assert settings["layout_lock"] is False
     assert settings["tray_icon_enabled"] is True
@@ -216,8 +231,14 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert settings["lockscreen_height"] == 420
     assert settings["hold_priority"] == "repeat"
     assert settings["alternatives_enabled"] is False
-    assert settings["show_altgr_values"] is True
-    assert settings["show_shifted_values"] == "non_letters"
+    assert settings["appearance"]["floating"]["style_variant"] == "enhanced"
+    assert settings["appearance"]["floating"]["bg_color"] == "10,20,30"
+    assert settings["appearance"]["floating"]["opacity"] == "0.75"
+    assert settings["appearance"]["floating"]["show_altgr_values"] is True
+    assert (
+        settings["appearance"]["floating"]["show_shifted_values"]
+        == "non_letters"
+    )
     assert settings["modifier_single_action"] == "locked"
     assert settings["modifier_double_action"] == "off"
     assert settings["modifier_long_action"] == "panel"
@@ -241,8 +262,9 @@ def test_defaults_are_loaded_without_a_config_file():
     assert host.lockscreen_height == 370
     assert host.hold_priority == "alternatives"
     assert host.alternatives_enabled is True
-    assert host.show_altgr_values is False
-    assert host.show_shifted_values == "off"
+    for mode in (APPEARANCE_FLOATING, APPEARANCE_DOCKED):
+        assert host.appearance[mode]["show_altgr_values"] is False
+        assert host.appearance[mode]["show_shifted_values"] == "off"
     assert host.modifier_single_action == "oneshot"
     assert host.modifier_double_action == "panel"
     assert host.modifier_long_action == "locked"
@@ -265,13 +287,22 @@ def test_malformed_lockscreen_height_falls_back():
 
 
 def test_invalid_shifted_values_mode_falls_back_to_off():
-    host = read_settings({"show_shifted_values": "something-else"})
-    assert host.show_shifted_values == "off"
+    host = read_settings(
+        {"appearance": {"floating": {"show_shifted_values": "something-else"}}}
+    )
+    assert (
+        host.appearance[APPEARANCE_FLOATING]["show_shifted_values"] == "off"
+    )
 
 
 def test_shifted_values_accepts_hyphenated_non_letters():
-    host = read_settings({"show_shifted_values": "non-letters"})
-    assert host.show_shifted_values == "non_letters"
+    host = read_settings(
+        {"appearance": {"floating": {"show_shifted_values": "non-letters"}}}
+    )
+    assert (
+        host.appearance[APPEARANCE_FLOATING]["show_shifted_values"]
+        == "non_letters"
+    )
 
 
 def test_invalid_hold_priority_falls_back():
@@ -337,7 +368,9 @@ def test_window_local_settings_survive_shared_settings_rebuild(
     from viboard.panel import NoopPanelBackend
 
     normal = make_keyboard()
-    normal.theme.opacity = "0.55"
+    normal.appearance_ui.set_opacity(
+        normal.appearance_ui.active_mode(), 0.55
+    )
     normal.suggestions_ui.text_prediction_enabled = False
     normal.input.gesture_enabled = False
     normal.input.gesture_visual_feedback_enabled = False
@@ -365,9 +398,11 @@ def test_window_local_settings_survive_shared_settings_rebuild(
 
 def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal = make_keyboard()
-    normal.bg_color = "10,20,30"
-    normal.style_variant = "enhanced"
-    normal.show_shifted_values = "all"
+    target_label, target_color = COLOR_CHOICES[1]
+    normal.appearance_ui.set_theme(APPEARANCE_FLOATING, target_label)
+    normal.appearance_ui.set_show_shifted_values(
+        APPEARANCE_FLOATING, "all"
+    )
     normal.key_repeat_enabled = False
     normal.key_repeat_interval_ms = 250
     normal.lockscreen_height = 420
@@ -386,7 +421,7 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     )
 
     assert lockscreen.keyboard_settings is normal.keyboard_settings
-    assert lockscreen.bg_color == "10,20,30"
+    assert lockscreen.bg_color == target_color[1]
     assert lockscreen.style_variant == "enhanced"
     assert lockscreen.show_shifted_values == "all"
     assert lockscreen.key_repeat_enabled is False

@@ -3,11 +3,9 @@
 from .constants import (
     COLOR_CHOICES,
     ENHANCED_BACKGROUND_PRESET,
-    ONBOARD_BACKGROUND_PRESET,
 )
 from .environment import DESKTOP_ENV
 from .gtk import GLib, Gtk
-from .header_layout import layout_for_mode, parse_header_layout
 
 
 from .context import ControllerBase
@@ -23,7 +21,6 @@ class ThemeController(ControllerBase):
         self.css_screen = None
         self._css_provider_registered = False
         self._opacity_css_pending = False
-        self._syncing_color_controls = False
 
     def remove_css_provider(self):
         if self._css_provider_registered and self.css_screen is not None:
@@ -103,6 +100,9 @@ class ThemeController(ControllerBase):
         lock_key_background = "transparent"
         lock_key_image = "none"
         lock_key_color = "white"
+        header_separator_subtle = "rgba(255, 255, 255, 0.32)"
+        header_separator_strong = "rgba(255, 255, 255, 0.68)"
+        header_separator_accent = "#00CACB"
         header_text = "white"
         menu_background = "black"
         menu_text = "white"
@@ -136,6 +136,9 @@ class ThemeController(ControllerBase):
                 f"{rgba((75, 86, 109), 1.0)}, {rgba((42, 51, 69), 1.0)})"
             )
             lock_key_color = rgba((244, 247, 251), 1.0)
+            header_separator_subtle = rgba((239, 243, 250), 0.32)
+            header_separator_strong = rgba((239, 243, 250), 0.68)
+            header_separator_accent = "#00CACB"
             header_text = rgba((239, 243, 250), 1.0)
             menu_background = rgba((31, 39, 53), 1.0)
             menu_text = header_text
@@ -157,7 +160,8 @@ class ThemeController(ControllerBase):
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
-            #viboard-main headerbar {{
+            headerbar.viboard-headerbar {{
+                color: {rgba((239, 243, 250), 1.0)};
                 background-color: {rgba((31, 39, 53), 0.96)};
                 background-image: linear-gradient(
                     to bottom,
@@ -171,7 +175,7 @@ class ThemeController(ControllerBase):
                 min-height: 18px;
             }}
 
-            #viboard-main headerbar button {{
+            headerbar.viboard-headerbar button {{
                 min-width: 1px;
                 min-height: 1px;
                 padding: 0px;
@@ -189,12 +193,12 @@ class ThemeController(ControllerBase):
                 {gnome_specific};
             }}
 
-            #viboard-main headerbar .titlebutton {{
+            headerbar.viboard-headerbar .titlebutton {{
                 min-width: 16px;
                 min-height: 16px;
             }}
 
-            #viboard-main headerbar button:hover,
+            headerbar.viboard-headerbar button:hover,
             #viboard-main #combobox button.combo:hover {{
                 background-image: linear-gradient(
                     to bottom,
@@ -203,7 +207,7 @@ class ThemeController(ControllerBase):
                 );
             }}
 
-            #viboard-main headerbar button:active,
+            headerbar.viboard-headerbar button:active,
             #viboard-main #combobox button.combo:active {{
                 background-image: linear-gradient(
                     to bottom,
@@ -212,11 +216,11 @@ class ThemeController(ControllerBase):
                 );
             }}
 
-            #viboard-main headerbar button label {{
+            headerbar.viboard-headerbar button label {{
                 color: {rgba((239, 243, 250), 1.0)};
             }}
 
-            #viboard-main headerbar .title {{
+            headerbar.viboard-headerbar .title {{
                 color: {rgba((239, 243, 250), 0.72)};
                 font-weight: 600;
             }}
@@ -394,6 +398,34 @@ class ThemeController(ControllerBase):
                     {rgba((38, 49, 68), 1.0)}
                 );
             }}
+
+            #viboard-main #dock-resize-handle {{
+                background-color: transparent;
+            }}
+
+            #viboard-main #dock-resize-grip {{
+                background-color: {rgba((239, 243, 250), 0.28)};
+                border-radius: 2px;
+                min-width: 48px;
+                min-height: 3px;
+            }}
+
+            #viboard-main #dock-resize-handle:hover #dock-resize-grip,
+            #viboard-main #dock-resize-handle.dragging #dock-resize-grip {{
+                background-color: {rgba((239, 243, 250), 0.65)};
+            }}
+
+            #viboard-main #dock-resize-preview {{
+                background-color: {rgba((18, 24, 33), 1.0)};
+                border: 2px solid {rgba((138, 163, 200), 1.0)};
+                border-radius: 12px;
+                color: {rgba((244, 247, 251), 1.0)};
+                min-width: 96px;
+                padding: 8px 18px;
+                font-size: 20px;
+                font-weight: 700;
+                box-shadow: 0 3px 10px {rgba((0, 0, 0), 0.45)};
+            }}
             """
         elif self.host.style_variant == "enhanced":
             base_rgb = parse_rgb_value(self.host.bg_color)
@@ -419,6 +451,9 @@ class ThemeController(ControllerBase):
             lock_key_background = rgba(key_rgb, 1.0)
             lock_key_image = "none"
             lock_key_color = f"rgb({rgb_css(text_rgb)})"
+            header_separator_subtle = rgba(header_text_rgb, 0.32)
+            header_separator_strong = rgba(header_text_rgb, 0.68)
+            header_separator_accent = accent
             popup_background = f"rgb({rgb_css(adjust_rgb(window_rgb, 8))})"
             popup_border = rgba(adjust_rgb(hover_rgb, 24), 0.55)
             popup_cell_background = f"rgb({rgb_css(key_rgb)})"
@@ -434,15 +469,17 @@ class ThemeController(ControllerBase):
                 color: rgb({rgb_css(text_rgb)});
             }}
 
-            #viboard-main headerbar {{
+            headerbar.viboard-headerbar {{
+                color: {header_text};
                 background-color: {rgba(header_rgb, 1.0)};
+                background-image: none;
                 border: 0px;
                 box-shadow: none;
                 padding: 0px 2px;
                 min-height: 18px;
             }}
 
-            #viboard-main headerbar button {{
+            headerbar.viboard-headerbar button {{
                 min-width: 1px;
                 min-height: 1px;
                 padding: 0px;
@@ -455,27 +492,30 @@ class ThemeController(ControllerBase):
                 {gnome_specific};
             }}
 
-            #viboard-main headerbar .titlebutton {{
+            headerbar.viboard-headerbar .titlebutton {{
                 min-width: 16px;
                 min-height: 16px;
             }}
 
-            #viboard-main headerbar button:hover,
+            headerbar.viboard-headerbar button:hover,
             #viboard-main #combobox button.combo:hover {{
                 border: 1px solid {accent};
                 background-color: {rgba(key_rgb, 0.85)};
                 background-image: none;
             }}
 
-            #viboard-main headerbar button:active,
+            headerbar.viboard-headerbar button:active,
             #viboard-main #combobox button.combo:active {{
                 border: 1px solid {header_text};
                 background-color: {rgba(pressed_rgb, 1.0)};
                 background-image: none;
             }}
 
-            #viboard-main headerbar button label,
-            #viboard-main headerbar .title {{
+            headerbar.viboard-headerbar button label {{
+                color: {header_text};
+            }}
+
+            headerbar.viboard-headerbar .title {{
                 color: {header_text};
             }}
 
@@ -618,6 +658,34 @@ class ThemeController(ControllerBase):
                 border: 1px solid {accent};
                 background-color: {rgba(hover_rgb, 1.0)};
             }}
+
+            #viboard-main #dock-resize-handle {{
+                background-color: transparent;
+            }}
+
+            #viboard-main #dock-resize-grip {{
+                background-color: {rgba(header_text_rgb, 0.28)};
+                border-radius: 2px;
+                min-width: 48px;
+                min-height: 3px;
+            }}
+
+            #viboard-main #dock-resize-handle:hover #dock-resize-grip,
+            #viboard-main #dock-resize-handle.dragging #dock-resize-grip {{
+                background-color: {rgba(header_text_rgb, 0.65)};
+            }}
+
+            #viboard-main #dock-resize-preview {{
+                background-color: {popup_background};
+                border: 2px solid {accent};
+                border-radius: 12px;
+                color: {header_text};
+                min-width: 96px;
+                padding: 8px 18px;
+                font-size: 20px;
+                font-weight: 700;
+                box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+            }}
             """
 
         css += f"""
@@ -738,6 +806,7 @@ class ThemeController(ControllerBase):
                 border: 1px solid rgba(255, 255, 255, 0.45);
                 border-radius: 4px;
                 background-color: rgba(0, 0, 0, 0.55);
+                background-image: none;
                 color: {lock_key_color};
                 font-size: 14px;
                 padding: 0px;
@@ -806,11 +875,59 @@ class ThemeController(ControllerBase):
             #viboard-main #key-repeat-button.checked,
             #viboard-main #auto-visibility-button.checked,
             #viboard-main #dock-bottom-button.checked,
-            #viboard-main #dock-top-button.checked {{
+            #viboard-main #dock-top-button.checked,
+            #viboard-main #header-key-button.checked {{
                 border: {lock_key_border};
                 background-color: {lock_key_background};
                 background-image: {lock_key_image};
                 color: {lock_key_color};
+            }}
+
+            #viboard-main #header-key-button.checked label {{
+                color: {lock_key_color};
+            }}
+
+            #viboard-main #header-separator {{
+                min-height: 24px;
+                margin: 0px 4px;
+                border: none;
+                border-radius: 1px;
+                background-color: transparent;
+                background-image: none;
+            }}
+
+            #viboard-main #header-separator.header-separator-subtle {{
+                background-color: {header_separator_subtle};
+            }}
+
+            #viboard-main #header-separator.header-separator-strong {{
+                background-color: {header_separator_strong};
+            }}
+
+            #viboard-main #header-separator.header-separator-accent {{
+                background-color: {header_separator_accent};
+            }}
+
+            #viboard-main #header-separator.header-separator-dashed {{
+                background-color: transparent;
+                background-image: repeating-linear-gradient(
+                    to bottom,
+                    {header_separator_strong} 0px,
+                    {header_separator_strong} 5px,
+                    transparent 5px,
+                    transparent 10px
+                );
+            }}
+
+            #viboard-main #header-separator.header-separator-dotted {{
+                background-color: transparent;
+                background-image: repeating-linear-gradient(
+                    to bottom,
+                    {header_separator_strong} 0px,
+                    {header_separator_strong} 2px,
+                    transparent 2px,
+                    transparent 5px
+                );
             }}
         """
 
@@ -935,10 +1052,8 @@ class ThemeController(ControllerBase):
         # The configured header height is a minimum.  GTK adds the bar's
         # natural content height on top of it, which keeps the setting working
         # when the header items become editable.
-        header_layout = layout_for_mode(
-            parse_header_layout(self.host.header_layout),
-            self.host.window_mode,
-        )
+        active_mode = self.host.appearance_ui.active_mode()
+        header_layout = self.host.appearance_ui.get_header(active_mode)
         header_height = header_layout.get("height", 0)
         if header_height:
             header_height = int(header_height)
@@ -948,7 +1063,7 @@ class ThemeController(ControllerBase):
             # border box becomes square when the content width is 2px smaller.
             header_button_width = max(0, header_height - 2)
             css += f"""
-            #viboard-main headerbar {{
+            headerbar.viboard-headerbar {{
                 min-height: {header_height}px;
             }}
 
@@ -973,8 +1088,12 @@ class ThemeController(ControllerBase):
             self._css_provider_registered = True
             self.css_screen = screen
 
-    def on_opacity_changed(self, widget):
-        self.opacity = f"{widget.get_value():.2f}"
+    def set_opacity(self, value):
+        try:
+            opacity = max(0.0, min(1.0, float(value)))
+        except (TypeError, ValueError):
+            return
+        self.opacity = f"{opacity:.2f}"
         if self._opacity_css_pending:
             return
         self._opacity_css_pending = True
@@ -985,57 +1104,33 @@ class ThemeController(ControllerBase):
         self.apply_css()
         return False
 
-    def change_color(self, widget):
-        if self._syncing_color_controls:
-            return
-        self.set_color_by_label(widget.get_active_text())
-
-    def set_color_by_label(self, selected_label):
-        selected_color = self.host.color_map.get(selected_label)
-        if selected_color is None:
-            return
-        if selected_color == ONBOARD_BACKGROUND_PRESET:
-            self.host.style_variant = "onboard"
-        elif (
-            isinstance(selected_color, tuple)
-            and len(selected_color) == 2
-            and selected_color[0] == ENHANCED_BACKGROUND_PRESET
-        ):
-            self.host.style_variant = "enhanced"
-            self.host.bg_color = selected_color[1]
-        self.apply_css()
-        self.sync_color_controls()
-        self.host.settings_io.save_settings()
-
-    def sync_color_controls(self):
-        self._syncing_color_controls = True
-        try:
-            combo = self.host.settings_ui.color_combobox
-            if combo is not None:
-                index = self.get_color_active_index()
-                if combo.get_active() != index:
-                    combo.set_active(index)
-            refresh = getattr(
-                self.host.header_ui, "refresh_theme_selector", None
-            )
-            if refresh is not None:
-                refresh()
-        finally:
-            self._syncing_color_controls = False
-
-    def get_color_active_label(self):
-        if self.host.style_variant == "onboard":
+    def get_color_label_for(self, style_variant, bg_color):
+        if style_variant == "onboard":
             return "Onboard Droid Theme"
-        if self.host.style_variant == "enhanced":
+        if style_variant == "enhanced":
             for label, color in COLOR_CHOICES:
                 if (
                     isinstance(color, tuple)
                     and len(color) == 2
                     and color[0] == ENHANCED_BACKGROUND_PRESET
-                    and color[1] == self.host.bg_color
+                    and color[1] == bg_color
                 ):
                     return label
         return None
+
+    def get_color_index_for(self, style_variant, bg_color):
+        active_label = self.get_color_label_for(style_variant, bg_color)
+        if active_label is None:
+            return -1
+        for index, (label, _color) in enumerate(COLOR_CHOICES):
+            if label == active_label:
+                return index
+        return -1
+
+    def get_color_active_label(self):
+        return self.get_color_label_for(
+            self.host.style_variant, self.host.bg_color
+        )
 
     def get_color_short_label(self, label=None):
         if label is None:
@@ -1047,10 +1142,6 @@ class ThemeController(ControllerBase):
         return label
 
     def get_color_active_index(self):
-        active_label = self.get_color_active_label()
-        if active_label is None:
-            return -1
-        for index, (label, _color) in enumerate(COLOR_CHOICES):
-            if label == active_label:
-                return index
-        return -1
+        return self.get_color_index_for(
+            self.host.style_variant, self.host.bg_color
+        )

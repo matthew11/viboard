@@ -7,11 +7,9 @@ Viboard keeps the spirit of the original vboard project while following its own 
 
 It supports many themes, as you can see below:
 
-<img src="screenshots/Screenshot_0_droid.png" width="600">
+<img src="screenshots/viboard-main-onboard.png" width="760">
 
-<img src="screenshots/Screenshot_1_enhanced_lavendar.png" width="600">
-
-<img src="screenshots/stitched.gif" width="600">
+<img src="screenshots/viboard-themes.gif" width="760">
 
 ## Overview
 Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. It runs as a Wayland-compatible on-screen keyboard on KDE Plasma, and also works on GNOME by falling back to Xwayland. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
@@ -40,6 +38,44 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM)
 
 Implementation notes for gesture typing are documented in [GESTURE_TYPING.md](./GESTURE_TYPING.md).
+
+## Screenshots
+
+The screenshots are rendered off-screen by
+[`scripts/capture-screenshots.py`](./scripts/capture-screenshots.py), so they
+show only Viboard and never capture the rest of the desktop.
+
+| Floating keyboard | Themed floating keyboard |
+|:---:|:---:|
+| <img src="screenshots/viboard-main-onboard.png" width="420"> | <img src="screenshots/viboard-main-lavender.png" width="420"> |
+| Default Onboard theme with header controls and Hunspell suggestions | Lavender theme, compact Hungarian layout and the theme selector |
+
+| Character alternatives | Modifier options |
+|:---:|:---:|
+| <img src="screenshots/viboard-alternatives.png" width="420"> | <img src="screenshots/viboard-modifier-options.png" width="420"> |
+| Long-press a key to pick an accented character | Configure what a single click, double click and long press do |
+
+| Compact layout with a hidden row | Docked panel mode |
+|:---:|:---:|
+| <img src="screenshots/viboard-compact-rows.png" width="420"> | <img src="screenshots/viboard-docked.png" width="420"> |
+| The number row is hidden from **Settings → Layout** | The keyboard docked to the bottom edge, reserving workspace like a panel |
+
+| Lock-screen keyboard | Built-in themes |
+|:---:|:---:|
+| <img src="screenshots/viboard-lockscreen.png" width="420"> | <img src="screenshots/viboard-themes.png" width="420"> |
+| The borderless keyboard shown above the Plasma lock screen | Onboard, Black, Slate, Blue, Lavender and White, with more colour presets |
+
+### Settings
+
+| General | Typing |
+|:---:|:---:|
+| <img src="screenshots/viboard-settings-general.png" width="420"> | <img src="screenshots/viboard-settings-typing.png" width="420"> |
+| Prediction, touch typing, tray icon and automatic visibility | Key repeat, hold priority, alternatives and modifier gestures |
+
+| Layout | Header |
+|:---:|:---:|
+| <img src="screenshots/viboard-settings-layout.png" width="420"> | <img src="screenshots/viboard-settings-header.png" width="420"> |
+| Language, orientation layouts, hidden rows and XKB generation | Per-mode height and the floating/docked header item editor |
 
 ## Project status
 
@@ -120,7 +156,7 @@ meson install -C builddir-user
 ```
 
 **Restart for changes to take effect.**
-On KDE/Plasma, install hooks automatically create the appropriate KWin window rule for viboard using its Wayland application ID instead of the window title.
+On KDE/Plasma, install hooks automatically create the appropriate KWin window rule for viboard using its Wayland application ID and the main window title, so the keyboard's Settings and About dialogs keep normal focus and stacking behaviour.
 
 ### 4. Uninstall
 
@@ -201,11 +237,11 @@ The Settings dialog is organized into six tabs:
 - **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
-- **Appearance** – background theme, opacity, Alt Gr values and shifted values
+- **Appearance** – per-mode background theme, opacity, Alt Gr values and shifted values, with Floating and Docked pages
 - **Header** – per-mode minimum height and the floating/docked header item editor
 - **System** – KDE window rules
 
-The opacity slider is also available in the header; both controls share the same value. **Lock Layout** is also available in **Settings → Layout**.
+The header opacity slider and theme selector edit the active mode's appearance; the corresponding controls on the **Appearance** tab stay in sync. **Lock Layout** is also available in **Settings → Layout**.
 
 The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is stored per layout in `settings.json`, under the language's `layout_states` entry.
 
@@ -255,7 +291,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
 }
 ```
 
-- **`settings`** stores the global and window settings: background color, theme style, text prediction, gesture typing, key repeat, modifier gestures, Alt Gr/shifted display, tray icon, start minimized, language, opacity and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the structured per-mode header layout and its minimum height (`header_layout`).
+- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, start minimized, language and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-mode appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display and the header layout for both floating and docked modes.
 - **`languages`** groups everything tied to a language.
   - **`layout_preferences`** stores the portrait and landscape layout choices.
   - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
@@ -268,7 +304,7 @@ On KDE Plasma Wayland, **Settings → System → Window placement** can dock vib
 
 In floating mode the installed KWin window rule remembers the window position, so hiding and showing the keyboard does not move it back to the centre. KWin 6.1–6.6 only keeps the remembered value for the running session; Plasma 6.7 persists it across restarts. Existing installations need the **Restore KWin rule** button in Settings once to add the new rule attribute.
 
-- **Docked height** is always editable, including while the window is floating. It sets the panel height in pixels.
+- **Docked height** is always editable, including while the window is floating. It sets the panel height in pixels. While docked, the height can also be dragged with the thin handle on the panel's inner edge: a large numeric preview and a full-width horizontal guide line mark the projected panel edge, the new height is applied on release in 10 px steps and saved to the settings, and double-clicking the handle resets it to the default height. **Resize handle height** sets how thick the draggable strip is in pixels, making it easier to grab on touch screens.
 - **Docked monitor** supports three policies:
   - **Built-in display** keeps the keyboard on the internal panel (connector names starting with `eDP-`, `LVDS-` or `DSI-`). It falls back to the other policies when no internal panel is available.
   - **Active display** follows the monitor of the focused window. On touch screens, tapping a text field activates that window and moves the keyboard there.
@@ -276,23 +312,19 @@ In floating mode the installed KWin window rule remembers the window position, s
 
 The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell; on GNOME the window falls back to floating mode. GNOME support is planned through a Shell extension backend.
 
-### Header layout
+### Appearance
 
-Floating mode and docked mode have independent header configurations, so the two modes can show different controls and use different heights. The configuration lives under `settings.header_layout`:
+Floating and docked modes have separate appearance settings. Each mode stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, and its header configuration under `settings.appearance.<mode>`:
 
 ```json
-"header_layout": {
-  "version": 1,
-  "modes": {
-    "floating": {
-      "enabled": true,
-      "show_close": true,
-      "height": 48,
-      "left": ["layout_lock", "key_repeat", "auto_visibility", "layout_selector"],
-      "center": ["title"],
-      "right": ["opacity", "menu"]
-    },
-    "docked": {
+"appearance": {
+  "floating": {
+    "style_variant": "onboard",
+    "bg_color": "0,0,0",
+    "opacity": "0.90",
+    "show_altgr_values": false,
+    "show_shifted_values": "off",
+    "header": {
       "enabled": true,
       "show_close": true,
       "height": 48,
@@ -300,21 +332,42 @@ Floating mode and docked mode have independent header configurations, so the two
       "center": ["title"],
       "right": ["opacity", "menu"]
     }
+  },
+  "docked": {
+    "style_variant": "enhanced",
+    "bg_color": "51,65,85",
+    "opacity": "0.95",
+    "show_altgr_values": true,
+    "show_shifted_values": "non_letters",
+    "header": {
+      "enabled": true,
+      "show_close": true,
+      "height": 52,
+      "left": ["layout_lock", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    }
   }
 }
 ```
 
-`height` is a minimum height in pixels. It accepts values between 16 and 400, defaults to 48, and is stored separately for the two modes. The bar is never shorter than the configured value; GTK grows it further when its controls need more room. Removing header items lowers the natural content height, which lets the configured minimum take effect. The header height setting does not use `0`; set `enabled` to `false` to hide the header for a mode.
+**Settings → Appearance** has **Floating** and **Docked** pages, and the page matching the active window mode opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox and Shifted values combo for that mode. Changes to the active mode's page apply immediately to the live keyboard; changes to the other mode are saved and take effect when switching modes. The lock-screen overlay follows the active mode's theme and key-label settings, while its opacity remains forced to `1.00`.
+
+### Header layout
+
+Each mode's header configuration lives under `settings.appearance.<mode>.header`. The example above shows the default header for both modes. `height` is a minimum height in pixels. It accepts values between 16 and 400, defaults to 48, and is stored separately for the two modes. The bar is never shorter than the configured value; GTK grows it further when its controls need more room. Removing header items lowers the natural content height, which lets the configured minimum take effect. The header height setting does not use `0`; set `enabled` to `false` to hide the header for a mode.
 
 The menu button follows the header bar's actual height, so it stays a square, touch-friendly target in both modes even when the content makes the bar taller than the configured minimum.
 
-**Settings → Header** has two pages, **Floating** and **Docked**, each with its own minimum height. The page matching the active window mode opens first. Both values are always editable, including while the other mode is active, and are applied when that mode is shown.
+**Settings → Header** has two pages, **Floating** and **Docked**, each with its own minimum height. The page matching the active window mode opens first. Both values are always editable, including while the other mode is active, and are applied when that mode is shown. Each page also has a **Show header** checkbox that enables or disables the header for that mode; disabling the active mode's header removes it immediately, and re-enabling it restores it without rebuilding the window. Keep in mind that hiding the header also hides its menu, so the tray icon or an already open settings dialog is needed to bring it back.
 
-The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, close, opacity slider, menu, separator and spacer. Stateful controls can appear only once per mode; **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
+Each page also has a **Show title** checkbox and a **Title text** field for the title in the centre of the header. The text is stored per mode as the `title` item's `options` under `center` (`{"id": "title", "options": {"text": "..."}}`); leaving it empty uses the application name. The title text accepts Pango markup, for example `<b>bold</b>`, `<i>italic</i>`, `<u>underlined</u>` or `<span foreground="#34c5c7" size="large">coloured</span>`; plain emoji and Unicode characters work as before. If the markup is invalid, the field falls back to showing the text literally instead of failing to render. Hiding the title keeps the custom text stored, so it returns when the title is shown again. The title can also be hidden by removing the `title` item from `center`; toggling **Show title** back on restores it.
+
+The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, close, opacity slider, menu, **Key**, separator and spacer. Stateful controls can appear only once per mode; **Key**, **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
 
 **Dock to bottom** and **Dock to top** are optional toggle buttons and are not part of the default header. Adding one and clicking it docks the keyboard to that screen edge; clicking the active toggle again returns to floating mode. Clicking the other toggle moves the panel to the opposite edge. The active dock toggle is shown in the checked header-button style.
 
-The optional **Theme selector** shows the current theme name (for example **Onboard** or **Black**) and opens a radio menu with every available theme preset. It is not part of the default header. Selecting a theme applies it immediately, updates the **Settings → Appearance** theme combo and is stored in `settings.json`.
+The optional **Theme selector** shows the current theme name (for example **Onboard** or **Black**) and opens a radio menu with every available theme preset. It is not part of the default header. Selecting a theme applies it immediately to the active mode, updates the matching Floating or Docked theme combo on the **Settings → Appearance** tab and is stored under `settings.appearance.<mode>`. The opacity slider in the header likewise changes the active mode's opacity only.
 
 The built-in window close button is a `Gtk.HeaderBar` window control: it cannot be moved into the left/right item lists, but it can be hidden per mode with the **Show close button** checkbox above the editors. Hiding it also frees the theme-dependent window-control slot in the header. The registry also provides an optional **Close** widget, which is not part of the default header: it can be placed on either side, reordered like any other item, and calls the same window-close behaviour. Use it together with the checkbox if you want to move the close action into the editable header layout.
 
@@ -331,7 +384,14 @@ Selecting an item in either list opens its configurable values in the **Options*
 ]
 ```
 
-The **opacity slider** has a `width` option in pixels (0–400, step 10). `0` or a missing value keeps the automatic behaviour and fills the available space; a positive value gives the slider a fixed width. Its `show_icon` option is a boolean (default `true`); set it to `false` to hide the opacity symbol next to the slider. The **spacer** has the same `width` option: `0` expands to fill the available space, a positive value creates a fixed-width spacer.
+The **opacity slider** has a `width` option in pixels (0–400, step 10). `0` or a missing value keeps the automatic behaviour and fills the available space; a positive value gives the slider a fixed width. Its `show_icon` option is a boolean (default `true`); set it to `false` to hide the opacity symbol next to the slider. The **spacer** has the same `width` option: `0` expands to fill the available space, a positive value creates an invisible fixed-width spacer. The **separator** is a visible vertical divider and offers a `style` choice (`subtle`, `strong`, `accent`, `dashed`, `dotted`, default `subtle`) and a `thickness` option in pixels (1–8, default 2). Its colours follow the active theme.
+
+The optional **Key** widget is a keyboard key placed in the header. Tapping it sends the configured key through the same input backend and active modifiers as a regular keyboard key. Its options are:
+
+- `key` – the key to send (default `Esc`). It can be a named key from the key map (`Tab`, `Esc`, `Enter`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `F1`–`F12`, arrows, ...) or a single character (`é`, `!`, `a`), which is resolved through the active layout including Shift/AltGr. A configured modifier key behaves like the corresponding keyboard modifier and its header button acts as a toggle: it is highlighted while the modifier is active (one-shot or locked) and returns to the normal state when the modifier is consumed or switched off. In the settings dialog the key fields show a filtered completion list while typing, containing common key names plus the active layout's keys and characters; clicking an entry inserts it.
+- `label` – optional text shown on the button. When empty, the active layout's label for the key (or the key name) is shown.
+- `width` – same as above: `0` uses the automatic width, a positive value sets a fixed width in pixels.
+- `alternatives` – a list of `{"key": ..., "label": ...}` entries. Holding the key shows them in the same in-window alternatives popup used by keyboard keys; releasing without selecting sends the primary key. The global alternatives and key-repeat settings apply as they do for regular keys. The popup is rendered inside the keyboard window (no additional window or popover surface), so the widget is also suitable for the lock-screen overlay.
 
 ### Migrating from vboard
 
@@ -521,8 +581,8 @@ When the active system keyboard layout has no matching language package, Viboard
 
 - **Full** – a six-row PC layout with the function row and navigation cluster, without a numeric keypad.
 - **Full + Numpad** – the same layout with a numeric keypad.
-- **Compact** – the five-row main block: letters, numbers, punctuation, arrows and modifiers.
-- **Mini** – a four-row layout; the number row and rare punctuation are available through long-press on the visible keys.
+- **Compact** – the five-row main block: letters, numbers, punctuation, arrows and modifiers. Function keys **F1–F12** are available as long-press alternatives on the number row (`1`–`0`, `-`, `=`). The number row is hideable in **Settings → Layout → Hide rows**; when hidden, the QWERTY row below takes over its keys and function-key alternatives as long-press options.
+- **Mini** – a four-row layout; the number row and rare punctuation are available through long-press on the visible keys. Function keys **F1–F12** are long-press alternatives on the top row: Q–P carry F1–F10, Tab carries F11 and Backspace carries F12.
 
 The generated files are stored under `~/.config/viboard/languages/<language>/layouts/` with IDs such as `xkb-cz-full`, `xkb-cz-full-numpad`, `xkb-cz-compact` and `xkb-cz-mini`. They are normal layout files: you can inspect them, select them in the layout pickers, or set one as the orientation default. The first time a layout is generated a dismissible warning banner explains where it came from. Because the file remains on disk, the warning is not shown again for the same layout.
 

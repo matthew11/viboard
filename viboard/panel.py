@@ -15,7 +15,7 @@ import os
 import re
 
 from .environment import is_kde_environment, is_wayland_session
-from .gtk import Gdk, Gio, GLib
+from .gtk import Gdk, Gio, GLib, Gtk
 
 
 WINDOW_MODE_FLOATING = "floating"
@@ -50,8 +50,17 @@ DOCK_HEIGHT_MIN = 120
 DOCK_HEIGHT_MAX = 1200
 DOCK_HEIGHT_STEP = 10
 
+DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT = 12
+DOCK_RESIZE_HANDLE_HEIGHT_MIN = 6
+DOCK_RESIZE_HANDLE_HEIGHT_MAX = 48
+DOCK_RESIZE_HANDLE_HEIGHT_STEP = 2
+
+# Thin guide surface shown at the projected panel edge while dragging.
+RESIZE_GUIDE_HEIGHT = 6
+
 # wlr-layer-shell enums
 LAYER_TOP = 2
+LAYER_OVERLAY = 3
 EDGE_LEFT = 0
 EDGE_RIGHT = 1
 EDGE_TOP = 2
@@ -151,6 +160,18 @@ class PanelBackend:
     def set_height(self, window, height):
         return False
 
+    def create_resize_guide(self, monitor=None, edge="bottom"):
+        return None
+
+    def show_resize_guide(self, guide, margin_top, monitor=None):
+        return False
+
+    def hide_resize_guide(self, guide):
+        return False
+
+    def destroy_resize_guide(self, guide):
+        return False
+
     def resolve_monitor(self, policy, last_output=None):
         return None, None
 
@@ -187,6 +208,7 @@ class LayerShellPanelBackend(PanelBackend):
         self._lib = None
         self._available = False
         self._has_auto_zone = False
+        self._has_margin = False
         self._keyboard_mode_name = "gtk_layer_set_keyboard_mode"
         self.reason = None
         self._load()
@@ -240,12 +262,12 @@ class LayerShellPanelBackend(PanelBackend):
                     ctypes.c_void_p
                 ]
                 self._has_auto_zone = True
-            elif hasattr(lib, "gtk_layer_set_exclusive_zone"):
+            if hasattr(lib, "gtk_layer_set_exclusive_zone"):
                 lib.gtk_layer_set_exclusive_zone.argtypes = [
                     ctypes.c_void_p,
                     ctypes.c_int,
                 ]
-            else:
+            elif not self._has_auto_zone:
                 self.reason = "gtk-layer-shell has no exclusive zone function"
                 return
 
@@ -255,6 +277,7 @@ class LayerShellPanelBackend(PanelBackend):
                     ctypes.c_int,
                     ctypes.c_int,
                 ]
+                self._has_margin = True
 
             self._lib = lib
             if _display() is None:
@@ -315,6 +338,169 @@ class LayerShellPanelBackend(PanelBackend):
                 _gpointer(window), max(1, int(height))
             )
             return True
+        return False
+
+    def create_resize_guide(self, monitor=None, edge="bottom"):
+        if not self.available or self._lib is None or not self._has_margin:
+            return None
+        try:
+            return LayerShellResizeGuide(self, monitor, edge)
+        except Exception:
+            return None
+
+    def show_resize_guide(self, guide, margin_top, monitor=None):
+        if guide is None or not self.available or self._lib is None:
+            return False
+        try:
+            guide.show(margin_top, monitor)
+            return True
+        except Exception:
+            return False
+
+    def hide_resize_guide(self, guide):
+        if guide is None:
+            return False
+        try:
+            guide.hide()
+            return True
+        except Exception:
+            return False
+
+    def destroy_resize_guide(self, guide):
+        if guide is None:
+            return False
+        try:
+            guide.destroy()
+            return True
+        except Exception:
+            return False
+
+
+class LayerShellResizeGuide:
+    """Thin full-width layer-shell surface marking the projected panel edge."""
+
+    def __init__(self, backend, monitor=None, edge="bottom"):
+        self.backend = backend
+        self._lib = backend._lib
+        self.edge = edge if edge in ("top", "bottom") else "bottom"
+        self._margin_edge = (
+            EDGE_BOTTOM if self.edge == "bottom" else EDGE_TOP
+        )
+        self.window = Gtk.Window()
+        self.window.set_decorated(False)
+        self.window.set_resizable(False)
+        self.window.set_can_focus(False)
+        self.window.set_accept_focus(False)
+        self.window.set_focus_on_map(False)
+        self.window.set_skip_taskbar_hint(True)
+        self.window.set_skip_pager_hint(True)
+        self.window.set_size_request(-1, RESIZE_GUIDE_HEIGHT)
+        self._area = Gtk.DrawingArea()
+        self._area.connect("draw", self.on_draw)
+        self.window.add(self._area)
+        self.window.connect("realize", self.on_realize)
+        self._apply_monitor_size(monitor)
+        self._attach(monitor)
+
+    def on_realize(self, widget):
+        gdk_window = widget.get_window()
+        if gdk_window is None:
+            return
+        # The guide is purely visual: it must never take pointer focus or
+        # block clicks/touches on the resize handle below it.
+        try:
+            gdk_window.set_pass_through(True)
+        except (AttributeError, TypeError):
+            pass
+        try:
+            import cairo
+
+            gdk_window.input_shape_combine_region(cairo.Region(), 0, 0)
+        except Exception:
+            pass
+
+    def _apply_monitor_size(self, monitor=None):
+        width = 0
+        try:
+            geometry = monitor.get_geometry() if monitor is not None else None
+            if geometry is not None and geometry.width > 0:
+                width = int(geometry.width)
+        except (AttributeError, TypeError, ValueError):
+            pass
+        if width <= 1:
+            try:
+                screen = Gdk.Screen.get_default()
+                if screen is not None:
+                    monitor_index = max(0, screen.get_primary_monitor())
+                    geometry = screen.get_monitor_geometry(monitor_index)
+                    if geometry is not None and geometry.width > 0:
+                        width = int(geometry.width)
+            except (AttributeError, TypeError, ValueError):
+                pass
+        if width > 1:
+            # Without an explicit width the first layer-shell map is 1 px
+            # wide until the compositor sends its configure event, which
+            # makes the guide invisible during the first drag.
+            self.window.set_size_request(width, RESIZE_GUIDE_HEIGHT)
+
+    def _attach(self, monitor=None):
+        lib = self._lib
+        window_ptr = _gpointer(self.window)
+        lib.gtk_layer_init_for_window(window_ptr)
+        lib.gtk_layer_set_namespace(
+            window_ptr, b"viboard-resize-guide"
+        )
+        lib.gtk_layer_set_layer(window_ptr, LAYER_OVERLAY)
+        # Anchor the guide to the same edge as the panel.  It has exclusive
+        # zone 0, so the compositor places it relative to the current panel
+        # edge (after other panels' exclusive zones), which keeps the line in
+        # sync with the actual keyboard top/bottom edge on every desktop.
+        for anchor_edge in (
+            EDGE_LEFT,
+            EDGE_RIGHT,
+            EDGE_BOTTOM if self.edge == "bottom" else EDGE_TOP,
+        ):
+            lib.gtk_layer_set_anchor(window_ptr, anchor_edge, 1)
+        if monitor is not None:
+            lib.gtk_layer_set_monitor(window_ptr, _gpointer(monitor))
+        getattr(self._lib, self.backend._keyboard_mode_name)(
+            window_ptr, KEYBOARD_MODE_NONE
+        )
+        if hasattr(lib, "gtk_layer_set_exclusive_zone"):
+            lib.gtk_layer_set_exclusive_zone(window_ptr, 0)
+        for margin_edge in (EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM):
+            lib.gtk_layer_set_margin(window_ptr, margin_edge, 0)
+
+    def show(self, margin_top, monitor=None):
+        lib = self._lib
+        window_ptr = _gpointer(self.window)
+        if monitor is not None:
+            lib.gtk_layer_set_monitor(window_ptr, _gpointer(monitor))
+            self._apply_monitor_size(monitor)
+        lib.gtk_layer_set_margin(
+            window_ptr, self._margin_edge, int(round(margin_top))
+        )
+        self.window.show_all()
+        self.window.queue_draw()
+
+    def hide(self):
+        self.window.hide()
+
+    def destroy(self):
+        self.window.destroy()
+
+    def on_draw(self, widget, cr):
+        width = widget.get_allocated_width()
+        height = widget.get_allocated_height()
+        if width <= 0 or height <= 0:
+            return False
+        cr.set_source_rgba(0.04, 0.06, 0.09, 1.0)
+        cr.rectangle(0, 0, width, height)
+        cr.fill()
+        if height > 2:
+            cr.set_source_rgba(0.24, 0.82, 1.0, 1.0)
+            cr.rectangle(0, 1, width, height - 2)
+            cr.fill()
         return False
 
 

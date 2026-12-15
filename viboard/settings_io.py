@@ -10,15 +10,17 @@ from .constants import (
     MODIFIER_GESTURE_DEFAULTS,
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
-    SHIFTED_VALUES_OFF,
 )
-from .header_layout import dump_header_layout, parse_header_layout
+from .appearance import dump_appearance, parse_appearance
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
     DOCK_HEIGHT_MAX,
     DOCK_HEIGHT_MIN,
     DOCK_MONITOR_BUILT_IN,
     DOCK_MONITOR_POLICIES,
+    DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT,
+    DOCK_RESIZE_HANDLE_HEIGHT_MAX,
+    DOCK_RESIZE_HANDLE_HEIGHT_MIN,
     WINDOW_MODES,
     WINDOW_MODE_FLOATING,
 )
@@ -81,17 +83,6 @@ class SettingsIOController(ControllerBase):
             languages = {}
 
         self.host.theme_warning = None
-        self.host.bg_color = self._read_str(settings, "bg_color", "0,0,0").replace(
-            " ", ""
-        )
-        style_variant = self._read_str(settings, "style_variant", "onboard")
-        if style_variant not in ("onboard", "enhanced"):
-            self.host.theme_warning = (
-                f'Unknown theme "{style_variant}" in settings.json; '
-                "using the default Onboard theme."
-            )
-            style_variant = "onboard"
-        self.host.style_variant = style_variant
         self.host.start_minimized = self._read_bool(
             settings, "start_minimized", False
         )
@@ -128,6 +119,15 @@ class SettingsIOController(ControllerBase):
         self.host.dock_height = self.clamp_dock_height(
             self._read_int(settings, "dock_height", DOCK_HEIGHT_DEFAULT)
         )
+        self.host.dock_resize_handle_height = (
+            self.clamp_dock_resize_handle_height(
+                self._read_int(
+                    settings,
+                    "dock_resize_handle_height",
+                    DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT,
+                )
+            )
+        )
         self.host.dock_monitor = self.normalize_dock_monitor(
             self._read_str(
                 settings, "dock_monitor", DOCK_MONITOR_BUILT_IN
@@ -136,9 +136,27 @@ class SettingsIOController(ControllerBase):
         self.host.dock_last_output = self._read_str(
             settings, "dock_last_output", ""
         ).strip()
-        self.host.header_layout = dump_header_layout(
-            parse_header_layout(settings.get("header_layout", ""))
+        appearance_raw = settings.get("appearance", {})
+        if isinstance(appearance_raw, str):
+            try:
+                appearance_raw = json.loads(appearance_raw)
+            except (TypeError, ValueError):
+                appearance_raw = {}
+        self.host.appearance = dump_appearance(
+            parse_appearance(appearance_raw)
         )
+        if isinstance(appearance_raw, dict):
+            for mode in ("floating", "docked"):
+                entry = appearance_raw.get(mode)
+                if not isinstance(entry, dict):
+                    continue
+                variant = entry.get("style_variant", "onboard")
+                if variant not in ("onboard", "enhanced"):
+                    self.host.theme_warning = (
+                        f'Unknown theme "{variant}" in settings.json; '
+                        "using the default Onboard theme."
+                    )
+                    break
         hold_priority = self._read_str(
             settings, "hold_priority", HOLD_PRIORITY_ALTERNATIVES
         ).strip().lower()
@@ -149,18 +167,6 @@ class SettingsIOController(ControllerBase):
         )
         self.host.alternatives_enabled = self._read_bool(
             settings, "alternatives_enabled", True
-        )
-        self.host.show_altgr_values = self._read_bool(
-            settings, "show_altgr_values", False
-        )
-        self.host.show_shifted_values = (
-            self.host.grid_ui.normalize_shifted_values_mode(
-                self._read_str(
-                    settings,
-                    "show_shifted_values",
-                    SHIFTED_VALUES_OFF,
-                )
-            )
         )
         self.host.modifier_single_action = self.read_modifier_action(
             settings,
@@ -319,9 +325,6 @@ class SettingsIOController(ControllerBase):
         if not isinstance(settings, dict):
             settings = {}
 
-        self.host.theme.opacity = self._read_str(
-            settings, "opacity", "0.90"
-        )
         self.host.input.gesture_enabled = self._read_bool(
             settings, "gesture_enabled", True
         )
@@ -370,11 +373,18 @@ class SettingsIOController(ControllerBase):
             min(DOCK_HEIGHT_MAX, int(round(float(height)))),
         )
 
+    def clamp_dock_resize_handle_height(self, height):
+        return max(
+            DOCK_RESIZE_HANDLE_HEIGHT_MIN,
+            min(
+                DOCK_RESIZE_HANDLE_HEIGHT_MAX,
+                int(round(float(height))),
+            ),
+        )
+
     def _build_settings_data(self):
         return {
-            "bg_color": self.host.bg_color,
-            "opacity": self.host.theme.opacity,
-            "style_variant": self.host.style_variant,
+            "appearance": dump_appearance(self.host.appearance),
             "text_prediction_enabled": self.host.suggestions_ui.text_prediction_enabled,
             "start_minimized": self.host.start_minimized,
             "tray_icon_enabled": self.host.tray_icon_enabled,
@@ -384,15 +394,11 @@ class SettingsIOController(ControllerBase):
             "lockscreen_height": self.host.lockscreen_height,
             "window_mode": self.host.window_mode,
             "dock_height": self.host.dock_height,
+            "dock_resize_handle_height": self.host.dock_resize_handle_height,
             "dock_monitor": self.host.dock_monitor,
             "dock_last_output": self.host.dock_last_output,
-            "header_layout": dump_header_layout(
-                parse_header_layout(self.host.header_layout)
-            ),
             "hold_priority": self.host.hold_priority,
             "alternatives_enabled": self.host.alternatives_enabled,
-            "show_altgr_values": self.host.show_altgr_values,
-            "show_shifted_values": self.host.show_shifted_values,
             "modifier_single_action": self.host.modifier_single_action,
             "modifier_double_action": self.host.modifier_double_action,
             "modifier_long_action": self.host.modifier_long_action,

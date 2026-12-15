@@ -101,6 +101,10 @@ class PlasmaLockscreenOverlay:
             ctypes.c_int,
             ctypes.c_int,
         ]
+        self._layer_shell.gtk_layer_set_exclusive_zone.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
         if not self._layer_shell.gtk_layer_is_supported():
             return None
 
@@ -199,6 +203,10 @@ class PlasmaLockscreenOverlay:
             b"viboard",
         )
         self._layer_shell.gtk_layer_set_layer(window_ptr, 3)
+        # Ignore other panels' struts (such as a docked viboard panel) so the
+        # lock-screen keyboard is anchored to the real bottom of the output
+        # instead of the reduced work area.
+        self._layer_shell.gtk_layer_set_exclusive_zone(window_ptr, -1)
         for edge in (0, 1, 3):
             self._layer_shell.gtk_layer_set_anchor(window_ptr, edge, 1)
         if hasattr(self._layer_shell, "gtk_layer_set_keyboard_mode"):

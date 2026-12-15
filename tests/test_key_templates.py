@@ -153,6 +153,18 @@ def test_compact_template_has_no_function_row_or_numpad():
     assert "KP_Plus" not in keys
     assert "Backspace" in keys
     assert "Space" in keys
+    assert template.row_settings == {
+        0: {
+            "id": "number_row",
+            "label": "Number row",
+            "hideable": True,
+        },
+        1: {
+            "takeover_rows": [
+                {"id": "number_row", "offset": 0},
+            ],
+        },
+    }
 
 
 @pytest.mark.parametrize("name", ["compact", "full", "full-numpad"])

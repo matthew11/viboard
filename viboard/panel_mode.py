@@ -3,7 +3,12 @@
 from .gtk import GLib
 from .panel import (
     DOCK_EDGES,
+    DOCK_HEIGHT_DEFAULT,
+    DOCK_HEIGHT_MAX,
+    DOCK_HEIGHT_MIN,
+    DOCK_HEIGHT_STEP,
     DOCK_MONITOR_ACTIVE,
+    RESIZE_GUIDE_HEIGHT,
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
     create_panel_backend,
@@ -27,6 +32,13 @@ class PanelModeController(ControllerBase):
         self._dock_warning_shown = False
         self._keep_above_retries = 0
         self._keep_above_timer_id = None
+        self._resize_start_height = None
+        self._resize_max_height = None
+        self._resize_target_height = None
+        self._resize_guide = None
+        self._pending_commit_id = None
+        self._pending_commit_target = None
+        self.current_monitor = None
 
     def place_at_bottom_full_width(self, height=None):
         screen = self.host.get_screen()
@@ -89,12 +101,14 @@ class PanelModeController(ControllerBase):
             return
 
         self.is_docked = True
+        self.current_monitor = monitor
         self.host.set_size_request(-1, self.host.dock_height)
         self.host.set_resizable(False)
         # gtk-layer-shell surfaces are undecorated, so a HeaderBar installed
         # through set_titlebar() is not drawn. Keep the same header as regular
         # content at the top of the panel instead.
         self.host.header_ui.use_content_header(True)
+        self.install_resize_handle()
         if connector:
             self.current_output_name = connector
             if connector != self.host.dock_last_output:
@@ -102,6 +116,260 @@ class PanelModeController(ControllerBase):
                 self.host.settings_io.save_settings()
         self.connect_monitor_tracking()
         self.update_active_tracking()
+
+    def install_resize_handle(self):
+        """Place the resize handle on the inner edge of the docked panel."""
+        handle = getattr(self.host, "dock_resize_handle", None)
+        content = self.host.get_child()
+        if handle is None or content is None:
+            return
+        handle.set_edge(self.dock_edge)
+        parent = handle.get_parent()
+        if parent is not None and parent is not content:
+            parent.remove(handle)
+        if parent is not content:
+            content.pack_start(handle, False, False, 0)
+        # Bottom-docked panels grow from their top (inner) edge, top-docked
+        # panels from their bottom edge. Keep the handle at that edge of the
+        # content box, around the header and key grid.
+        if self.dock_edge == "bottom":
+            content.reorder_child(handle, 0)
+        else:
+            content.reorder_child(handle, len(content.get_children()) - 1)
+        handle.show_all()
+
+    def clamp_dock_height(self, height, max_height=None):
+        upper = DOCK_HEIGHT_MAX
+        if max_height is not None:
+            upper = min(upper, int(round(float(max_height))))
+        upper = max(DOCK_HEIGHT_MIN, upper)
+        value = int(round(float(height)))
+        return max(DOCK_HEIGHT_MIN, min(upper, value))
+
+    def get_dock_monitor_geometry(self):
+        monitor = self.current_monitor
+        try:
+            geometry = monitor.get_geometry() if monitor is not None else None
+            if (
+                geometry is not None
+                and geometry.width > 0
+                and geometry.height > 0
+            ):
+                return geometry
+        except (AttributeError, TypeError, ValueError):
+            pass
+        screen = self.host.get_screen()
+        if screen is None:
+            return None
+        try:
+            monitor_index = max(0, screen.get_primary_monitor())
+            geometry = screen.get_monitor_geometry(monitor_index)
+            if (
+                geometry is not None
+                and geometry.width > 0
+                and geometry.height > 0
+            ):
+                return geometry
+        except (AttributeError, TypeError, ValueError):
+            pass
+        return None
+
+    def get_dock_height_limit(self):
+        """Return the usable height of the monitor the panel is docked to."""
+        geometry = self.get_dock_monitor_geometry()
+        if geometry is not None and geometry.height > 0:
+            return min(DOCK_HEIGHT_MAX, geometry.height)
+        return DOCK_HEIGHT_MAX
+
+    def get_resize_guide_margin(self, target_height):
+        # The guide is anchored to the same edge as the panel and has
+        # exclusive zone 0, so its baseline is the current panel edge after
+        # all other exclusive zones.  Shift it by the height difference
+        # (negative margin moves towards the opposite edge) and centre the
+        # thin strip on the projected edge.
+        base_height = self._resize_start_height
+        if base_height is None:
+            base_height = self.host.dock_height
+        delta = int(round(float(target_height) - base_height))
+        return delta - RESIZE_GUIDE_HEIGHT // 2
+
+    def ensure_resize_guide(self):
+        if self._resize_guide is not None:
+            return self._resize_guide
+        if self.panel_backend is None:
+            return None
+        creator = getattr(self.panel_backend, "create_resize_guide", None)
+        if creator is None:
+            return None
+        try:
+            self._resize_guide = creator(
+                self.current_monitor, self.dock_edge
+            )
+        except Exception:
+            self._resize_guide = None
+        return self._resize_guide
+
+    def update_resize_guide(self, target_height):
+        guide = self.ensure_resize_guide()
+        if guide is None or self.panel_backend is None:
+            return False
+        margin = self.get_resize_guide_margin(target_height)
+        if margin is None:
+            return False
+        show = getattr(
+            self.panel_backend, "show_resize_guide", None
+        )
+        if show is None:
+            return False
+        try:
+            return bool(show(guide, margin, self.current_monitor))
+        except Exception:
+            return False
+
+    def hide_resize_guide(self):
+        guide = self._resize_guide
+        if guide is None or self.panel_backend is None:
+            return False
+        hide = getattr(self.panel_backend, "hide_resize_guide", None)
+        if hide is None:
+            return False
+        try:
+            return bool(hide(guide))
+        except Exception:
+            return False
+
+    def destroy_resize_guide(self):
+        self._cancel_pending_dock_commit()
+        guide = self._resize_guide
+        self._resize_guide = None
+        if guide is None or self.panel_backend is None:
+            return False
+        destroy = getattr(
+            self.panel_backend, "destroy_resize_guide", None
+        )
+        if destroy is None:
+            return False
+        try:
+            return bool(destroy(guide))
+        except Exception:
+            return False
+
+    def get_dock_resize_start_height(self):
+        if self._resize_start_height is not None:
+            return self._resize_start_height
+        return int(self.host.dock_height)
+
+    def begin_dock_resize(self):
+        if not self.is_docked:
+            return False
+        self.flush_pending_dock_commit()
+        max_height = self.get_dock_height_limit()
+        start_height = self.clamp_dock_height(
+            self.host.dock_height, max_height
+        )
+        self._resize_start_height = start_height
+        self._resize_max_height = max_height
+        self._resize_target_height = start_height
+        self.update_resize_guide(self._resize_target_height)
+        return True
+
+    def preview_dock_resize(self, delta):
+        """Compute the snapped, clamped height without resizing the panel."""
+        if not self.is_docked or self._resize_start_height is None:
+            return None
+        raw = self._resize_start_height + float(delta)
+        snapped = (
+            int(round(raw / float(DOCK_HEIGHT_STEP))) * DOCK_HEIGHT_STEP
+        )
+        height = self.clamp_dock_height(snapped, self._resize_max_height)
+        self._resize_target_height = height
+        self.update_resize_guide(height)
+        return height
+
+    def _cancel_pending_dock_commit(self):
+        if self._pending_commit_id is not None:
+            try:
+                GLib.source_remove(self._pending_commit_id)
+            except (AttributeError, TypeError):
+                pass
+            self._pending_commit_id = None
+        self._pending_commit_target = None
+
+    def flush_pending_dock_commit(self):
+        if self._pending_commit_id is None:
+            return False
+        try:
+            GLib.source_remove(self._pending_commit_id)
+        except (AttributeError, TypeError):
+            pass
+        self._pending_commit_id = None
+        target = self._pending_commit_target
+        self._pending_commit_target = None
+        if (
+            not self.is_docked
+            or target is None
+            or target == self.host.dock_height
+        ):
+            return False
+        self.apply_dock_height(target, persist=True)
+        return True
+
+    def _apply_pending_dock_commit(self):
+        self._pending_commit_id = None
+        target = self._pending_commit_target
+        self._pending_commit_target = None
+        if not self.is_docked or target is None:
+            return False
+        if target != self.host.dock_height:
+            self.apply_dock_height(target, persist=True)
+        return False
+
+    def commit_dock_resize(self):
+        target = self._resize_target_height
+        self._resize_start_height = None
+        self._resize_max_height = None
+        self._resize_target_height = None
+        self.hide_resize_guide()
+        if not self.is_docked or target is None:
+            return False
+        # Apply the new surface size after the gesture release handler has
+        # returned.  Resizing/moving the layer surface synchronously inside
+        # drag-end can trigger re-entrant pointer leave/enter events when the
+        # pointer ends on another window's edge and leave the gesture stuck.
+        self._cancel_pending_dock_commit()
+        self._pending_commit_target = target
+        self._pending_commit_id = GLib.idle_add(
+            self._apply_pending_dock_commit
+        )
+        return True
+
+    def cancel_dock_resize(self):
+        had_session = self._resize_start_height is not None
+        self._resize_start_height = None
+        self._resize_max_height = None
+        self._resize_target_height = None
+        self.hide_resize_guide()
+        return had_session
+
+    def reset_dock_height(self):
+        if not self.is_docked:
+            return False
+        self.flush_pending_dock_commit()
+        if self.host.dock_height == DOCK_HEIGHT_DEFAULT:
+            return False
+        self.apply_dock_height(
+            self.clamp_dock_height(DOCK_HEIGHT_DEFAULT)
+        )
+        return True
+
+    def _sync_settings_dock_height(self):
+        spin = getattr(
+            self.host.settings_ui, "settings_dock_height", None
+        )
+        if spin is None:
+            return
+        if int(spin.get_value()) != self.host.dock_height:
+            spin.set_value(self.host.dock_height)
 
     def show_dock_warning(self, reason=None):
         if self._dock_warning_shown or self.host.warning_banner is None:
@@ -143,6 +411,7 @@ class PanelModeController(ControllerBase):
         if connector and connector == self.current_output_name:
             return False
         if self.panel_backend.set_monitor(self.host, monitor):
+            self.current_monitor = monitor
             self.current_output_name = connector
             if connector and connector != self.host.dock_last_output:
                 self.host.dock_last_output = connector
@@ -177,6 +446,7 @@ class PanelModeController(ControllerBase):
             self.host, monitor
         ):
             return
+        self.current_monitor = monitor
         self.current_output_name = connector
         if connector != self.host.dock_last_output:
             self.host.dock_last_output = connector
@@ -190,20 +460,50 @@ class PanelModeController(ControllerBase):
         )
         if monitor is not None and connector != self.current_output_name:
             if self.panel_backend.set_monitor(self.host, monitor):
+                self.current_monitor = monitor
                 self.current_output_name = connector
                 if connector:
                     self.host.dock_last_output = connector
                     self.host.settings_io.save_settings()
         self.update_active_tracking()
 
-    def apply_dock_height(self):
+    def get_dock_window_width(self):
+        width, _height = self.host.get_size()
+        if width > 1:
+            return int(width)
+        geometry = self.get_dock_monitor_geometry()
+        if geometry is not None:
+            return int(geometry.width)
+        return 0
+
+    def apply_dock_height(self, height=None, persist=True):
         if not self.is_docked:
-            return
-        self.host.set_size_request(-1, self.host.dock_height)
+            return False
+        if height is not None:
+            height = self.clamp_dock_height(height)
+            self.host.dock_height = height
+        target_height = self.host.dock_height
+        grid_ui = getattr(self.host, "grid_ui", None)
+        prepare = getattr(grid_ui, "prepare_for_window_height", None)
+        if prepare is not None:
+            prepare(target_height)
+        self.host.set_size_request(-1, target_height)
+        # A size request only sets a minimum.  On Wayland a mapped window does
+        # not shrink when that minimum is lowered, so explicitly resize the
+        # GDK window as well.  Without this the panel can grow but never
+        # shrink, and the saved height diverges from the visible height.
+        gdk_window = self.host.get_window()
+        if gdk_window is not None:
+            width = self.get_dock_window_width()
+            if width > 1:
+                gdk_window.resize(width, target_height)
         if self.panel_backend is not None:
-            self.panel_backend.set_height(self.host, self.host.dock_height)
+            self.panel_backend.set_height(self.host, target_height)
         self.host.queue_resize()
-        self.host.settings_io.save_settings()
+        self._sync_settings_dock_height()
+        if persist:
+            self.host.settings_io.save_settings()
+        return True
 
     def apply_placement_changes(self, snapshot):
         """Apply placement changes after the settings dialog closed."""

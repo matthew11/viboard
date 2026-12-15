@@ -6,13 +6,16 @@ from .constants import (
     APP_DISPLAY_NAME,
     COLOR_CHOICES,
     HOLD_PRIORITIES,
+    MODIFIER_KEYS,
+    MODIFIER_LOCKED,
+    MODIFIER_ONESHOT,
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HOMEPAGE_FALLBACKS,
     MENU_ICON_QUIT_FALLBACKS,
     MENU_ICON_REPORT_BUGS_FALLBACKS,
     MENU_ICON_SETTINGS_FALLBACKS,
 )
-from .gtk import Gdk, GLib, Gtk
+from .gtk import Gdk, GLib, Gtk, Pango
 from .header_layout import (
     HEADER_HEIGHT_DEFAULT,
     HEADER_ITEM_REGISTRY,
@@ -20,20 +23,17 @@ from .header_layout import (
     HEADER_SECTION_LEFT,
     HEADER_SECTION_RIGHT,
     HEADER_SECTIONS,
-    dump_header_layout,
     get_item_option,
-    layout_for_mode,
     normalize_header_height,
     normalize_item_options,
     normalize_option_value,
-    parse_header_layout,
 )
 from .panel import (
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
     WINDOW_MODE_FLOATING,
 )
-from .widgets import create_image_menu_item
+from .widgets import ShrinkableLabel, create_image_menu_item
 
 
 from .context import ControllerBase
@@ -47,6 +47,7 @@ class HeaderController(ControllerBase):
         self.header = None
         if not host.lockscreen_mode:
             self.header = Gtk.HeaderBar()
+            self.header.get_style_context().add_class("viboard-headerbar")
             self.header.set_title(APP_DISPLAY_NAME)
             self.header.set_show_close_button(True)
         self.title_label = None
@@ -75,8 +76,9 @@ class HeaderController(ControllerBase):
             WINDOW_MODE_DOCK_TOP: False,
         }
         self._content_header = False
+        self.header_key_buttons = []
         self._syncing_layout_items = False
-        self._header_layouts = None
+        self._syncing_opacity = False
         self._menu_resize_id = None
 
     def create_settings(self):
@@ -99,7 +101,7 @@ class HeaderController(ControllerBase):
         self.opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.opacity_scale.set_tooltip_text("opacity")
         self.opacity_scale.set_size_request(70, 18)
-        self.opacity_scale.connect("value-changed", self.host.theme.on_opacity_changed)
+        self.opacity_scale.connect("value-changed", self.on_opacity_scale_changed)
 
         self.opacity_icon = Gtk.Label(label="◐")
         self.opacity_icon.set_name("opacity-icon")
@@ -316,7 +318,30 @@ class HeaderController(ControllerBase):
     def on_header_theme_changed(self, item, label):
         if self._syncing_theme_menu or not item.get_active():
             return
-        self.host.theme.set_color_by_label(label)
+        self.host.appearance_ui.set_theme(
+            self.host.appearance_ui.active_mode(), label
+        )
+
+    def on_opacity_scale_changed(self, widget):
+        if self._syncing_opacity:
+            return
+        self.host.appearance_ui.set_opacity(
+            self.host.appearance_ui.active_mode(), widget.get_value()
+        )
+
+    def set_opacity_value(self, value):
+        if self.opacity_adjustment is None:
+            return
+        try:
+            target = float(value)
+        except (TypeError, ValueError):
+            return
+        self._syncing_opacity = True
+        try:
+            if abs(self.opacity_adjustment.get_value() - target) > 1e-6:
+                self.opacity_adjustment.set_value(target)
+        finally:
+            self._syncing_opacity = False
 
     def create_theme_icon(self):
         return self.create_icon_from_names(
@@ -416,8 +441,148 @@ class HeaderController(ControllerBase):
                 return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
         return Gtk.Label(label=fallback_label)
 
+    def _resolve_header_key_label(self, key, explicit_label=None):
+        if isinstance(explicit_label, str) and explicit_label.strip():
+            return explicit_label.strip()
+        key = str(key or "Esc").strip() or "Esc"
+        if len(key) == 1:
+            return key
+        try:
+            labels = self.host.layouts.get_active_key_labels()
+        except (AttributeError, TypeError, ValueError):
+            labels = {}
+        return labels.get(key, key)
+
+    def _build_header_key_spec(self, item):
+        key = str(get_item_option(item, "key") or "Esc").strip() or "Esc"
+        alternatives = []
+        for alternative in get_item_option(item, "alternatives") or ():
+            if isinstance(alternative, str):
+                alternative = {"key": alternative}
+            if not isinstance(alternative, dict):
+                continue
+            alternative_key = str(
+                alternative.get("key") or ""
+            ).strip()
+            if not alternative_key:
+                continue
+            alternatives.append(
+                {
+                    "key": alternative_key,
+                    "label": self._resolve_header_key_label(
+                        alternative_key, alternative.get("label")
+                    ),
+                }
+            )
+        return {
+            "key": key,
+            "label": self._resolve_header_key_label(
+                key, get_item_option(item, "label")
+            ),
+            "alternatives": tuple(alternatives),
+        }
+
+    def on_header_key_button_press(self, widget, event, item):
+        return self.host.input.on_header_key_press_event(
+            widget, event, self._build_header_key_spec(item)
+        )
+
+    def create_header_key_button(self, item):
+        key = str(get_item_option(item, "key") or "Esc").strip() or "Esc"
+        label_text = self._resolve_header_key_label(
+            key, get_item_option(item, "label")
+        )
+        button = Gtk.Button()
+        button.set_name("header-key-button")
+        button.set_relief(Gtk.ReliefStyle.NONE)
+        button.set_valign(Gtk.Align.CENTER)
+        button.set_can_focus(False)
+        if not self.host.lockscreen_mode:
+            button.set_tooltip_text(f"Key: {key}")
+        label = ShrinkableLabel()
+        label.set_label_text(label_text)
+        label.set_halign(Gtk.Align.CENTER)
+        label.set_valign(Gtk.Align.CENTER)
+        button.add(label)
+        button.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+        )
+        item_copy = copy.deepcopy(item)
+        button.connect(
+            "button-press-event",
+            self.on_header_key_button_press,
+            item_copy,
+        )
+        button.connect(
+            "motion-notify-event",
+            self.host.input.on_key_button_motion_event,
+            key,
+        )
+        button.connect(
+            "button-release-event",
+            self.host.input.on_key_button_release_event,
+            key,
+        )
+        button.connect(
+            "clicked",
+            self.host.input.on_key_button_clicked,
+            key,
+        )
+        self.header_key_buttons.append(
+            {
+                "button": button,
+                "label": label,
+                "item": item_copy,
+                "key": key,
+            }
+        )
+        self.update_header_key_modifier_state(key)
+        return button
+
+    def update_header_key_modifier_state(self, key_event=None):
+        input_controller = getattr(self.host, "input", None)
+        if input_controller is None:
+            return
+        for entry in self.header_key_buttons:
+            key = entry["key"]
+            if key not in MODIFIER_KEYS:
+                continue
+            if key_event is not None and key != key_event:
+                continue
+            state = input_controller.modifier_states.get(key)
+            active = state in (MODIFIER_ONESHOT, MODIFIER_LOCKED)
+            button = entry["button"]
+            style = button.get_style_context()
+            if active:
+                style.add_class("checked")
+            else:
+                style.remove_class("checked")
+            button.reset_style()
+            button.queue_draw()
+            if not self.host.lockscreen_mode:
+                button.set_tooltip_text(
+                    input_controller.get_modifier_tooltip(key)
+                )
+
+    def refresh_header_key_labels(self):
+        for entry in self.header_key_buttons:
+            item = entry["item"]
+            key = str(get_item_option(item, "key") or "Esc").strip() or "Esc"
+            label_text = self._resolve_header_key_label(
+                key, get_item_option(item, "label")
+            )
+            label = entry["label"]
+            if label.get_text() != label_text:
+                label.set_label_text(label_text)
+            if not self.host.lockscreen_mode:
+                entry["button"].set_tooltip_text(f"Key: {key}")
+
     def create_header_item(self, item):
         item_id = item.get("id") if isinstance(item, dict) else item
+        if item_id == "key" and isinstance(item, dict):
+            return self.create_header_key_button(item)
         widgets = {
             "layout_lock": self.lock_button,
             "key_repeat": self.key_repeat_button,
@@ -434,12 +599,28 @@ class HeaderController(ControllerBase):
         if widget is not None:
             return widget
         if item_id == "separator":
-            return Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+            separator = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+            separator.set_name("header-separator")
+            separator.get_style_context().add_class(
+                "header-separator-subtle"
+            )
+            separator.set_hexpand(False)
+            separator.set_valign(Gtk.Align.CENTER)
+            separator.set_size_request(2, 24)
+            return separator
         if item_id == "spacer":
             spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             spacer.set_name("header-spacer")
             spacer.set_hexpand(True)
             return spacer
+        return None
+
+    def _find_title_item(self, layout):
+        for item in layout.get("center", []):
+            if isinstance(item, dict) and item.get("id") == "title":
+                return item
+            if item == "title":
+                return {"id": "title", "options": {}}
         return None
 
     def apply_header_layout(self):
@@ -448,20 +629,32 @@ class HeaderController(ControllerBase):
             return
         for child in list(self.header.get_children()):
             self.header.remove(child)
-        layout = layout_for_mode(self._header_layouts, self.host.window_mode)
+        self.header_key_buttons = []
+        layout = self.host.appearance_ui.get_header(
+            self.host.appearance_ui.active_mode()
+        )
         if not layout.get("enabled", True):
             self._content_header = False
             parent = self.header.get_parent()
             if parent is not None and parent is not self:
                 parent.remove(self.header)
             self.host.set_titlebar(None)
+            self._place_dock_resize_handle()
             return
         self.header.set_show_close_button(layout.get("show_close", True))
-        center_ids = [
-            item.get("id") if isinstance(item, dict) else item
-            for item in layout.get("center", [])
-        ]
-        if "title" in center_ids:
+        title_item = self._find_title_item(layout)
+        show_title = (
+            bool(get_item_option(title_item, "show"))
+            if title_item is not None
+            else False
+        )
+        title_text = APP_DISPLAY_NAME
+        if title_item is not None:
+            custom_text = get_item_option(title_item, "text")
+            if isinstance(custom_text, str) and custom_text.strip():
+                title_text = custom_text.strip()
+        self.apply_header_title_markup(title_text)
+        if show_title and self.title_label is not None:
             self.header.set_custom_title(self.title_label)
         else:
             self.header.set_custom_title(None)
@@ -479,7 +672,7 @@ class HeaderController(ControllerBase):
             if widget is not None:
                 self.header.pack_end(widget)
                 packed_items.append((item, widget))
-        if not self._content_header:
+        if not self._content_header and not self.host.panel_mode.is_docked:
             self.host.set_titlebar(self.header)
         for child in self.header.get_children():
             self.host.make_shrinkable(child)
@@ -489,6 +682,8 @@ class HeaderController(ControllerBase):
         self._keep_header_button_label_compact(self.layout_selector)
         self._keep_header_button_label_compact(self.theme_selector)
         self._keep_header_button_label_compact(self.menu_button)
+        for entry in self.header_key_buttons:
+            self._keep_header_button_label_compact(entry["button"])
         if self.opacity_icon is not None:
             # The opacity icon is a label, but it is a fixed-size glyph.  Keep
             # it next to the slider instead of letting it absorb half the
@@ -501,24 +696,52 @@ class HeaderController(ControllerBase):
         self.header.show_all()
         for item, widget in packed_items:
             self.apply_header_item_options(item, widget)
+        if self.host.panel_mode.is_docked and not self._content_header:
+            self.use_content_header(True)
+        self._place_dock_resize_handle()
         self._sync_menu_button_width()
+
+    def _place_dock_resize_handle(self):
+        panel_mode = getattr(self.host, "panel_mode", None)
+        if panel_mode is not None and panel_mode.is_docked:
+            panel_mode.install_resize_handle()
 
     def apply_header_item_options(self, item, widget):
         if not isinstance(item, dict) or widget is None:
             return
         item_id = item.get("id")
         if item_id == "opacity" and self.opacity_icon is not None:
-            self.opacity_icon.set_visible(
-                bool(get_item_option(item, "show_icon"))
-            )
-        if item_id in ("opacity", "spacer"):
+            show_icon = bool(get_item_option(item, "show_icon"))
+            self.opacity_icon.set_no_show_all(not show_icon)
+            self.opacity_icon.set_visible(show_icon)
+        if item_id in ("opacity", "spacer", "key"):
             width = get_item_option(item, "width")
             if width:
                 widget.set_hexpand(False)
                 widget.set_size_request(int(width), -1)
+            elif item_id == "key":
+                widget.set_hexpand(False)
+                widget.set_size_request(-1, -1)
             else:
                 widget.set_hexpand(True)
                 widget.set_size_request(-1, -1)
+        if item_id == "separator":
+            style_descriptor = HEADER_ITEM_REGISTRY["separator"][
+                "options"
+            ]["style"]
+            style_names = style_descriptor["choices"]
+            style = (
+                get_item_option(item, "style")
+                or style_descriptor["default"]
+            )
+            thickness = get_item_option(item, "thickness") or 2
+            style_context = widget.get_style_context()
+            for name in style_names:
+                style_context.remove_class(f"header-separator-{name}")
+            style_context.add_class(f"header-separator-{style}")
+            widget.set_hexpand(False)
+            widget.set_valign(Gtk.Align.CENTER)
+            widget.set_size_request(int(thickness), 24)
 
     def _keep_header_button_label_compact(self, button):
         if button is None:
@@ -579,7 +802,9 @@ class HeaderController(ControllerBase):
         """
         if self.header is None:
             return
-        layout = layout_for_mode(self._header_layouts, self.host.window_mode)
+        layout = self.host.appearance_ui.get_header(
+            self.host.appearance_ui.active_mode()
+        )
         if not layout.get("enabled", True):
             self._content_header = False
             parent = self.header.get_parent()
@@ -606,18 +831,14 @@ class HeaderController(ControllerBase):
             if parent is not None and parent is not self:
                 parent.remove(self.header)
             self.host.set_titlebar(self.header)
+        self._place_dock_resize_handle()
         self.header.show_all()
 
     def get_header_height(self, mode):
         """Return the configured minimum height for a header mode."""
         if mode not in HEADER_LAYOUT_MODES:
             return HEADER_HEIGHT_DEFAULT
-        layouts = self._header_layouts
-        if not isinstance(layouts, dict):
-            layouts = parse_header_layout(self.host.header_layout)
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return HEADER_HEIGHT_DEFAULT
+        layout = self.host.appearance_ui.get_header(mode)
         return normalize_header_height(
             layout.get("height", HEADER_HEIGHT_DEFAULT)
         )
@@ -629,20 +850,140 @@ class HeaderController(ControllerBase):
         height = normalize_header_height(height)
         if height == self.get_header_height(mode):
             return
-        layouts = self._editable_header_layouts()
-        layouts.setdefault(mode, {})["height"] = height
-        self.set_header_layout(layouts)
+        layout = self.host.appearance_ui.get_header(mode)
+        layout["height"] = height
+        self.host.appearance_ui.set_header(mode, layout)
+
+    def get_header_enabled(self, mode):
+        """Return whether the header is enabled for a mode."""
+        if mode not in HEADER_LAYOUT_MODES:
+            return True
+        layout = self.host.appearance_ui.get_header(mode)
+        return bool(layout.get("enabled", True))
+
+    def set_header_enabled(self, mode, enabled):
+        """Show or hide the header for one mode."""
+        if mode not in HEADER_LAYOUT_MODES:
+            return
+        enabled = bool(enabled)
+        if enabled == self.get_header_enabled(mode):
+            return
+        layout = self.host.appearance_ui.get_header(mode)
+        layout["enabled"] = enabled
+        self.host.appearance_ui.set_header(mode, layout)
+
+    def get_header_title_visible(self, mode):
+        """Return whether the header title is visible for a mode."""
+        if mode not in HEADER_LAYOUT_MODES:
+            return True
+        layout = self.host.appearance_ui.get_header(mode)
+        title_item = self._find_title_item(layout)
+        if title_item is None:
+            return False
+        return bool(get_item_option(title_item, "show"))
+
+    def set_header_title_visible(self, mode, visible):
+        """Show or hide the header title for one mode."""
+        if mode not in HEADER_LAYOUT_MODES:
+            return
+        visible = bool(visible)
+        layout = self.host.appearance_ui.get_header(mode)
+        items = layout.get("center")
+        if not isinstance(items, list):
+            items = []
+            layout["center"] = items
+        title_index = None
+        for index, item in enumerate(items):
+            if isinstance(item, dict) and item.get("id") == "title":
+                title_index = index
+                break
+            if item == "title":
+                title_index = index
+                items[index] = {"id": "title", "options": {}}
+                break
+        if title_index is None:
+            if not visible:
+                return
+            items.append({"id": "title", "options": {}})
+            self.host.appearance_ui.set_header(mode, layout)
+            return
+        title_item = items[title_index]
+        options = dict(title_item.get("options") or {})
+        if visible:
+            options.pop("show", None)
+        else:
+            options["show"] = False
+        title_item["options"] = normalize_item_options("title", options)
+        self.host.appearance_ui.set_header(mode, layout)
+
+    def apply_header_title_markup(self, markup_text):
+        if self.title_label is None:
+            return
+        try:
+            _valid, attributes, parsed, _accel = Pango.parse_markup(
+                markup_text, -1, "\0"
+            )
+        except GLib.Error:
+            self.title_label.set_text(markup_text)
+            self.title_label.set_attributes(None)
+            return
+        self.title_label.set_text(parsed)
+        self.title_label.set_attributes(attributes)
+
+    def get_header_title_text(self, mode):
+        """Return the configured custom title text for a mode."""
+        if mode not in HEADER_LAYOUT_MODES:
+            return ""
+        layout = self.host.appearance_ui.get_header(mode)
+        title_item = self._find_title_item(layout)
+        if title_item is None:
+            return ""
+        value = get_item_option(title_item, "text")
+        return value if isinstance(value, str) else ""
+
+    def set_header_title_text(self, mode, text):
+        """Set the custom header title text for one mode."""
+        if mode not in HEADER_LAYOUT_MODES:
+            return
+        normalized_text = text.strip() if isinstance(text, str) else ""
+        layout = self.host.appearance_ui.get_header(mode)
+        items = layout.get("center")
+        if not isinstance(items, list):
+            items = []
+            layout["center"] = items
+        title_index = None
+        for index, item in enumerate(items):
+            if isinstance(item, dict) and item.get("id") == "title":
+                title_index = index
+                break
+            if item == "title":
+                title_index = index
+                items[index] = {"id": "title", "options": {}}
+                break
+        if title_index is None:
+            if not normalized_text:
+                return
+            items.append(
+                {
+                    "id": "title",
+                    "options": {"show": False, "text": normalized_text},
+                }
+            )
+        else:
+            title_item = items[title_index]
+            options = dict(title_item.get("options") or {})
+            if normalized_text:
+                options["text"] = normalized_text
+            else:
+                options.pop("text", None)
+            title_item["options"] = normalize_item_options("title", options)
+        self.host.appearance_ui.set_header(mode, layout)
 
     def get_header_show_close(self, mode):
         """Return whether the built-in close button is enabled for a mode."""
         if mode not in HEADER_LAYOUT_MODES:
             return True
-        layouts = self._header_layouts
-        if not isinstance(layouts, dict):
-            layouts = parse_header_layout(self.host.header_layout)
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return True
+        layout = self.host.appearance_ui.get_header(mode)
         return bool(layout.get("show_close", True))
 
     def set_header_show_close(self, mode, enabled):
@@ -652,18 +993,15 @@ class HeaderController(ControllerBase):
         enabled = bool(enabled)
         if enabled == self.get_header_show_close(mode):
             return
-        layouts = self._editable_header_layouts()
-        layouts.setdefault(mode, {})["show_close"] = enabled
-        self.set_header_layout(layouts)
+        layout = self.host.appearance_ui.get_header(mode)
+        layout["show_close"] = enabled
+        self.host.appearance_ui.set_header(mode, layout)
 
     def set_header_item_option(self, mode, section, index, key, value):
         """Change one option of a header item and persist the layout."""
         if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
             return False
-        layouts = self._editable_header_layouts()
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return False
+        layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
         if not isinstance(items, list):
             return False
@@ -691,25 +1029,14 @@ class HeaderController(ControllerBase):
         else:
             options[key] = normalized
         item["options"] = normalize_item_options(item_id, options)
-        self.set_header_layout(layouts)
+        self.host.appearance_ui.set_header(mode, layout)
         return True
-
-    def _editable_header_layouts(self):
-        layouts = self._header_layouts
-        if not isinstance(layouts, dict):
-            layouts = parse_header_layout(self.host.header_layout)
-        return copy.deepcopy(layouts)
 
     def get_header_items(self, mode, section):
         """Return a copy of the items on one side of a mode's header."""
         if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
             return []
-        layouts = self._header_layouts
-        if not isinstance(layouts, dict):
-            layouts = parse_header_layout(self.host.header_layout)
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return []
+        layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
         return copy.deepcopy(items) if isinstance(items, list) else []
 
@@ -720,11 +1047,7 @@ class HeaderController(ControllerBase):
         spec = HEADER_ITEM_REGISTRY.get(item_id)
         if spec is None or section not in spec["sections"]:
             return False
-        layouts = self._editable_header_layouts()
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            layout = {}
-            layouts[mode] = layout
+        layout = self.host.appearance_ui.get_header(mode)
         if not spec["allow_multiple"]:
             for other_section in HEADER_SECTIONS:
                 entries = layout.get(other_section)
@@ -745,17 +1068,14 @@ class HeaderController(ControllerBase):
             except (TypeError, ValueError):
                 insert_at = len(items)
             items.insert(max(0, min(insert_at, len(items))), entry)
-        self.set_header_layout(layouts)
+        self.host.appearance_ui.set_header(mode, layout)
         return True
 
     def remove_header_item(self, mode, section, index):
         """Remove one item from a header side and persist the layout."""
         if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
             return False
-        layouts = self._editable_header_layouts()
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return False
+        layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
         if not isinstance(items, list):
             return False
@@ -766,17 +1086,14 @@ class HeaderController(ControllerBase):
         if not 0 <= index < len(items):
             return False
         del items[index]
-        self.set_header_layout(layouts)
+        self.host.appearance_ui.set_header(mode, layout)
         return True
 
     def move_header_item(self, mode, section, index, delta):
         """Move an item by ``delta`` positions within its side."""
         if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
             return False
-        layouts = self._editable_header_layouts()
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return False
+        layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
         if not isinstance(items, list):
             return False
@@ -788,7 +1105,7 @@ class HeaderController(ControllerBase):
         if not 0 <= index < len(items) or not 0 <= target < len(items):
             return False
         items.insert(target, items.pop(index))
-        self.set_header_layout(layouts)
+        self.host.appearance_ui.set_header(mode, layout)
         return True
 
     def move_header_item_to_other_side(self, mode, section, index):
@@ -803,10 +1120,7 @@ class HeaderController(ControllerBase):
             if section == HEADER_SECTION_LEFT
             else HEADER_SECTION_LEFT
         )
-        layouts = self._editable_header_layouts()
-        layout = layouts.get(mode)
-        if not isinstance(layout, dict):
-            return False
+        layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
         if not isinstance(items, list):
             return False
@@ -833,18 +1147,8 @@ class HeaderController(ControllerBase):
         target_items.insert(
             max(0, min(index, len(target_items))), item
         )
-        self.set_header_layout(layouts)
+        self.host.appearance_ui.set_header(mode, layout)
         return True
-
-    def set_header_layout(self, layouts):
-        """Apply and persist a header layout (used by the settings UI)."""
-        self._header_layouts = layouts
-        self.host.header_layout = dump_header_layout(layouts)
-        self.apply_header_layout()
-        # The height lives in the theme CSS, so refresh it after a layout
-        # change.  This also keeps the other mode's stored height untouched.
-        self.host.theme.apply_css()
-        self.host.settings_io.save_settings()
 
     def create_hamburger_menu(self):
         menu = Gtk.Menu()

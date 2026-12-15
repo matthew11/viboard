@@ -40,6 +40,13 @@ STYLES = (
 STYLE_NAMES = tuple(style for style, _label in STYLES)
 DEFAULT_STYLE = "compact"
 
+FUNCTION_KEY_NAMES = tuple(f"F{index}" for index in range(1, 13))
+FUNCTION_KEY_HOSTS = {
+    "compact": tuple(zip("1234567890-=", FUNCTION_KEY_NAMES)),
+    "mini": tuple(zip("QWERTYUIOP", FUNCTION_KEY_NAMES[:10]))
+    + (("Tab", "F11"), ("Backspace", "F12")),
+}
+
 CONTROL_LABELS = {
     "Escape": "Esc",
     "Esc": "Esc",
@@ -712,6 +719,13 @@ def _find_hidden_key_for_char(keys, hidden_keys, character):
     return None
 
 
+def _add_function_key_alternatives(keys, hidden_alternatives, style):
+    """Expose F1-F12 as long-press key alternatives for compact/mini styles."""
+    for host, function_key in FUNCTION_KEY_HOSTS.get(style, ()):
+        keys[function_key] = {"label": function_key}
+        hidden_alternatives.setdefault(host, []).append(function_key)
+
+
 def _generated_id(layout, variant, style):
     def component(value):
         value = re.sub(r"[^A-Za-z0-9_-]+", "-", value or "").strip("-")
@@ -829,7 +843,13 @@ def generate_layouts(
                     hidden_alternatives[visible] = [host]
             include_groups = ["accents", "hidden"]
         elif style == "compact":
-            include_groups = ["altgr", "altgr_shift", "rare_letters"]
+            include_groups = [
+                "altgr",
+                "altgr_shift",
+                "rare_letters",
+                "hidden",
+            ]
+        _add_function_key_alternatives(keys, hidden_alternatives, style)
 
         keys[" "] = {"width": 1}
 
