@@ -71,7 +71,7 @@ def test_generate_layouts_returns_requested_styles():
     assert full["keys"]["\\"]["width"] == 3
     assert full_numpad["keys"]["\\"]["width"] == 3
     assert "F1" not in {key for row in compact["rows"] for key in row}
-    assert compact["keys"]["F1"] == {"label": "F1"}
+    assert "F1" not in compact["keys"]
     assert compact["hidden_alternatives"]["1"] == ["F1"]
     assert compact["hidden_alternatives"]["0"] == ["F10"]
     assert compact["hidden_alternatives"]["-"] == ["F11"]
@@ -82,7 +82,7 @@ def test_generate_layouts_returns_requested_styles():
     assert mini["hidden_alternatives"]["P"] == ["0", "F10"]
     assert mini["hidden_alternatives"]["Tab"] == ["F11"]
     assert mini["hidden_alternatives"]["Backspace"] == ["F12"]
-    assert mini["keys"]["F12"] == {"label": "F12"}
+    assert "F12" not in mini["keys"]
     assert mini["alternative_include"] == ["accents", "hidden"]
     assert compact["alternative_include"] == [
         "altgr",
@@ -117,6 +117,22 @@ def test_generate_layouts_returns_requested_styles():
     assert "width" not in full["keys"]["LSGT"]
 
 
+def test_generated_layouts_omit_default_labels_and_empty_keys():
+    _require_xkb()
+    generated = xkb_layouts.generate_layouts(
+        "de",
+        "de",
+        styles=("full", "full-numpad", "compact", "mini"),
+    )
+    for data in generated.values():
+        for key, attributes in data["keys"].items():
+            assert attributes
+            assert attributes.get("label") != key
+    assert "Esc" not in generated["full"]["keys"]
+    assert "F1" not in generated["compact"]["keys"]
+    assert "F12" not in generated["mini"]["keys"]
+
+
 def test_mini_declares_hidden_alternatives_and_accent_groups():
     _require_xkb()
     mini = xkb_layouts.generate_layouts(
@@ -140,6 +156,8 @@ def test_layout_json_keeps_one_row_per_line():
     assert text.endswith("\n")
     assert '["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"' in text
     assert "        \"Tab\",\n" not in text
+    assert '    "1": ["F1"],\n    "2": ["F2"],' in text
+    assert '    "1": [\n' not in text
     assert json.loads(text) == generated
 
 

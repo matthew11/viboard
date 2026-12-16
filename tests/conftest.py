@@ -121,6 +121,7 @@ def isolated_home(tmp_path, monkeypatch):
 def make_keyboard(isolated_home, gtk, monkeypatch):
     """Factory that builds a VirtualKeyboard with the desktop bits stubbed out."""
     from viboard import window
+    from viboard.desktop import GenericDesktopBackend
     from viboard.keyboard_input import KeyboardInputController
     from viboard.language_detection import LanguageDetectionController
     from viboard.suggestion_bar import SuggestionBarController
@@ -150,6 +151,7 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
             json.dumps(data, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        kwargs.setdefault("desktop_backend", GenericDesktopBackend())
         instance = window.VirtualKeyboard(**kwargs)
         pump()
         created.append(instance)

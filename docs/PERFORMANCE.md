@@ -70,13 +70,13 @@ Now:
   blocks the UI.
 
 ### 4. Native Python KWin rule handling
-`viboard/environment.py`, `scripts/*`, `meson.build`
+`viboard/desktop_kde.py`, `scripts/*`, `meson.build`
 
 The startup path no longer shells out to `bash` + embedded `python3` scripts +
 `qdbus`. The rule is read/written with `configparser` directly and KWin is asked
 to reload over D-Bus with Gio. The rule is only written when it is missing, so
 the user's own edits are never overwritten. A **Settings → "Install / Repair
-KWin Rule"** button (KDE-only) lets the user reinstall it on demand.
+Window Rule"** button (when supported by the desktop) lets the user reinstall it on demand.
 
 `scripts/install-kwin-rule.sh` was removed; the cleanup script
 (`uninstall-kwin-rule.sh`) is kept.

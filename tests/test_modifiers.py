@@ -167,6 +167,31 @@ def test_single_click_actions(keyboard):
     assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
 
 
+def test_single_click_turns_off_a_locked_modifier(keyboard):
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    keyboard.input.set_modifier_action(
+        "single", window_module.MODIFIER_ACTION_ONESHOT
+    )
+
+    tap_modifier(keyboard)
+
+    assert keyboard.input.modifier_states["Shift_L"] == window_module.MODIFIER_OFF
+
+    # From off, the configured single-click action still arms one-shot.
+    tap_modifier(keyboard)
+    assert (
+        keyboard.input.modifier_states["Shift_L"]
+        == window_module.MODIFIER_ONESHOT
+    )
+
+
+def test_locked_modifier_tooltip_reflects_single_click_off(keyboard):
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
+    button = keyboard.grid_ui.modifier_buttons["Shift_L"]
+
+    assert button.get_tooltip_text().startswith("Locked. Tap: off;")
+
+
 def test_modifier_actions_toggle_only_the_matching_state(keyboard):
     keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
 
@@ -450,21 +475,49 @@ def test_modifier_panel_uses_icons(keyboard):
 def test_modifier_visual_states(keyboard):
     button = keyboard.grid_ui.modifier_buttons["Shift_L"]
     style = button.get_style_context()
+    state_classes = (
+        "modifier-oneshot",
+        "modifier-locked",
+        "modifier-direct-locked",
+        "active-modifier",
+        "active-command-modifier",
+        "locked-modifier",
+        "direct-modifier",
+    )
+
+    def assert_only(expected):
+        active = [name for name in state_classes if style.has_class(name)]
+        assert active == ([expected] if expected else [])
+
+    assert_only(None)
 
     keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
-    assert style.has_class("active-command-modifier")
-    assert not style.has_class("locked-modifier")
-    assert not style.has_class("direct-modifier")
+    assert_only("modifier-oneshot")
+    assert button.get_tooltip_text().startswith("One key. ")
 
     keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
-    assert style.has_class("active-command-modifier")
-    assert style.has_class("locked-modifier")
+    assert_only("modifier-locked")
+    assert button.get_tooltip_text().startswith("Locked. ")
 
     keyboard.input.set_modifier_state(
         "Shift_L", window_module.MODIFIER_DIRECT_LOCKED
     )
-    assert not style.has_class("active-command-modifier")
-    assert style.has_class("direct-modifier")
+    assert_only("modifier-direct-locked")
+    assert button.get_tooltip_text().startswith("Emit locked. ")
+
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_DIRECT)
+    assert_only(None)
+
+    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_OFF)
+    assert_only(None)
+
+    caps_button = keyboard.grid_ui.key_buttons["CapsLock"]
+    caps_style = caps_button.get_style_context()
+    keyboard.input.set_caps_lock_active(True, update_system=False)
+    assert caps_style.has_class("modifier-locked")
+    assert not caps_style.has_class("modifier-oneshot")
+    keyboard.input.set_caps_lock_active(False, update_system=False)
+    assert not caps_style.has_class("modifier-locked")
 
 
 def test_oneshot_modifier_is_consumed_by_the_next_key(keyboard):

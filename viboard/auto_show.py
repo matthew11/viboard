@@ -1,6 +1,5 @@
-"""Automatic show/hide of the normal window based on KWin text focus."""
+"""Automatic show/hide of the normal window based on desktop text focus."""
 
-from .environment import is_kde_environment
 from .gtk import GLib, Gtk
 
 
@@ -14,7 +13,7 @@ POPUP_WATCH_INTERVAL_MS = 100
 
 
 class AutoShowController:
-    """Translate KWin's text-focus state into keyboard visibility changes."""
+    """Translate the desktop text-focus state into visibility changes."""
 
     def __init__(self, app):
         self.app = app
@@ -33,6 +32,13 @@ class AutoShowController:
     def cancel(self):
         self.cancel_show()
         self.cancel_hide()
+
+    def _focus_reporting_enabled(self):
+        desktop = getattr(self.app, "desktop", None)
+        return bool(
+            desktop is not None
+            and desktop.capabilities.focus_reporting
+        )
 
     def _enabled(self):
         window = getattr(self.app, "window", None)
@@ -61,7 +67,7 @@ class AutoShowController:
             if (
                 self._popup_watch_id is None
                 and self._enabled()
-                and is_kde_environment()
+                and self._focus_reporting_enabled()
             ):
                 self._popup_open = self._has_open_popup()
                 self._popup_watch_id = GLib.timeout_add(
@@ -110,7 +116,7 @@ class AutoShowController:
         if not self._enabled():
             self.cancel()
             return
-        if not is_kde_environment() or self.app.screen_locked:
+        if not self._focus_reporting_enabled() or self.app.screen_locked:
             self.cancel()
             return
 

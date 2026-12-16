@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from viboard import panel
+from viboard import desktop_kde, panel
 
 
 SUPPORT_INFORMATION = """
@@ -57,7 +57,7 @@ class FakeDisplay:
 
 
 def test_parse_support_information_reads_connectors_and_geometry():
-    outputs = panel.KdeOutputMap.parse_support_information(SUPPORT_INFORMATION)
+    outputs = desktop_kde.KdeOutputMap.parse_support_information(SUPPORT_INFORMATION)
 
     assert outputs == {
         "eDP-1": (1920, 13, 1600, 1067, True),
@@ -78,19 +78,19 @@ Name: HDMI-A-1
 Enabled: 0
 Geometry: 1920,0,1920x1080
 """
-    outputs = panel.KdeOutputMap.parse_support_information(text)
+    outputs = desktop_kde.KdeOutputMap.parse_support_information(text)
 
     assert outputs["eDP-1"] == (0, 0, 1920, 1080, True)
     assert outputs["HDMI-A-1"] == (1920, 0, 1920, 1080, False)
 
 
 def test_internal_connector_detection():
-    assert panel._is_internal_connector("eDP-1")
-    assert panel._is_internal_connector("LVDS-1")
-    assert panel._is_internal_connector("DSI-1")
-    assert not panel._is_internal_connector("DP-1")
-    assert not panel._is_internal_connector("HDMI-A-1")
-    assert not panel._is_internal_connector(None)
+    assert desktop_kde._is_internal_connector("eDP-1")
+    assert desktop_kde._is_internal_connector("LVDS-1")
+    assert desktop_kde._is_internal_connector("DSI-1")
+    assert not desktop_kde._is_internal_connector("DP-1")
+    assert not desktop_kde._is_internal_connector("HDMI-A-1")
+    assert not desktop_kde._is_internal_connector(None)
 
 
 def make_output_map(monkeypatch, outputs):
@@ -100,8 +100,8 @@ def make_output_map(monkeypatch, outputs):
             FakeMonitor(0, 0, 1920, 1080),
         ]
     )
-    monkeypatch.setattr(panel, "_display", lambda: display)
-    output_map = panel.KdeOutputMap()
+    monkeypatch.setattr(desktop_kde, "_display", lambda: display)
+    output_map = desktop_kde.KdeOutputMap()
     output_map._outputs = outputs
     output_map._loaded = True
     return output_map, display

@@ -8,7 +8,7 @@ This directory contains helper scripts used by viboard installation and integrat
   - Cleans up empty config state where possible.
   - Triggers `qdbus6 ... reconfigure` or falls back to `qdbus ... reconfigure` when available.
   - Note: installing/repairing the rule is done natively by the application
-    (see `viboard/environment.py`), so there is no install-kwin-rule.sh.
+    (see `viboard/desktop_kde.py`), so there is no install-kwin-rule.sh.
 
 - setup-uinput.sh
   - Prepares the uinput environment.

@@ -2,7 +2,7 @@ import ctypes
 import ctypes.util
 import os
 
-from .environment import is_kde_environment, is_wayland_session
+from .desktop import is_wayland_session
 from .gtk import Gdk
 
 
@@ -69,7 +69,7 @@ class PlasmaLockscreenOverlay:
 
     @classmethod
     def detect(cls):
-        if not is_kde_environment() or not is_wayland_session():
+        if not is_wayland_session():
             return None
         overlay = cls()
         try:

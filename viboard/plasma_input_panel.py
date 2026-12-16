@@ -16,7 +16,7 @@ import ctypes.util
 import mmap
 import os
 
-from .environment import is_kde_environment, is_wayland_session
+from .desktop import is_wayland_session
 from .gtk import Gdk
 from .plasma_overlay import (
     GLOBAL_CALLBACK,
@@ -146,7 +146,7 @@ class PlasmaInputPanel:
 
     @classmethod
     def detect(cls):
-        if not is_kde_environment() or not is_wayland_session():
+        if not is_wayland_session():
             return None
         panel = cls()
         try:

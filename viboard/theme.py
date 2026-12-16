@@ -4,11 +4,132 @@ from .constants import (
     COLOR_CHOICES,
     ENHANCED_BACKGROUND_PRESET,
 )
-from .environment import DESKTOP_ENV
 from .gtk import GLib, Gtk
 
 
 from .context import ControllerBase
+
+
+MODIFIER_HATCH_ALPHA = 0.15
+
+
+def mix_rgb(first, second, amount):
+    amount = max(0.0, min(1.0, float(amount)))
+    return tuple(
+        int(round(a + (b - a) * amount))
+        for a, b in zip(first, second)
+    )
+
+
+def _linear_channel(value):
+    channel = max(0, min(255, int(value))) / 255.0
+    if channel <= 0.04045:
+        return channel / 12.92
+    return ((channel + 0.055) / 1.055) ** 2.4
+
+
+def relative_luminance(rgb_values):
+    red, green, blue = rgb_values
+    return (
+        0.2126 * _linear_channel(red)
+        + 0.7152 * _linear_channel(green)
+        + 0.0722 * _linear_channel(blue)
+    )
+
+
+def contrast_ratio(first, second):
+    first_luminance = relative_luminance(first)
+    second_luminance = relative_luminance(second)
+    if first_luminance < second_luminance:
+        first_luminance, second_luminance = second_luminance, first_luminance
+    return (first_luminance + 0.05) / (second_luminance + 0.05)
+
+
+def ensure_contrast(color, background, minimum_ratio=3.0):
+    color = tuple(max(0, min(255, int(value))) for value in color)
+    background = tuple(max(0, min(255, int(value))) for value in background)
+    if contrast_ratio(color, background) >= minimum_ratio:
+        return color
+    target = (
+        (255, 255, 255)
+        if relative_luminance(background) < 0.179
+        else (0, 0, 0)
+    )
+    low, high = 0.0, 1.0
+    for _ in range(24):
+        middle = (low + high) / 2.0
+        candidate = mix_rgb(color, target, middle)
+        if contrast_ratio(candidate, background) >= minimum_ratio:
+            high = middle
+        else:
+            low = middle
+    return mix_rgb(color, target, high)
+
+
+def readable_text_rgb(background, minimum_ratio=4.5, *additional_backgrounds):
+    backgrounds = (background, *additional_backgrounds)
+    candidates = ((255, 255, 255), (20, 20, 20), (0, 0, 0))
+
+    def legibility(candidate):
+        return min(
+            contrast_ratio(candidate, current_background)
+            for current_background in backgrounds
+        )
+
+    readable = [
+        candidate
+        for candidate in candidates
+        if legibility(candidate) >= minimum_ratio
+    ]
+    return max(readable or candidates, key=legibility)
+
+
+def parse_color_rgb(value):
+    try:
+        parts = [int(component.strip()) for component in str(value).split(",")]
+        if len(parts) == 3:
+            return tuple(max(0, min(255, component)) for component in parts)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return (0, 0, 0)
+
+
+def adjust_color_rgb(rgb_values, amount):
+    return tuple(
+        max(0, min(255, component + amount))
+        for component in rgb_values
+    )
+
+
+def accent_color_rgb(rgb_values):
+    red, green, blue = rgb_values
+    maximum = max(rgb_values)
+    minimum = min(rgb_values)
+    if maximum == 0 or (maximum - minimum) / maximum < 0.25:
+        luminance = 0.299 * red + 0.587 * green + 0.114 * blue
+        return (0, 0, 0) if luminance >= 128 else (255, 255, 255)
+
+    color_range = maximum - minimum
+    if maximum == red:
+        hue = ((green - blue) / color_range) % 6
+    elif maximum == green:
+        hue = (blue - red) / color_range + 2
+    else:
+        hue = (red - green) / color_range + 4
+    hue /= 6.0
+
+    sector = int(hue * 6)
+    fraction = hue * 6 - sector
+    palette = (
+        (1, fraction, 0),
+        (1 - fraction, 1, 0),
+        (0, 1, fraction),
+        (0, 1 - fraction, 1),
+        (fraction, 0, 1),
+        (1, 0, 1 - fraction),
+    )
+    accent = palette[sector % 6]
+    return tuple(int(component * 255) for component in accent)
 
 
 class ThemeController(ControllerBase):
@@ -29,12 +150,36 @@ class ThemeController(ControllerBase):
             )
         self._css_provider_registered = False
 
+    def get_modifier_state_palette(self):
+        """Return contrast-checked colors for the modifier button states."""
+        if self.host.style_variant == "onboard":
+            key_rgb = (48, 58, 76)
+            accent_seed = (0, 202, 203)
+        else:
+            base_rgb = parse_color_rgb(self.host.bg_color)
+            key_rgb = adjust_color_rgb(base_rgb, 30)
+            accent_seed = accent_color_rgb(base_rgb)
+
+        accent = ensure_contrast(accent_seed, key_rgb, 3.0)
+        oneshot_bg = mix_rgb(key_rgb, accent, 0.28)
+        direct_hatch_bg = mix_rgb(key_rgb, accent, MODIFIER_HATCH_ALPHA)
+        return {
+            "key_rgb": key_rgb,
+            "oneshot_bg": oneshot_bg,
+            "oneshot_border": accent,
+            "oneshot_text": readable_text_rgb(oneshot_bg, 4.5),
+            "locked_bg": accent,
+            "locked_text": readable_text_rgb(accent, 4.5),
+            "direct_border": accent,
+            "direct_hatch_bg": direct_hatch_bg,
+            "direct_text": readable_text_rgb(
+                key_rgb, 4.5, direct_hatch_bg
+            ),
+        }
+
     def apply_css(self):
-        gnome_specific = ""
-        if "GNOME" in DESKTOP_ENV:
-            gnome_specific = "background-image: none;"
+        gnome_specific = self.host.desktop.theme_css_fixups()
         theme_opacity = max(0.0, min(1.0, float(self.opacity)))
-        command_modifier_rgb = (194, 40, 40)
 
         def rgba(rgb_values, alpha_scale=1.0):
             red, green, blue = rgb_values
@@ -324,32 +469,6 @@ class ThemeController(ControllerBase):
                 );
             }}
 
-            #viboard-main #grid button.active-modifier {{
-                border: 1px solid {rgba((138, 163, 200), 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba((96, 112, 141), 1.0)},
-                    {rgba((55, 69, 90), 1.0)}
-                );
-                {gnome_specific};
-            }}
-
-            #viboard-main #grid button.active-command-modifier {{
-                border: 1px solid {rgba(command_modifier_rgb, 1.0)};
-                color: {rgba((247, 248, 251), 1.0)};
-                background-color: {rgba(command_modifier_rgb, 1.0)};
-                background-image: linear-gradient(
-                    to bottom,
-                    {rgba(command_modifier_rgb, 0.92)},
-                    {rgba(command_modifier_rgb, 0.72)}
-                );
-                {gnome_specific};
-            }}
-
-            #viboard-main #grid button.active-command-modifier label {{
-                color: {rgba((247, 248, 251), 1.0)};
-            }}
-
             #viboard-main #combobox button.combo {{
                 color: {rgba((239, 243, 250), 1.0)};
                 padding: 5px;
@@ -602,24 +721,6 @@ class ThemeController(ControllerBase):
             #viboard-main #grid button:active:hover {{
                 border: 1px solid rgb({rgb_css(text_rgb)});
                 background-color: {rgba(pressed_rgb, 1.0)};
-            }}
-
-            #viboard-main #grid button.active-modifier {{
-                border: 1px solid {accent};
-                background-color: {rgba(pressed_rgb, 1.0)};
-                {gnome_specific};
-            }}
-
-            #viboard-main #grid button.active-command-modifier {{
-                border: 1px solid {rgba(command_modifier_rgb, 1.0)};
-                color: white;
-                background-color: {rgba(command_modifier_rgb, 1.0)};
-                background-image: none;
-                {gnome_specific};
-            }}
-
-            #viboard-main #grid button.active-command-modifier label {{
-                color: white;
             }}
 
             #viboard-main #combobox button.combo {{
@@ -932,18 +1033,6 @@ class ThemeController(ControllerBase):
         """
 
         css += """
-            #viboard-main #grid button.locked-modifier {
-                box-shadow: inset 0 0 0 2px #00CACB;
-            }
-
-            #viboard-main #grid button.direct-modifier {
-                border: 2px dashed #00CACB;
-            }
-
-            #viboard-main #grid button.direct-modifier label {
-                color: #00CACB;
-            }
-
             #viboard-main #grid button.join-top {
                 border-top-width: 0px;
                 margin-top: 0px;
@@ -1071,6 +1160,65 @@ class ThemeController(ControllerBase):
                 min-width: {header_button_width}px;
             }}
             """
+
+        palette = self.get_modifier_state_palette()
+
+        def palette_rgb(name):
+            red, green, blue = palette[name]
+            return f"rgb({red}, {green}, {blue})"
+
+        def palette_rgba(name, alpha):
+            red, green, blue = palette[name]
+            return f"rgba({red}, {green}, {blue}, {alpha:.3f})"
+
+        hatch_alpha = MODIFIER_HATCH_ALPHA
+        css += f"""
+            #viboard-main #grid button.modifier-oneshot,
+            #viboard-main #header-key-button.modifier-oneshot {{
+                border: 2px solid {palette_rgb("oneshot_border")};
+                background-color: {palette_rgb("oneshot_bg")};
+                background-image: none;
+                color: {palette_rgb("oneshot_text")};
+            }}
+
+            #viboard-main #grid button.modifier-oneshot label,
+            #viboard-main #header-key-button.modifier-oneshot label {{
+                color: {palette_rgb("oneshot_text")};
+            }}
+
+            #viboard-main #grid button.modifier-locked,
+            #viboard-main #header-key-button.modifier-locked {{
+                border: 2px solid {palette_rgb("locked_bg")};
+                background-color: {palette_rgb("locked_bg")};
+                background-image: none;
+                color: {palette_rgb("locked_text")};
+                box-shadow: inset 0 0 0 2px {palette_rgba("locked_text", 0.65)};
+            }}
+
+            #viboard-main #grid button.modifier-locked label,
+            #viboard-main #header-key-button.modifier-locked label {{
+                color: {palette_rgb("locked_text")};
+            }}
+
+            #viboard-main #grid button.modifier-direct-locked,
+            #viboard-main #header-key-button.modifier-direct-locked {{
+                border: 2px dashed {palette_rgb("direct_border")};
+                background-image: repeating-linear-gradient(
+                    135deg,
+                    {palette_rgba("direct_border", 0.0)} 0px,
+                    {palette_rgba("direct_border", 0.0)} 3px,
+                    {palette_rgba("direct_border", hatch_alpha)} 3px,
+                    {palette_rgba("direct_border", hatch_alpha)} 6px
+                );
+                color: {palette_rgb("direct_text")};
+                box-shadow: none;
+            }}
+
+            #viboard-main #grid button.modifier-direct-locked label,
+            #viboard-main #header-key-button.modifier-direct-locked label {{
+                color: {palette_rgb("direct_text")};
+            }}
+        """
 
         try:
             self.css_provider.load_from_data(css.encode("utf-8"))

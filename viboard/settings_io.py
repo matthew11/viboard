@@ -92,6 +92,9 @@ class SettingsIOController(ControllerBase):
         self.host.layout_lock = self._read_bool(
             settings, "layout_lock", False
         )
+        self.host.sandbox_kwin_rule_notice_seen = self._read_bool(
+            settings, "sandbox_kwin_rule_notice_seen", False
+        )
         self.host.key_repeat_enabled = self._read_bool(
             settings, "key_repeat_enabled", True
         )
@@ -389,6 +392,9 @@ class SettingsIOController(ControllerBase):
             "start_minimized": self.host.start_minimized,
             "tray_icon_enabled": self.host.tray_icon_enabled,
             "layout_lock": self.host.layout_lock,
+            "sandbox_kwin_rule_notice_seen": (
+                self.host.sandbox_kwin_rule_notice_seen
+            ),
             "key_repeat_enabled": self.host.key_repeat_enabled,
             "key_repeat_interval_ms": self.host.key_repeat_interval_ms,
             "lockscreen_height": self.host.lockscreen_height,

@@ -99,6 +99,15 @@ def test_hidden_alternatives_validation():
             )
 
 
+def test_hidden_alternatives_accept_default_key_map_entries():
+    layout = valid_layout(
+        keys={"a": {"label": "A"}, "b": {"label": "B"}, "c": {"label": "C"}},
+        hidden_alternatives={"a": ["F1"]},
+        alternative_include=["hidden"],
+    )
+    assert layouts.validate_keyboard_layout(layout, "test.json") is None
+
+
 def test_load_keyboard_layout_default_row_settings(tmp_path):
     path = write_layout(tmp_path, valid_layout())
     config = layouts.load_keyboard_layout(path)

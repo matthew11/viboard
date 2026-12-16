@@ -54,6 +54,11 @@ def test_settings_auto_hide_checkbox_toggles_the_setting(keyboard):
 
 
 def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=True
+    )
     calls = []
     monkeypatch.setattr(
         keyboard.tray, "create_tray_icon", lambda: calls.append("create")
@@ -162,6 +167,11 @@ def test_display_controls_stay_in_sync(keyboard):
 
 
 def test_settings_lockscreen_height_control(keyboard):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        lockscreen_overlay=True
+    )
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
@@ -560,13 +570,59 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
     pump()
 
 
+def test_sandbox_window_rule_button_exports_rule(
+    keyboard, monkeypatch, tmp_path
+):
+    from viboard import desktop_kde
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        window_rule_export=True
+    )
+    exported = []
+    monkeypatch.setattr(
+        keyboard.desktop,
+        "export_window_rule",
+        lambda path: exported.append(path) or desktop_kde.export_kwin_rule(path),
+    )
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    button = keyboard.settings_ui.window_rule_button
+    assert button.get_label() == "Export Window Rule…"
+    assert button.get_sensitive() is True
+
+    target = tmp_path / "viboard.kwinrule"
+    opened_help = []
+    monkeypatch.setattr(
+        keyboard.settings_ui,
+        "choose_window_rule_export_path",
+        lambda: str(target),
+    )
+    monkeypatch.setattr(
+        keyboard.settings_ui,
+        "show_window_rule_export_help",
+        lambda path: opened_help.append(path),
+    )
+
+    button.clicked()
+    pump()
+
+    assert exported == [str(target)]
+    assert opened_help == [str(target)]
+    assert target.exists()
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_settings_auto_visibility_master_controls_the_group(
     keyboard, monkeypatch
 ):
-    from viboard import settings_dialog as settings_dialog_module
+    from viboard.desktop import DesktopCapabilities
 
-    monkeypatch.setattr(
-        settings_dialog_module, "supports_focus_reporting", lambda: True
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=True
     )
     keyboard.settings_ui.open_settings_dialog()
     pump()

@@ -11,7 +11,6 @@ from .panel import (
     RESIZE_GUIDE_HEIGHT,
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
-    create_panel_backend,
 )
 
 
@@ -73,7 +72,7 @@ class PanelModeController(ControllerBase):
         if self.host.lockscreen_mode:
             return
         if self.panel_backend is None:
-            self.panel_backend = create_panel_backend()
+            self.panel_backend = self.host.desktop.create_panel_backend()
 
         self.is_docked = self.host.window_mode in (
             WINDOW_MODE_DOCK_TOP,

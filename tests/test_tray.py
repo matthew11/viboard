@@ -217,12 +217,20 @@ def test_start_minimized_is_available_without_tray_icon(keyboard):
 
 
 def make_tray_toggle(keyboard, monkeypatch, *, visible, auto_show, kde=True):
-    from viboard import tray as tray_module
+    from viboard.desktop import DesktopCapabilities
 
     keyboard.tray_icon_enabled = True
     keyboard.auto_show_on_focus = auto_show
+    keyboard.desktop = type(
+        "FakeDesktop",
+        (),
+        {
+            "capabilities": DesktopCapabilities(
+                focus_reporting=kde
+            )
+        },
+    )()
     monkeypatch.setattr(keyboard, "get_visible", lambda: visible)
-    monkeypatch.setattr(tray_module, "is_kde_environment", lambda: kde)
     monkeypatch.setattr(
         keyboard.tray, "clear_tray_icon", lambda *args, **kwargs: None
     )

@@ -168,6 +168,8 @@ meson install -C builddir-user
 **Restart for changes to take effect.**
 On KDE/Plasma, install hooks automatically create the appropriate KWin window rule for viboard using its Wayland application ID and the main window title, so the keyboard's Settings and About dialogs keep normal focus and stacking behaviour.
 
+Inside a Flatpak or Snap sandbox Viboard cannot write the host KWin rules. On the first launch it shows a dismissible warning strip, and **Settings → System → Window Rules** offers **Export Window Rule…** to save a `.kwinrule` file. Import that file in Plasma's **System Settings → Window Management → Window Rules** page.
+
 ### 4. Uninstall
 
 ```bash
@@ -247,7 +249,7 @@ Optional header widgets can be added or removed in **Settings → Header**: them
 Keyboard and tray controls:
 
 - **Key tap** – sends the key; long-press opens character alternatives where the layout defines them (depending on repeat and alternatives settings); right-click sends Shift + the key once.
-- **Modifier keys** – single-click, double-click and long-press actions are configurable; locked modifiers stay active and are highlighted.
+- **Modifier keys** – single-click, double-click and long-press actions are configurable; active modifiers use distinct theme-derived styles: one key shows an outlined tint, locked is filled with an inset ring, and emit locked uses a dashed border with diagonal hatching. Caps Lock uses the locked style.
 - **Caps Lock** – toggles Caps Lock.
 - **Tray icon click** – hide or show viboard.
 - **Tray icon right-click** – opens the tray controls: Hide/Show, Settings, Start Minimized, Keyboard Layout, About and Quit (when the tray backend supports a separate context menu).
@@ -411,7 +413,7 @@ The **opacity slider** has a `width` option in pixels (0–400, step 10). `0` or
 
 The optional **Key** widget is a keyboard key placed in the header. Tapping it sends the configured key through the same input backend and active modifiers as a regular keyboard key. Its options are:
 
-- `key` – the key to send (default `Esc`). It can be a named key from the key map (`Tab`, `Esc`, `Enter`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `F1`–`F12`, arrows, ...) or a single character (`é`, `!`, `a`), which is resolved through the active layout including Shift/AltGr. A configured modifier key behaves like the corresponding keyboard modifier and its header button acts as a toggle: it is highlighted while the modifier is active (one-shot or locked) and returns to the normal state when the modifier is consumed or switched off. In the settings dialog the key fields show a filtered completion list while typing, containing common key names plus the active layout's keys and characters; clicking an entry inserts it.
+- `key` – the key to send (default `Esc`). It can be a named key from the key map (`Tab`, `Esc`, `Enter`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `F1`–`F12`, arrows, ...) or a single character (`é`, `!`, `a`), which is resolved through the active layout including Shift/AltGr. A configured modifier key behaves like the corresponding keyboard modifier and its header button follows the same visual states as the on-screen modifier key: one key (outlined tint), locked (filled with inset ring) and emit locked (dashed border with diagonal hatching). It returns to the normal state when the modifier is consumed or switched off. In the settings dialog the key fields show a filtered completion list while typing, containing common key names plus the active layout's keys and characters; clicking an entry inserts it.
 - `label` – optional text shown on the button. When empty, the active layout's label for the key (or the key name) is shown.
 - `width` – same as above: `0` uses the automatic width, a positive value sets a fixed width in pixels.
 - `alternatives` – a list of `{"key": ..., "label": ...}` entries. Holding the key shows them in the same in-window alternatives popup used by keyboard keys; releasing without selecting sends the primary key. The global alternatives and key-repeat settings apply as they do for regular keys. The popup is rendered inside the keyboard window (no additional window or popover surface), so the widget is also suitable for the lock-screen overlay.
@@ -662,6 +664,8 @@ Modifier keys (Shift, Ctrl, Alt and Super, on both sides) use the same state mod
 - **Locked** – the modifier stays active until it is turned off.
 - **Direct** – the modifier key itself is emitted. **Emit once** sends it once and returns to off; **Emit locked** sends it on every tap and stays active.
 
+Active modifier states are styled from the current theme with contrast-checked accent colors. **One key** uses an accent outline with a tinted background, **Locked** uses a filled accent background with an inset ring, and **Emit locked** uses a dashed accent border with diagonal hatching and no filled background. This keeps the states distinguishable by shape as well as color on every theme, including red ones. Caps Lock uses the locked style, and header modifier keys use the same three states.
+
 Three gestures are configurable in **Settings → Modifier keys**:
 
 | Gesture | Default | What it does |
@@ -682,7 +686,7 @@ The options panel is a pinned popover. For a long press it opens as soon as the 
 
 The Off, 1 key and Locked entries use icons; the direct entries use a send icon plus a label. On a theme without those icons, the panel falls back to text. Dismissing the panel without selecting an entry leaves the modifier unchanged.
 
-Applying **Locked** while the modifier is already locked turns it off. Applying **One key** while it is already one-shot also turns it off. This gives a direct way out without opening the panel; a quick double click still triggers the double-click action.
+Applying **Locked** while the modifier is already locked turns it off. Applying **One key** while it is already one-shot also turns it off. A single click on a locked modifier turns it off as well, even when the single-click action is configured to One key (with the options-panel action it still opens the panel). This gives a direct way out without opening the panel; a quick double click still triggers the double-click action and restores the pre-click state first.
 
 Direct states are only available from the panel, so a normal click never emits the modifier key by accident. In the **Emit locked** state a single click keeps sending the modifier key itself. To leave it, set **Double click** or **Long press** to Off, Locked or Options panel, set **Single click** to Off, or choose Off in the picker.
 

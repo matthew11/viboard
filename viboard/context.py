@@ -16,6 +16,7 @@ class KeyboardHost(Protocol):
 
     keyboard_settings: Any
     config: Any
+    desktop: Any
 
     tray: Any
     theme: Any

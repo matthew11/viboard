@@ -193,6 +193,7 @@ def test_malformed_auto_hide_enabled_falls_back_to_enabled():
 def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard = make_keyboard(FULL_CONFIG)
     keyboard.layout_lock = False
+    keyboard.sandbox_kwin_rule_notice_seen = True
     keyboard.tray_icon_enabled = True
     keyboard.key_repeat_enabled = True
     keyboard.key_repeat_interval_ms = 50
@@ -225,6 +226,7 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
         assert legacy not in settings
 
     assert settings["layout_lock"] is False
+    assert settings["sandbox_kwin_rule_notice_seen"] is True
     assert settings["tray_icon_enabled"] is True
     assert settings["key_repeat_enabled"] is True
     assert settings["key_repeat_interval_ms"] == 50
@@ -272,6 +274,7 @@ def test_defaults_are_loaded_without_a_config_file():
     assert host.auto_show_on_focus is True
     assert host.auto_hide_enabled is True
     assert host.auto_visibility_enabled is True
+    assert host.sandbox_kwin_rule_notice_seen is False
 
 
 def test_lockscreen_height_defaults_and_clamps():

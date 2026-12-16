@@ -4,6 +4,7 @@ import os
 from collections import namedtuple
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
+from .keymaps import DEFAULT_KEY_MAP
 
 
 KeyAlternative = namedtuple("KeyAlternative", "key_event label")
@@ -579,7 +580,11 @@ def validate_keyboard_layout(layout, path):
         visible_keys = {
             key for row in layout["rows"] for key in row
         }
-        known_keys = set(keys or {}) | set(layout.get("key_map", {}))
+        known_keys = (
+            set(keys or {})
+            | set(layout.get("key_map", {}))
+            | set(DEFAULT_KEY_MAP)
+        )
         for host, hidden in hidden_alternatives.items():
             if not isinstance(host, str) or not host:
                 raise ValueError(

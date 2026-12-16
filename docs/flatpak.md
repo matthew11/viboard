@@ -47,10 +47,11 @@ Flathub, replace it with a pinned Git or archive source.
   PID is normally 2, hence `--own-name=org.freedesktop.StatusNotifierItem-2-1`.
   This should be verified in a real sandbox build; a more robust solution
   would be to register through the unique connection name or libappindicator.
-- **KWin window rule:** the application writes its rule into
-  `XDG_CONFIG_HOME/kwinrulesrc`, which inside the sandbox is the app-private
-  config directory. Host KWin visibility/stacking rules therefore need
-  separate handling (or the Flatpak build will work without that rule).
+- **KWin window rule:** Viboard detects Flatpak/Snap sandboxes and does not
+  write the sandbox-private `kwinrulesrc`. On the first launch it shows a
+  dismissible warning strip, and **Settings → System → Window Rules** offers
+  **Export Window Rule…** to save a `.kwinrule` file for import in Plasma's
+  Window Rules settings.
 - **Scope:** the Flatpak build targets KDE Plasma Wayland, matching Viboard's
   current supported scope.
 

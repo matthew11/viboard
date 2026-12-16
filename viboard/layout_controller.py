@@ -745,6 +745,19 @@ class LayoutController(ControllerBase):
                 if key_event not in key_events:
                     key_events.append(key_event)
 
+        config = self.get_layout_config() or {}
+        hidden_map = config.get("hidden_alternatives") or {}
+        if isinstance(hidden_map, dict):
+            for hidden_list in hidden_map.values():
+                if not isinstance(hidden_list, (list, tuple)):
+                    continue
+                for hidden_key in hidden_list:
+                    if (
+                        isinstance(hidden_key, str)
+                        and hidden_key not in key_events
+                    ):
+                        key_events.append(hidden_key)
+
         for key_event in key_events:
             if key_event in MODIFIER_KEYS:
                 continue

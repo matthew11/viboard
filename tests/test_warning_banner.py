@@ -1,8 +1,11 @@
 """Tests for the reusable warning banner and the input-backend warning."""
 
+import json
+
 import pytest
 
 from viboard import input_backends
+from viboard.desktop import DesktopCapabilities, GenericDesktopBackend
 from viboard.gtk import Gtk
 from viboard.input_backends import InputBackendUnavailable, NullInputBackend
 from viboard.warning_banner import WarningBanner
@@ -155,6 +158,47 @@ def test_keyboard_converts_backend_failure_to_a_warning(make_keyboard, monkeypat
 def test_keyboard_hides_the_warning_for_a_working_backend(keyboard):
     assert keyboard.warning_banner is not None
     assert not keyboard.warning_banner.is_showing()
+    assert not keyboard.sandbox_window_rule_warning.is_showing()
+
+
+def test_sandbox_window_rule_warning_shows_on_first_launch_once(
+    make_keyboard, isolated_home
+):
+    class SandboxDesktop(GenericDesktopBackend):
+        capabilities = DesktopCapabilities(window_rule_export=True)
+
+    keyboard = make_keyboard(desktop_backend=SandboxDesktop())
+    banner = keyboard.sandbox_window_rule_warning
+
+    assert banner.is_showing() is True
+    assert "KWin window rule is not installed" in (
+        banner.message_label.get_text()
+    )
+    assert "Settings → System → Window Rules" in banner.detail_label.get_text()
+    assert keyboard.sandbox_kwin_rule_notice_seen is True
+    data = json.loads((isolated_home / "settings.json").read_text())
+    assert data["settings"]["sandbox_kwin_rule_notice_seen"] is True
+
+    banner.close_button.emit("clicked")
+    assert banner.is_showing() is False
+
+    second = make_keyboard(
+        (isolated_home / "settings.json").read_text(),
+        desktop_backend=SandboxDesktop(),
+    )
+    assert second.sandbox_window_rule_warning.is_showing() is False
+
+
+def test_lockscreen_skips_sandbox_window_rule_warning(make_keyboard):
+    class SandboxDesktop(GenericDesktopBackend):
+        capabilities = DesktopCapabilities(window_rule_export=True)
+
+    keyboard = make_keyboard(
+        role="lockscreen", desktop_backend=SandboxDesktop()
+    )
+
+    assert keyboard.sandbox_window_rule_warning.is_showing() is False
+    assert keyboard.sandbox_kwin_rule_notice_seen is False
 
 
 def test_keyboard_warns_when_no_key_symbols_are_resolved(make_keyboard, monkeypatch):

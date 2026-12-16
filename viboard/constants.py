@@ -173,6 +173,17 @@ MODIFIER_STATES = (
     MODIFIER_DIRECT,
     MODIFIER_DIRECT_LOCKED,
 )
+MODIFIER_STATE_CLASSES = (
+    "modifier-oneshot",
+    "modifier-locked",
+    "modifier-direct-locked",
+)
+LEGACY_MODIFIER_CLASSES = (
+    "active-modifier",
+    "active-command-modifier",
+    "locked-modifier",
+    "direct-modifier",
+)
 
 MODIFIER_ACTION_OFF = "off"
 MODIFIER_ACTION_ONESHOT = "oneshot"

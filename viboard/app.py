@@ -3,15 +3,9 @@ import sys
 
 from .auto_show import AutoShowController
 from .constants import APP_DISPLAY_NAME, APP_ID
+from .desktop import DesktopCallbacks, create_desktop_backend
 from .dictionaries import DictionaryService
-from .environment import (
-    install_kwin_rule_if_needed,
-    is_gnome_environment,
-    is_kde_environment,
-)
-from .gtk import Gio, GLib, Gtk
-from .plasma_input_panel import PlasmaInputPanel
-from .plasma_overlay import PlasmaLockscreenOverlay
+from .gtk import GLib, Gio, Gtk
 from .window import VirtualKeyboard
 
 
@@ -23,37 +17,21 @@ Options:
   --help          Show this help message
 """
 
-SCREENSAVER_NAME = "org.freedesktop.ScreenSaver"
-SCREENSAVER_PATH = "/ScreenSaver"
-KWIN_NAME = "org.kde.KWin"
-KWIN_VIRTUAL_KEYBOARD_PATH = "/VirtualKeyboard"
-KWIN_VIRTUAL_KEYBOARD_INTERFACE = "org.kde.kwin.VirtualKeyboard"
-
 
 class ViboardApplication(Gtk.Application):
-    def __init__(self):
+    def __init__(self, desktop=None):
         super().__init__(
             application_id=APP_ID,
             flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
         )
+        self.desktop = desktop or create_desktop_backend()
         self.window = None
         self.lockscreen_window = None
-        self.plasma_overlay = None
-        self.plasma_input_panel = None
         self.panel_backend = None
         self._recreating_window = False
         self._screen_locked = False
         self._normal_visibility_before_lock = False
-        self._dbus_connection = None
-        self._screensaver_signal_id = None
-        self._kwin_signal_id = None
-        self._kde_layout_signal_id = None
-        self._ignore_kwin_active_until = 0
         self._language_poll_id = None
-        self._language_signals_active = False
-        self._gnome_settings = None
-        self._gnome_settings_signal_id = None
-        self._osk_state_cleared = False
         self._startup_active_guard_until = 0
         self.auto_show = AutoShowController(self)
         self.dictionaries = DictionaryService()
@@ -67,13 +45,18 @@ class ViboardApplication(Gtk.Application):
         GLib.set_prgname(APP_ID)
         GLib.set_application_name(APP_DISPLAY_NAME)
         self._install_unix_signal_handlers()
-        self.plasma_overlay = PlasmaLockscreenOverlay.detect()
-        self.plasma_input_panel = PlasmaInputPanel.detect()
-        close_action = Gio.SimpleAction.new("close-lockscreen", None)
-        close_action.connect("activate", lambda *_: self.on_lockscreen_close())
-        self.add_action(close_action)
-        self.setup_lock_monitoring()
-        if not self._language_signals_active:
+        self.desktop.start(
+            DesktopCallbacks(
+                on_focus_changed=self._on_focus_changed,
+                on_screen_locked_changed=self.set_screen_locked,
+                on_layout_changed=self._on_layout_changed,
+            )
+        )
+        if not self._screen_locked:
+            self._startup_active_guard_until = (
+                GLib.get_monotonic_time() + 1_000_000
+            )
+        if not self.desktop.supports_layout_signals():
             # No reliable change signal was available: fall back to a periodic
             # (non-blocking) check instead of missing language switches.
             self._language_poll_id = GLib.timeout_add(
@@ -94,7 +77,7 @@ class ViboardApplication(Gtk.Application):
 
     def _on_unix_signal(self, _user_data=None):
         # Turn termination signals into a regular quit so do_shutdown() can
-        # clear the KWin virtual-keyboard state before the process exits.
+        # clear the desktop keyboard state before the process exits.
         self.quit()
         return GLib.SOURCE_REMOVE
 
@@ -109,233 +92,30 @@ class ViboardApplication(Gtk.Application):
         self.auto_show.cancel()
         self.auto_show.set_window_visible(False)
         self.dictionaries.dispose()
-        if self.plasma_input_panel is not None:
-            self.plasma_input_panel.destroy()
-            self.plasma_input_panel = None
-        # Send the state update before the connection is torn down with the
-        # process. It is flushed, but deliberately not awaited: KWin replies
-        # only after it has terminated this very process when disabling the
-        # input method.
-        self.clear_osk_state_sync()
-        connection = self._dbus_connection
-        if connection is not None:
-            if self._screensaver_signal_id is not None:
-                connection.signal_unsubscribe(self._screensaver_signal_id)
-            if self._kwin_signal_id is not None:
-                connection.signal_unsubscribe(self._kwin_signal_id)
-            if self._kde_layout_signal_id is not None:
-                connection.signal_unsubscribe(self._kde_layout_signal_id)
         if self._language_poll_id is not None:
             GLib.source_remove(self._language_poll_id)
-        if (
-            self._gnome_settings is not None
-            and self._gnome_settings_signal_id is not None
-        ):
-            try:
-                self._gnome_settings.disconnect(self._gnome_settings_signal_id)
-            except (TypeError, ValueError):
-                pass
+            self._language_poll_id = None
         if self.panel_backend is not None:
             try:
                 self.panel_backend.stop_active_tracking()
             except Exception:
                 pass
+        self.desktop.shutdown()
         Gtk.Application.do_shutdown(self)
 
-    def setup_lock_monitoring(self):
-        try:
-            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        except GLib.Error:
-            return
-        self._dbus_connection = connection
-
-        try:
-            result = connection.call_sync(
-                SCREENSAVER_NAME,
-                SCREENSAVER_PATH,
-                SCREENSAVER_NAME,
-                "GetActive",
-                None,
-                GLib.VariantType.new("(b)"),
-                Gio.DBusCallFlags.NONE,
-                1000,
-                None,
-            )
-            locked = bool(result.unpack()[0])
-            self.set_screen_locked(locked)
-            if not locked:
-                # Do not arm the ignore window here: a focus signal that
-                # arrives right after startup should still be able to show
-                # the keyboard automatically.
-                self._startup_active_guard_until = (
-                    GLib.get_monotonic_time() + 1_000_000
-                )
-                self.deactivate_osk(ignore=False)
-        except GLib.Error:
-            self.set_screen_locked(False)
-            self._startup_active_guard_until = (
-                GLib.get_monotonic_time() + 1_000_000
-            )
-            self.deactivate_osk(ignore=False)
-
-        try:
-            self._screensaver_signal_id = connection.signal_subscribe(
-                SCREENSAVER_NAME,
-                SCREENSAVER_NAME,
-                "ActiveChanged",
-                SCREENSAVER_PATH,
-                None,
-                Gio.DBusSignalFlags.NONE,
-                self.on_screensaver_active_changed,
-                None,
-            )
-        except GLib.Error:
-            self._screensaver_signal_id = None
-
-        try:
-            self._kwin_signal_id = connection.signal_subscribe(
-                KWIN_NAME,
-                KWIN_VIRTUAL_KEYBOARD_INTERFACE,
-                "activeChanged",
-                KWIN_VIRTUAL_KEYBOARD_PATH,
-                None,
-                Gio.DBusSignalFlags.NONE,
-                self.on_kwin_virtual_keyboard_active_changed,
-                None,
-            )
-        except GLib.Error:
-            self._kwin_signal_id = None
-
-        try:
-            self._kde_layout_signal_id = connection.signal_subscribe(
-                "org.kde.keyboard",
-                "org.kde.KeyboardLayouts",
-                "layoutChanged",
-                "/Layouts",
-                None,
-                Gio.DBusSignalFlags.NONE,
-                self.on_kde_layout_changed,
-                None,
-            )
-        except GLib.Error:
-            self._kde_layout_signal_id = None
-
-        try:
-            self._gnome_settings = Gio.Settings.new(
-                "org.gnome.desktop.input-sources"
-            )
-            self._gnome_settings_signal_id = self._gnome_settings.connect(
-                "changed::mru-sources", self.on_gnome_input_sources_changed
-            )
-        except Exception:
-            self._gnome_settings = None
-            self._gnome_settings_signal_id = None
-
-        # A subscription is only trustworthy if the service it comes from
-        # actually owns its bus name: signal_subscribe succeeds even when the
-        # sender is absent, which would silently miss every language change.
-        kde_signals = (
-            self._kde_layout_signal_id is not None
-            and self._dbus_name_has_owner(connection, "org.kde.keyboard")
-        )
-        gnome_signals = (
-            self._gnome_settings_signal_id is not None
-            and is_gnome_environment()
-        )
-
-        # Only skip the periodic poll when a change signal is known to work.
-        self._language_signals_active = kde_signals or gnome_signals
-
-    def _dbus_name_has_owner(self, connection, name):
-        try:
-            result = connection.call_sync(
-                "org.freedesktop.DBus",
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "NameHasOwner",
-                GLib.Variant("(s)", (name,)),
-                GLib.VariantType.new("(b)"),
-                Gio.DBusCallFlags.NONE,
-                1000,
-                None,
-            )
-            return bool(result.unpack()[0])
-        except GLib.Error:
-            return False
-
-    def on_gnome_input_sources_changed(self, settings, key):
+    def _on_layout_changed(self):
         if self.window is None or not getattr(self.window, "auto_layout", False):
             return
         self.window.language_detector._detect_and_apply_language()
 
-    def on_kde_layout_changed(
-        self, connection, sender, path, interface, signal, parameters, user_data
-    ):
-        if self.window is None or not getattr(self.window, "auto_layout", False):
-            return
-        self.window.language_detector._detect_and_apply_language()
-
-    def on_screensaver_active_changed(
-        self, connection, sender, path, interface, signal, parameters, user_data
-    ):
-        self.set_screen_locked(bool(parameters.unpack()[0]))
-
-    def on_kwin_virtual_keyboard_active_changed(
-        self, connection, sender, path, interface, signal, parameters, user_data
-    ):
-        if self._ignoring_kwin_active():
-            return
-        if not self._screen_locked and not self._focus_following_enabled():
-            return
-        values = parameters.unpack()
-        if values:
-            self._apply_kwin_active(bool(values[0]))
-            return
-        # KWin 6.6 emits activeChanged without a payload.
-        self._query_kwin_active(self.on_kwin_active_property)
+    def _on_focus_changed(self, active):
+        self._apply_focus_active(active)
 
     def _focus_following_enabled(self):
         window = getattr(self, "window", None)
         return bool(getattr(window, "auto_visibility_enabled", True))
 
-    def _query_kwin_active(self, callback):
-        connection = self._dbus_connection
-        if connection is None:
-            return
-        connection.call(
-            KWIN_NAME,
-            KWIN_VIRTUAL_KEYBOARD_PATH,
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            GLib.Variant("(ss)", (KWIN_VIRTUAL_KEYBOARD_INTERFACE, "active")),
-            GLib.VariantType.new("(v)"),
-            Gio.DBusCallFlags.NONE,
-            1000,
-            None,
-            callback,
-            None,
-        )
-
-    def on_kwin_active_property(self, connection, result, user_data):
-        active = self._read_kwin_active_result(connection, result)
-        if active is None:
-            return
-        self._apply_kwin_active(active)
-
-    def _read_kwin_active_result(self, connection, result):
-        try:
-            value = connection.call_finish(result).unpack()[0]
-        except (GLib.Error, ValueError, IndexError, AttributeError):
-            return None
-        # PyGObject unwraps a nested variant to its plain value when the
-        # reply is unpacked, but older bindings may hand back a GLib.Variant.
-        if isinstance(value, GLib.Variant):
-            return bool(value.unpack())
-        return bool(value)
-
-    def _apply_kwin_active(self, active):
-        if self._ignoring_kwin_active():
-            return
+    def _apply_focus_active(self, active):
         if self._screen_locked:
             if active:
                 self.show_lockscreen_overlay()
@@ -350,18 +130,17 @@ class ViboardApplication(Gtk.Application):
         self.auto_show.handle_active(active)
 
     def refresh_auto_show(self):
-        """Re-check KWin's focus state after startup or a setting change."""
+        """Re-check the desktop focus state after startup or a setting change."""
         self.auto_show.cancel()
         if self._screen_locked or not self._focus_following_enabled():
             return
-        self._query_kwin_active(self.on_refresh_auto_show_property)
+        if not self.desktop.capabilities.focus_reporting:
+            return
+        self.desktop.refresh_focus_state(self._on_refreshed_focus)
 
-    def on_refresh_auto_show_property(self, connection, result, user_data):
-        if self._ignoring_kwin_active():
+    def _on_refreshed_focus(self, active):
+        if self._screen_locked or not self._focus_following_enabled():
             return
-        if not self._focus_following_enabled():
-            return
-        active = self._read_kwin_active_result(connection, result)
         if active:
             self.auto_show.handle_active(True)
 
@@ -375,36 +154,13 @@ class ViboardApplication(Gtk.Application):
 
     def _on_normal_window_mapped(self, window, event):
         self.auto_show.set_window_visible(True)
-        if self.plasma_input_panel is not None:
-            self.plasma_input_panel.show()
-            self._sync_osk_active_for_visibility(True)
+        self.desktop.set_keyboard_visible(True)
         return False
 
     def _on_normal_window_unmapped(self, window, event):
         self.auto_show.set_window_visible(False)
-        if self.plasma_input_panel is not None:
-            self.plasma_input_panel.hide()
-            self._sync_osk_active_for_visibility(False)
+        self.desktop.set_keyboard_visible(False)
         return False
-
-    def _sync_osk_active_for_visibility(self, visible):
-        """Keep KWin's active state in sync with the visible keyboard.
-
-        The Plasma applet hides the keyboard by setting ``active=false``.  If
-        the keyboard was visible while no text field was focused, active was
-        already false and the click would otherwise be a no-op.
-        """
-        if self.plasma_input_panel is None:
-            return
-        self.set_osk_property("active", bool(visible), ignore=False)
-
-    def _ignoring_kwin_active(self):
-        return GLib.get_monotonic_time() < self._ignore_kwin_active_until
-
-    def _ignore_kwin_active_for(self, microseconds):
-        self._ignore_kwin_active_until = (
-            GLib.get_monotonic_time() + microseconds
-        )
 
     def set_screen_locked(self, locked):
         locked = bool(locked)
@@ -416,8 +172,7 @@ class ViboardApplication(Gtk.Application):
         self._screen_locked = locked
         if locked:
             self.auto_show.cancel()
-            if self.plasma_input_panel is not None:
-                self.plasma_input_panel.hide()
+            self.desktop.set_keyboard_visible(False)
             if self.window is not None:
                 self._normal_visibility_before_lock = self.window.get_visible()
             else:
@@ -426,18 +181,19 @@ class ViboardApplication(Gtk.Application):
             return
 
         self.hide_lockscreen_overlay()
-        self.deactivate_osk()
+        self.desktop.deactivate_keyboard()
         if self.window is not None:
             if self._normal_visibility_before_lock and not self.window.get_visible():
                 self.show_normal_window(force=True)
             elif not self._normal_visibility_before_lock and self.window.get_visible():
                 self.window.hide()
-            if self.plasma_input_panel is not None and self.window.get_visible():
-                self.plasma_input_panel.show()
-                self._sync_osk_active_for_visibility(True)
+            if self.window.get_visible():
+                self.desktop.set_keyboard_visible(True)
         self.refresh_auto_show()
 
     def build_normal_window(self, backend=None, keyboard_settings=None):
+        if self.panel_backend is None:
+            self.panel_backend = self.desktop.create_panel_backend()
         window = VirtualKeyboard(
             application=self,
             role="normal",
@@ -445,6 +201,7 @@ class ViboardApplication(Gtk.Application):
             keyboard_settings=keyboard_settings,
             panel_backend=self.panel_backend,
             dictionaries=self.dictionaries,
+            desktop_backend=self.desktop,
         )
         window.connect(
             "destroy", lambda w: w.settings_io.save_settings()
@@ -455,8 +212,6 @@ class ViboardApplication(Gtk.Application):
         window.connect("hide", self._on_normal_window_hidden)
         window.connect("map-event", self._on_normal_window_mapped)
         window.connect("unmap-event", self._on_normal_window_unmapped)
-        if self.panel_backend is None:
-            self.panel_backend = window.panel_mode.panel_backend
         return window
 
     def get_or_create_normal_window(self, backend=None, keyboard_settings=None):
@@ -546,26 +301,29 @@ class ViboardApplication(Gtk.Application):
     def show_lockscreen_overlay(self):
         if not self._screen_locked:
             return
+        if not self.desktop.capabilities.lockscreen_overlay:
+            return
         state_window = self.get_or_create_normal_window()
         if self.lockscreen_window is None:
             self.lockscreen_window = VirtualKeyboard(
                 application=self,
                 role="lockscreen",
                 backend=state_window.input.backend,
-                plasma_overlay=self.plasma_overlay,
                 on_lockscreen_close=self.on_lockscreen_close,
                 keyboard_settings=state_window.keyboard_settings,
                 dictionaries=self.dictionaries,
+                desktop_backend=self.desktop,
             )
             self.lockscreen_window.connect(
                 "destroy", self.on_lockscreen_window_destroy
             )
+            self.desktop.attach_lockscreen_window(self.lockscreen_window)
         self.lockscreen_window.refresh_settings_ui()
         self.lockscreen_window.panel_mode.place_at_bottom_full_width(
             state_window.lockscreen_height
         )
         self.lockscreen_window.show_all()
-        self.force_activate_osk()
+        self.desktop.force_activate_keyboard()
 
     def hide_lockscreen_overlay(self):
         if self.lockscreen_window is not None:
@@ -589,127 +347,13 @@ class ViboardApplication(Gtk.Application):
             lockscreen_window.destroy()
         if self.window is not None:
             self.window.destroy()
-        self.clear_osk_state_sync()
+        self.desktop.clear_keyboard_state_sync()
         self.quit()
         return False
 
     def on_lockscreen_window_destroy(self, window):
         if self.lockscreen_window is window:
             self.lockscreen_window = None
-
-    def _send_osk_property(self, name, value):
-        connection = self._dbus_connection
-        if connection is None or not is_kde_environment():
-            return False
-        message = Gio.DBusMessage.new_method_call(
-            KWIN_NAME,
-            KWIN_VIRTUAL_KEYBOARD_PATH,
-            "org.freedesktop.DBus.Properties",
-            "Set",
-        )
-        message.set_body(
-            GLib.Variant(
-                "(ssv)",
-                (
-                    KWIN_VIRTUAL_KEYBOARD_INTERFACE,
-                    name,
-                    GLib.Variant("b", value),
-                ),
-            )
-        )
-        try:
-            connection.send_message(message, Gio.DBusSendMessageFlags.NONE)
-            return True
-        except GLib.Error:
-            return False
-
-    def clear_osk_state_sync(self):
-        """Tell KWin that the on-screen keyboard is no longer active.
-
-        Both ``active`` and ``enabled`` are cleared: leaving ``enabled`` set
-        makes Plasma keep the input method toggled on, so the keyboard cannot
-        be summoned again without first disabling it.
-
-        The messages are only sent and flushed to the socket, never awaited.
-        A synchronous call would deadlock: KWin handles ``enabled=false`` by
-        terminating the viboard input-method process and waits for it to exit
-        before it replies, while viboard would be waiting for that reply.
-        """
-        if self._osk_state_cleared:
-            return
-        connection = self._dbus_connection
-        if connection is None or not is_kde_environment():
-            return
-        sent = self._send_osk_property("active", False)
-        sent = self._send_osk_property("enabled", False) or sent
-        if not sent:
-            return
-        try:
-            connection.flush_sync(None)
-        except GLib.Error:
-            return
-        self._osk_state_cleared = True
-
-    def set_osk_property(self, name, value, ignore=True):
-        connection = self._dbus_connection
-        if connection is None:
-            return
-        if ignore and name == "active" and not value:
-            self._ignore_kwin_active_for(2_000_000)
-        connection.call(
-            KWIN_NAME,
-            KWIN_VIRTUAL_KEYBOARD_PATH,
-            "org.freedesktop.DBus.Properties",
-            "Set",
-            GLib.Variant(
-                "(ssv)",
-                (
-                    KWIN_VIRTUAL_KEYBOARD_INTERFACE,
-                    name,
-                    GLib.Variant("b", value),
-                ),
-            ),
-            None,
-            Gio.DBusCallFlags.NONE,
-            1000,
-            None,
-            self.on_osk_property_done,
-            None,
-        )
-
-    def on_osk_property_done(self, connection, result, user_data):
-        try:
-            connection.call_finish(result)
-        except GLib.Error:
-            pass
-
-    def deactivate_osk(self, ignore=True):
-        self.set_osk_property("active", False, ignore=ignore)
-
-    def force_activate_osk(self):
-        connection = self._dbus_connection
-        if connection is None:
-            return
-        self._ignore_kwin_active_for(2_000_000)
-        connection.call(
-            KWIN_NAME,
-            KWIN_VIRTUAL_KEYBOARD_PATH,
-            KWIN_VIRTUAL_KEYBOARD_INTERFACE,
-            "forceActivate",
-            None,
-            None,
-            Gio.DBusCallFlags.NONE,
-            1000,
-            None,
-            self.on_force_activate_done,
-            None,
-        )
-
-    def on_force_activate_done(self, connection, result, user_data):
-        try:
-            connection.call_finish(result)
-        except GLib.Error:
-            pass
 
     def do_activate(self):
         # The first activation honors "Start Minimized"; activating an
@@ -760,11 +404,12 @@ class ViboardApplication(Gtk.Application):
 
 
 def main(argv=None):
-    install_kwin_rule_if_needed()
-    app = ViboardApplication()
+    desktop = create_desktop_backend()
+    desktop.install_window_rule(force=False)
+    app = ViboardApplication(desktop=desktop)
     try:
         return app.run(argv or sys.argv)
     finally:
         # Safety net for exits that bypass Gtk.Application's shutdown (for
         # example an unhandled exception or KeyboardInterrupt in the loop).
-        app.clear_osk_state_sync()
+        desktop.clear_keyboard_state_sync()

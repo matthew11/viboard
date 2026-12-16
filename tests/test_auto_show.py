@@ -4,6 +4,7 @@ import pytest
 
 from viboard import auto_show as auto_show_module
 from viboard.auto_show import AutoShowController
+from viboard.desktop import DesktopCapabilities
 from viboard.gtk import GLib
 
 
@@ -25,11 +26,20 @@ class FakeWindow:
 
 
 class FakeApp:
-    def __init__(self, window):
+    def __init__(self, window, focus_reporting=True):
         self.window = window
         self.screen_locked = False
         self.shown = 0
         self.hidden = 0
+        self.desktop = type(
+            "FakeDesktop",
+            (),
+            {
+                "capabilities": DesktopCapabilities(
+                    focus_reporting=focus_reporting
+                )
+            },
+        )()
 
     def show_normal_window(self, force=False):
         self.shown += 1
@@ -41,9 +51,6 @@ class FakeApp:
 
 
 def enable_focus(monkeypatch, kde=True):
-    monkeypatch.setattr(
-        auto_show_module, "is_kde_environment", lambda: kde
-    )
     monkeypatch.setattr(auto_show_module, "SHOW_DELAY_MS", 0)
     monkeypatch.setattr(auto_show_module, "HIDE_DELAY_MS", 0)
     monkeypatch.setattr(
@@ -64,10 +71,14 @@ def pump_timeouts():
 
 
 def make_controller(
-    visible=False, auto_show=True, auto_hide=True, auto_visibility=True
+    visible=False,
+    auto_show=True,
+    auto_hide=True,
+    auto_visibility=True,
+    focus_reporting=True,
 ):
     window = FakeWindow(visible, auto_show, auto_hide, auto_visibility)
-    app = FakeApp(window)
+    app = FakeApp(window, focus_reporting=focus_reporting)
     return AutoShowController(app), app, window
 
 
@@ -357,7 +368,7 @@ def test_locked_screen_disables_auto_visibility(monkeypatch):
 def test_non_kde_sessions_are_ignored(monkeypatch):
     enable_focus(monkeypatch, kde=False)
     controller, app, window = make_controller(
-        visible=False, auto_hide=True
+        visible=False, auto_hide=True, focus_reporting=False
     )
 
     controller.handle_active(True)

@@ -438,8 +438,8 @@ There are four sources, and they are merged:
    ```
 
    - The key on the left is a visible key in `rows`.
-   - The values are hidden key IDs. They must exist in `keys` or `key_map`,
-     and must not appear in `rows`.
+   - The values are hidden key IDs. They must exist in `keys`, the layout's
+     `key_map` or the built-in key map, and must not appear in `rows`.
    - With `"alternative_include": ["hidden"]`, the characters of the hidden
      keys are attached to the host key. This is how the mini layout hides its
      number row and rare punctuation. Hidden keys with a multi-character
@@ -867,7 +867,8 @@ the latest template geometry, labels or alternative groups.
 - `alternative_include` values must be from the allowed group list.
 - `auto_alternatives` values must be `altgr` or `shifted`.
 - `hidden_alternatives` must be an object; hosts must be visible keys; hidden
-  IDs must exist in `keys` or `key_map` and must not be visible.
+  IDs must exist in `keys`, `key_map` or the built-in key map and must not be
+  visible.
 - `row_settings` keys must be valid row indices; row IDs must be unique;
   `hideable` must be boolean; gaps must be non-negative finite numbers;
   takeover sources must exist, be hideable and not be the same row.

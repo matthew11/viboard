@@ -1,9 +1,9 @@
 {
   "language": "hu",
-  "variant": "full-numpad",
-  "id": "hu-full-numpad",
-  "label": "Hungarian (Full + Numpad)",
-  "order": 9,
+  "variant": "xkb-full",
+  "id": "xkb-hu-full",
+  "label": "Hungarian (Full, generated)",
+  "order": 1000,
   "row_settings": {
     "0": {
       "gap_bottom": 50
@@ -15,15 +15,15 @@
     "variant": "",
     "options": [],
     "model": "pc105",
-    "style": "full-numpad"
+    "style": "full"
   },
   "rows": [
-    ["Esc", " ", " ", "F1", "F2", "F3", "F4", " ", "F5", "F6", "F7", "F8", " ", "F9", "F10", "F11", "F12", " ", "PrintScreen", "ScrollLock", "Pause", " ", " ", " ", " ", " ", " ", " ", " ", " "],
-    ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace", " ", "Insert", "Home", "PageUp", " ", "NumLock", "KP_Divide", "KP_Multiply", "KP_Minus"],
-    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\", " ", "Delete", "End", "PageDown", " ", "KP_7", "KP_8", "KP_9", "KP_Plus"],
-    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "Enter", " ", " ", " ", " ", " ", " ", " ", " ", "KP_4", "KP_5", "KP_6", " ", " "],
-    ["Shift_L", "LSGT", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift_R", " ", " ", " ", "↑", " ", " ", " ", "KP_1", "KP_2", "KP_3", "KP_Enter"],
-    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", " ", "←", "↓", "→", " ", "KP_0", "KP_Dot", " ", " "]
+    ["Esc", " ", " ", "F1", "F2", "F3", "F4", " ", "F5", "F6", "F7", "F8", " ", "F9", "F10", "F11", "F12", " ", "PrintScreen", "ScrollLock", "Pause"],
+    ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace", " ", "Insert", "Home", "PageUp"],
+    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\", " ", "Delete", "End", "PageDown"],
+    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "Enter", " ", " ", " ", " ", " ", " ", " "],
+    ["Shift_L", "LSGT", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift_R", " ", " ", " ", "↑", " ", " "],
+    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", " ", "←", "↓", "→"]
   ],
   "keys": {
     "`": {
@@ -359,76 +359,6 @@
     },
     "PageDown": {
       "label": "PgDn"
-    },
-    "NumLock": {
-      "label": "Num"
-    },
-    "KP_Divide": {
-      "label": "/"
-    },
-    "KP_Multiply": {
-      "label": "*"
-    },
-    "KP_Minus": {
-      "label": "-"
-    },
-    "KP_7": {
-      "label": "7"
-    },
-    "KP_8": {
-      "label": "8"
-    },
-    "KP_9": {
-      "label": "9"
-    },
-    "KP_Plus": {
-      "label": "+",
-      "height": 2,
-      "shape": [
-        {
-          "dx": 0,
-          "dy": 0,
-          "width": 2,
-          "height": 2
-        }
-      ]
-    },
-    "KP_4": {
-      "label": "4"
-    },
-    "KP_5": {
-      "label": "5"
-    },
-    "KP_6": {
-      "label": "6"
-    },
-    "KP_1": {
-      "label": "1"
-    },
-    "KP_2": {
-      "label": "2"
-    },
-    "KP_3": {
-      "label": "3"
-    },
-    "KP_Enter": {
-      "label": "⏎",
-      "height": 2,
-      "shape": [
-        {
-          "dx": 0,
-          "dy": 0,
-          "width": 2,
-          "height": 2
-        }
-      ]
-    },
-    "KP_0": {
-      "label": "0",
-      "width": 4
-    },
-    "KP_Dot": {
-      "label": "."
     },
     " ": {
       "width": 1

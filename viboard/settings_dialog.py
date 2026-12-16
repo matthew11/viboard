@@ -1,5 +1,7 @@
 """Settings dialog UI, handlers and control synchronization."""
 
+import os
+
 from .constants import (
     APP_DISPLAY_NAME,
     COLOR_CHOICES,
@@ -11,11 +13,6 @@ from .constants import (
     ORIENTATION_PORTRAIT,
     SHIFTED_VALUES_LABELS,
     SHIFTED_VALUES_MODES,
-)
-from .environment import (
-    install_kwin_rule,
-    is_kde_environment,
-    supports_focus_reporting,
 )
 from .gtk import GLib, Gtk, Pango
 from .header_layout import (
@@ -126,7 +123,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_generated_layout_status = None
         self.settings_regenerate_xkb_button = None
         self.settings_opacity_scale = None
-        self.kwin_rule_button = None
+        self.window_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
         self.landscape_layout_combo = None
@@ -585,8 +582,9 @@ class SettingsDialogController(ControllerBase):
         auto_visibility_check = Gtk.CheckButton(
             label="Follow text input focus"
         )
+        capabilities = self.host.desktop.capabilities
         auto_visibility_check.set_active(self.host.auto_visibility_enabled)
-        auto_visibility_check.set_sensitive(supports_focus_reporting())
+        auto_visibility_check.set_sensitive(capabilities.focus_reporting)
         auto_visibility_check.set_tooltip_text(
             "Show and hide the keyboard automatically when the text input "
             "focus changes. Turning this off ignores focus reports until the "
@@ -607,7 +605,7 @@ class SettingsDialogController(ControllerBase):
         auto_show_check.set_margin_start(18)
         auto_show_check.set_tooltip_text(
             "Show the keyboard when text input focus is reported. Requires a "
-            "desktop that reports focus changes (currently KDE Plasma)."
+            "desktop that reports focus changes."
         )
         auto_show_check.connect(
             "toggled", self.on_settings_auto_show_toggled
@@ -620,9 +618,9 @@ class SettingsDialogController(ControllerBase):
         auto_hide_check.set_margin_start(18)
         auto_hide_check.set_tooltip_text(
             "Hide the keyboard when text input focus is lost: clicking "
-            "outside a text field, switching to another window, or using the "
-            "Plasma on-screen keyboard applet's hide button. Dropdowns, menus "
-            "and dialogs opened from Viboard itself are ignored."
+            "outside a text field, switching to another window, or using an "
+            "on-screen keyboard applet's hide button. Dropdowns, menus and "
+            "dialogs opened from Viboard itself are ignored."
         )
         auto_hide_check.connect(
             "toggled", self.on_settings_auto_hide_toggled
@@ -872,17 +870,37 @@ class SettingsDialogController(ControllerBase):
         self.settings_header_mode_stack = header_mode_stack
         self.settings_header_mode_switcher = header_mode_switcher
 
-        kwin_label = Gtk.Label(label="Window Rules", xalign=0)
-        kwin_button = Gtk.Button(label="Install / Repair KWin Rule")
-        kwin_button.set_tooltip_text(
-            "Recreate the KDE Plasma window rule that keeps Viboard above "
-            "other windows and out of the task bar."
+        window_rule_label = Gtk.Label(label="Window Rules", xalign=0)
+        if capabilities.window_rule_install:
+            window_rule_label_text = "Install / Repair Window Rule"
+            window_rule_tooltip = (
+                "Recreate the desktop window rule that keeps Viboard above "
+                "other windows and out of the task bar."
+            )
+        elif capabilities.window_rule_export:
+            window_rule_label_text = "Export Window Rule…"
+            window_rule_tooltip = (
+                "Save a .kwinrule file for manual import in Plasma's "
+                "Window Rules settings."
+            )
+        else:
+            window_rule_label_text = "Install / Repair Window Rule"
+            window_rule_tooltip = (
+                "Recreate the desktop window rule that keeps Viboard above "
+                "other windows and out of the task bar."
+            )
+        window_rule_button = Gtk.Button(label=window_rule_label_text)
+        window_rule_button.set_tooltip_text(window_rule_tooltip)
+        window_rule_button.set_sensitive(
+            capabilities.window_rule_install
+            or capabilities.window_rule_export
         )
-        kwin_button.set_sensitive(is_kde_environment())
-        kwin_button.connect("clicked", self.on_settings_install_kwin_rule_clicked)
-        self.kwin_rule_button = kwin_button
-        system_page.attach(kwin_label, 0, 0, 1, 1)
-        system_page.attach(kwin_button, 1, 0, 1, 1)
+        window_rule_button.connect(
+            "clicked", self.on_settings_install_window_rule_clicked
+        )
+        self.window_rule_button = window_rule_button
+        system_page.attach(window_rule_label, 0, 0, 1, 1)
+        system_page.attach(window_rule_button, 1, 0, 1, 1)
 
         lockscreen_height_label = Gtk.Label(
             label="Lock screen height", xalign=0
@@ -894,8 +912,9 @@ class SettingsDialogController(ControllerBase):
         )
         lockscreen_height.set_numeric(True)
         lockscreen_height.set_value(self.host.lockscreen_height)
+        lockscreen_height.set_sensitive(capabilities.lockscreen_overlay)
         lockscreen_height.set_tooltip_text(
-            "Height of the keyboard shown above the KDE lock screen "
+            "Height of the keyboard shown above the lock screen "
             "(pixels). The normal window stays freely resizable."
         )
         lockscreen_height.connect(
@@ -918,7 +937,7 @@ class SettingsDialogController(ControllerBase):
         placement_combo.set_active_id(self.host.window_mode)
         placement_combo.set_tooltip_text(
             "Docked mode reserves screen space at the top or bottom like a "
-            "panel. It requires a Wayland layer-shell compositor (KDE Plasma)."
+            "panel. It requires a Wayland layer-shell compositor."
         )
         placement_combo.connect(
             "changed", self.on_settings_window_mode_changed
@@ -1003,7 +1022,7 @@ class SettingsDialogController(ControllerBase):
             dock_hint = Gtk.Label(
                 label=(
                     "Docked mode is not available on this session. "
-                    "It requires KDE Plasma Wayland with layer-shell support; "
+                    "It requires a Wayland compositor with layer-shell support; "
                     "the window will stay floating."
                 ),
                 xalign=0,
@@ -1145,7 +1164,7 @@ class SettingsDialogController(ControllerBase):
         self._syncing_header_controls = False
         self._syncing_header_options = False
         self.settings_opacity_scale = None
-        self.kwin_rule_button = None
+        self.window_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
         self.landscape_layout_combo = None
@@ -1161,23 +1180,100 @@ class SettingsDialogController(ControllerBase):
         if snapshot is not None:
             GLib.idle_add(self.host.panel_mode.apply_placement_changes, snapshot)
 
-    def on_settings_install_kwin_rule_clicked(self, widget):
-        written = install_kwin_rule(force=True)
+    def _window_rule_dialog_parent(self):
+        return (
+            None
+            if self.host.panel_mode.is_docked
+            else (self.settings_dialog or self.host)
+        )
+
+    def choose_window_rule_export_path(self):
+        dialog = Gtk.FileChooserNative.new(
+            "Export KWin Window Rule",
+            self._window_rule_dialog_parent(),
+            Gtk.FileChooserAction.SAVE,
+            "_Save",
+            "_Cancel",
+        )
+        dialog.set_do_overwrite_confirmation(True)
+        dialog.set_current_name("viboard.kwinrule")
+        rule_filter = Gtk.FileFilter()
+        rule_filter.set_name("KWin Rules (*.kwinrule)")
+        rule_filter.add_pattern("*.kwinrule")
+        dialog.add_filter(rule_filter)
+        response = dialog.run()
+        path = (
+            dialog.get_filename()
+            if response == Gtk.ResponseType.ACCEPT
+            else None
+        )
+        dialog.destroy()
+        if not path:
+            return None
+        if not os.path.splitext(path)[1]:
+            path += ".kwinrule"
+        return path
+
+    def show_window_rule_export_help(self, path):
         dialog = Gtk.MessageDialog(
-            transient_for=(
-                None
-                if self.host.panel_mode.is_docked
-                else (self.settings_dialog or self.host)
-            ),
+            transient_for=self._window_rule_dialog_parent(),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
-            text="KWin rule installed" if written else "KWin rule not changed",
+            text="KWin window rule exported",
         )
         dialog.format_secondary_text(
-            "The window rule was written and KWin was asked to reload it."
+            f"Saved {os.path.basename(path)}.\n\n"
+            "Open System Settings → Window Management → Window Rules "
+            "(or run kcmshell6 kcm_kwinrules), click Import, select the "
+            "saved .kwinrule file, and apply the rule."
+        )
+        dialog.run()
+        dialog.destroy()
+
+    def export_window_rule(self):
+        path = self.choose_window_rule_export_path()
+        if not path:
+            return False
+        exported = self.host.desktop.export_window_rule(path)
+        if exported:
+            self.show_window_rule_export_help(path)
+        else:
+            dialog = Gtk.MessageDialog(
+                transient_for=self._window_rule_dialog_parent(),
+                modal=True,
+                message_type=Gtk.MessageType.ERROR,
+                buttons=Gtk.ButtonsType.CLOSE,
+                text="Could not export window rule",
+            )
+            dialog.format_secondary_text(
+                "Viboard could not write the selected .kwinrule file."
+            )
+            dialog.run()
+            dialog.destroy()
+        return exported
+
+    def on_settings_install_window_rule_clicked(self, widget):
+        capabilities = self.host.desktop.capabilities
+        if not capabilities.window_rule_install and capabilities.window_rule_export:
+            self.export_window_rule()
+            return
+        written = self.host.desktop.install_window_rule(force=True)
+        dialog = Gtk.MessageDialog(
+            transient_for=self._window_rule_dialog_parent(),
+            modal=True,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text=(
+                "Window rule installed"
+                if written
+                else "Window rule not changed"
+            ),
+        )
+        dialog.format_secondary_text(
+            "The window rule was written and the desktop was asked to reload it."
             if written
-            else "Viboard could not write the KWin rule for this session."
+            else "Viboard could not write the window rule for this session."
         )
         dialog.run()
         dialog.destroy()
@@ -1206,7 +1302,7 @@ class SettingsDialogController(ControllerBase):
         self.update_auto_visibility_sensitivity()
 
     def update_auto_visibility_sensitivity(self):
-        available = supports_focus_reporting()
+        available = self.host.desktop.capabilities.focus_reporting
         master = self.settings_auto_visibility_check
         if master is not None:
             master.set_sensitive(available)

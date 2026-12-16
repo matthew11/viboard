@@ -8,6 +8,7 @@ from .constants import (
     HOLD_ACTION_ALTERNATIVES,
     HOLD_ACTION_REPEAT,
     HOLD_PRIORITY_ALTERNATIVES,
+    LEGACY_MODIFIER_CLASSES,
     MODIFIER_ACTION_LABELS,
     MODIFIER_ACTION_LOCKED,
     MODIFIER_ACTION_OFF,
@@ -21,6 +22,7 @@ from .constants import (
     MODIFIER_LOCKED,
     MODIFIER_OFF,
     MODIFIER_ONESHOT,
+    MODIFIER_STATE_CLASSES,
     MODIFIER_STATES,
 )
 from .gtk import Gdk, GLib, Gtk
@@ -295,24 +297,17 @@ class KeyboardInputController(ControllerBase):
         if button is not None:
             style_context = button.get_style_context()
             for css_class in (
-                "active-modifier",
-                "active-command-modifier",
-                "locked-modifier",
-                "direct-modifier",
+                *LEGACY_MODIFIER_CLASSES,
+                *MODIFIER_STATE_CLASSES,
             ):
                 style_context.remove_class(css_class)
 
-            if state in (MODIFIER_ONESHOT, MODIFIER_LOCKED):
-                modifier_class = (
-                    "active-command-modifier"
-                    if key_event.startswith(("Shift", "Ctrl", "Alt", "Super"))
-                    else "active-modifier"
-                )
-                style_context.add_class(modifier_class)
-                if state == MODIFIER_LOCKED:
-                    style_context.add_class("locked-modifier")
+            if state == MODIFIER_ONESHOT:
+                style_context.add_class("modifier-oneshot")
+            elif state == MODIFIER_LOCKED:
+                style_context.add_class("modifier-locked")
             elif state == MODIFIER_DIRECT_LOCKED:
-                style_context.add_class("direct-modifier")
+                style_context.add_class("modifier-direct-locked")
 
             button.set_tooltip_text(self.get_modifier_tooltip(key_event))
 
@@ -337,10 +332,27 @@ class KeyboardInputController(ControllerBase):
                 tap_hint = "tap: options panel"
             else:
                 tap_hint = "tap: send the key"
-            return f"Direct emit. {tap_hint}; double: {double}; hold: {long}."
+            return f"Emit locked. {tap_hint}; double: {double}; hold: {long}."
 
-        prefix = "Locked. " if state == MODIFIER_LOCKED else ""
-        return f"{prefix}Tap: {single}; double: {double}; hold: {long}."
+        if state == MODIFIER_LOCKED:
+            single_hint = (
+                "options panel"
+                if self.host.modifier_single_action == MODIFIER_ACTION_PANEL
+                else "off"
+            )
+        elif (
+            state == MODIFIER_ONESHOT
+            and self.host.modifier_single_action == MODIFIER_ACTION_ONESHOT
+        ):
+            single_hint = "off"
+        else:
+            single_hint = single
+
+        prefix = {
+            MODIFIER_ONESHOT: "One key. ",
+            MODIFIER_LOCKED: "Locked. ",
+        }.get(state, "")
+        return f"{prefix}Tap: {single_hint}; double: {double}; hold: {long}."
 
     def consume_modifiers(self):
         changed = False
@@ -370,10 +382,13 @@ class KeyboardInputController(ControllerBase):
         button = self.host.grid_ui.key_buttons.get("CapsLock")
         if button is not None:
             style_context = button.get_style_context()
-            style_context.remove_class("active-modifier")
-            style_context.remove_class("active-command-modifier")
+            for css_class in (
+                *LEGACY_MODIFIER_CLASSES,
+                *MODIFIER_STATE_CLASSES,
+            ):
+                style_context.remove_class(css_class)
             if active:
-                style_context.add_class("active-command-modifier")
+                style_context.add_class("modifier-locked")
         self.host.grid_ui.update_key_labels()
 
     def toggle_caps_lock(self):
@@ -607,13 +622,17 @@ class KeyboardInputController(ControllerBase):
         action = self.host.modifier_single_action
         if action == MODIFIER_ACTION_PANEL:
             self.show_modifier_options(key_event)
-        elif (
-            previous_state == MODIFIER_DIRECT_LOCKED
-            and action in (MODIFIER_ACTION_ONESHOT, MODIFIER_ACTION_LOCKED)
+        elif previous_state == MODIFIER_DIRECT_LOCKED and action in (
+            MODIFIER_ACTION_ONESHOT,
+            MODIFIER_ACTION_LOCKED,
         ):
             # Direct-locked remains useful: a single tap sends the modifier
             # key itself instead of silently changing to another mode.
             self.emit_modifier_direct(key_event)
+        elif previous_state == MODIFIER_LOCKED:
+            # A single tap on a locked modifier disarms it, even when the
+            # configured single-click action is One key.
+            self.apply_modifier_action(key_event, MODIFIER_ACTION_OFF)
         else:
             self.apply_modifier_action(key_event, action)
 

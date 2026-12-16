@@ -6,9 +6,12 @@ from .constants import (
     APP_DISPLAY_NAME,
     COLOR_CHOICES,
     HOLD_PRIORITIES,
+    LEGACY_MODIFIER_CLASSES,
+    MODIFIER_DIRECT_LOCKED,
     MODIFIER_KEYS,
     MODIFIER_LOCKED,
     MODIFIER_ONESHOT,
+    MODIFIER_STATE_CLASSES,
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HOMEPAGE_FALLBACKS,
     MENU_ICON_QUIT_FALLBACKS,
@@ -365,13 +368,13 @@ class HeaderController(ControllerBase):
     def create_lock_icon(self):
         theme = Gtk.IconTheme.get_default()
         for name in (
-            "view-pin-symbolic",
             "changes-prevent-symbolic",
-            "emblem-important-symbolic",
+            "lock-symbolic",
+            "system-lock-screen-symbolic",
         ):
             if theme is not None and theme.has_icon(name):
                 return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
-        return Gtk.Label(label="📌")
+        return Gtk.Label(label="🔒")
 
     def create_key_repeat_icon(self):
         theme = Gtk.IconTheme.get_default()
@@ -387,13 +390,13 @@ class HeaderController(ControllerBase):
     def create_auto_visibility_icon(self):
         theme = Gtk.IconTheme.get_default()
         for name in (
-            "preferences-desktop-accessibility-symbolic",
-            "input-keyboard-symbolic",
-            "view-reveal-symbolic",
+            "view-pin-symbolic",
+            "changes-prevent-symbolic",
+            "emblem-important-symbolic",
         ):
             if theme is not None and theme.has_icon(name):
                 return Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
-        return Gtk.Label(label="◉")
+        return Gtk.Label(label="📌")
 
     def create_dock_button(self, name, tooltip, icon, mode):
         button = Gtk.Button()
@@ -552,13 +555,20 @@ class HeaderController(ControllerBase):
             if key_event is not None and key != key_event:
                 continue
             state = input_controller.modifier_states.get(key)
-            active = state in (MODIFIER_ONESHOT, MODIFIER_LOCKED)
             button = entry["button"]
             style = button.get_style_context()
-            if active:
-                style.add_class("checked")
-            else:
-                style.remove_class("checked")
+            for css_class in (
+                *LEGACY_MODIFIER_CLASSES,
+                *MODIFIER_STATE_CLASSES,
+                "checked",
+            ):
+                style.remove_class(css_class)
+            if state == MODIFIER_ONESHOT:
+                style.add_class("modifier-oneshot")
+            elif state == MODIFIER_LOCKED:
+                style.add_class("modifier-locked")
+            elif state == MODIFIER_DIRECT_LOCKED:
+                style.add_class("modifier-direct-locked")
             button.reset_style()
             button.queue_draw()
             if not self.host.lockscreen_mode:

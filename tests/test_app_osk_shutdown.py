@@ -3,7 +3,9 @@
 import signal
 
 from viboard import app as app_module
+from viboard import desktop_kde
 from viboard.app import ViboardApplication
+from viboard.desktop_kde import KdeDesktopBackend
 from viboard.gtk import GLib
 
 
@@ -35,76 +37,77 @@ class FailingConnection:
         self.flush_count += 1
 
 
-def make_app(connection):
-    instance = ViboardApplication.__new__(ViboardApplication)
-    instance._dbus_connection = connection
-    instance._osk_state_cleared = False
-    return instance
+def make_backend(connection):
+    backend = KdeDesktopBackend()
+    backend._connection = connection
+    backend._osk_state_cleared = False
+    backend._input_panel = None
+    backend._screensaver_signal_id = None
+    backend._kwin_signal_id = None
+    backend._layout_signal_id = None
+    return backend
 
 
 def sent_properties(connection):
     properties = []
     for message, flags in connection.messages:
-        assert flags == app_module.Gio.DBusSendMessageFlags.NONE
-        assert message.get_destination() == app_module.KWIN_NAME
-        assert message.get_path() == app_module.KWIN_VIRTUAL_KEYBOARD_PATH
+        assert flags == desktop_kde.Gio.DBusSendMessageFlags.NONE
+        assert message.get_destination() == desktop_kde.KWIN_NAME
+        assert message.get_path() == desktop_kde.KWIN_VIRTUAL_KEYBOARD_PATH
         assert message.get_interface() == "org.freedesktop.DBus.Properties"
         assert message.get_member() == "Set"
         interface_name, property_name, value = message.get_body().unpack()
-        assert interface_name == app_module.KWIN_VIRTUAL_KEYBOARD_INTERFACE
+        assert (
+            interface_name
+            == desktop_kde.KWIN_VIRTUAL_KEYBOARD_INTERFACE
+        )
         assert value is False
         properties.append(property_name)
     return properties
 
 
-def test_clear_osk_state_sync_sends_active_and_enabled(monkeypatch):
-    monkeypatch.setattr(app_module, "is_kde_environment", lambda: True)
+def test_clear_osk_state_sync_sends_active_and_enabled():
     connection = RecordingConnection()
-    instance = make_app(connection)
+    backend = make_backend(connection)
 
-    instance.clear_osk_state_sync()
+    backend.clear_keyboard_state_sync()
 
     assert sent_properties(connection) == ["active", "enabled"]
     assert connection.flush_count == 1
-    assert instance._osk_state_cleared is True
+    assert backend._osk_state_cleared is True
 
 
-def test_clear_osk_state_sync_never_waits_for_a_reply(monkeypatch):
-    monkeypatch.setattr(app_module, "is_kde_environment", lambda: True)
+def test_clear_osk_state_sync_never_waits_for_a_reply():
     connection = RecordingConnection()
-    instance = make_app(connection)
+    backend = make_backend(connection)
 
     # RecordingConnection.call_sync raises: this fails if shutdown ever
     # switches back to a blocking D-Bus round-trip.
-    instance.clear_osk_state_sync()
+    backend.clear_keyboard_state_sync()
 
     assert connection.flush_count == 1
 
 
-def test_clear_osk_state_sync_is_idempotent(monkeypatch):
-    monkeypatch.setattr(app_module, "is_kde_environment", lambda: True)
+def test_clear_osk_state_sync_is_idempotent():
     connection = RecordingConnection()
-    instance = make_app(connection)
+    backend = make_backend(connection)
 
-    instance.clear_osk_state_sync()
-    instance.clear_osk_state_sync()
+    backend.clear_keyboard_state_sync()
+    backend.clear_keyboard_state_sync()
 
     assert sent_properties(connection) == ["active", "enabled"]
     assert connection.flush_count == 1
 
 
-def test_clear_osk_state_sync_swallows_dbus_errors(monkeypatch):
-    monkeypatch.setattr(app_module, "is_kde_environment", lambda: True)
-    instance = make_app(FailingConnection())
+def test_clear_osk_state_sync_swallows_dbus_errors():
+    backend = make_backend(FailingConnection())
 
-    instance.clear_osk_state_sync()
+    backend.clear_keyboard_state_sync()
 
-    assert instance._osk_state_cleared is False
+    assert backend._osk_state_cleared is False
 
 
-def test_clear_osk_state_sync_marks_cleared_when_only_enabled_fails(monkeypatch):
-    monkeypatch.setattr(app_module, "is_kde_environment", lambda: True)
-
+def test_clear_osk_state_sync_marks_cleared_when_only_enabled_fails():
     class EnabledFailingConnection(RecordingConnection):
         def send_message(self, message, flags):
             if message.get_body().unpack()[1] == "enabled":
@@ -112,39 +115,39 @@ def test_clear_osk_state_sync_marks_cleared_when_only_enabled_fails(monkeypatch)
             super().send_message(message, flags)
 
     connection = EnabledFailingConnection()
-    instance = make_app(connection)
+    backend = make_backend(connection)
 
-    instance.clear_osk_state_sync()
+    backend.clear_keyboard_state_sync()
 
     assert sent_properties(connection) == ["active"]
     assert connection.flush_count == 1
-    assert instance._osk_state_cleared is True
+    assert backend._osk_state_cleared is True
 
 
-def test_clear_osk_state_sync_skips_non_kde_sessions(monkeypatch):
-    monkeypatch.setattr(app_module, "is_kde_environment", lambda: False)
-    connection = RecordingConnection()
-    instance = make_app(connection)
+def test_clear_osk_state_sync_without_connection_is_noop():
+    backend = KdeDesktopBackend()
+    backend._connection = None
+    backend._osk_state_cleared = False
 
-    instance.clear_osk_state_sync()
+    backend.clear_keyboard_state_sync()
 
-    assert connection.messages == []
-    assert connection.flush_count == 0
-    assert instance._osk_state_cleared is False
+    assert backend._osk_state_cleared is False
 
 
-def test_do_shutdown_clears_osk_state_first(monkeypatch):
+def test_do_shutdown_delegates_to_desktop_backend(monkeypatch):
     events = []
     instance = ViboardApplication.__new__(ViboardApplication)
-    instance._dbus_connection = None
-    instance._screensaver_signal_id = None
-    instance._kwin_signal_id = None
-    instance._kde_layout_signal_id = None
     instance._language_poll_id = None
-    instance._gnome_settings = None
-    instance._gnome_settings_signal_id = None
-    instance.panel_backend = None
-    instance.plasma_input_panel = None
+    instance.panel_backend = type(
+        "FakePanelBackend",
+        (),
+        {"stop_active_tracking": lambda self: events.append("panel_stop")},
+    )()
+    instance.desktop = type(
+        "FakeDesktop",
+        (),
+        {"shutdown": lambda self: events.append("desktop_shutdown")},
+    )()
     instance.auto_show = type(
         "FakeAutoShow",
         (),
@@ -160,7 +163,6 @@ def test_do_shutdown_clears_osk_state_first(monkeypatch):
         (),
         {"dispose": lambda self: events.append("dictionaries_dispose")},
     )()
-    instance.clear_osk_state_sync = lambda: events.append("clear")
     monkeypatch.setattr(
         app_module.Gtk.Application,
         "do_shutdown",
@@ -173,9 +175,20 @@ def test_do_shutdown_clears_osk_state_first(monkeypatch):
         "auto_cancel",
         ("watcher", False),
         "dictionaries_dispose",
-        "clear",
+        "panel_stop",
+        "desktop_shutdown",
         "gtk_shutdown",
     ]
+
+
+def test_kde_shutdown_clears_osk_state_before_disconnecting():
+    events = []
+    backend = make_backend(None)
+    backend.clear_keyboard_state_sync = lambda: events.append("clear")
+
+    backend.shutdown()
+
+    assert events == ["clear"]
 
 
 def test_installs_handlers_for_termination_signals(monkeypatch):

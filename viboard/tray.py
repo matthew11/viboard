@@ -19,7 +19,6 @@ from .constants import (
     MENU_ICON_SHOW_FALLBACKS,
     VERSION,
 )
-from .environment import is_kde_environment
 from .gtk import (
     APPINDICATOR_AVAILABLE,
     APPINDICATOR_BACKEND,
@@ -483,7 +482,7 @@ class TrayController(ControllerBase):
             and not self.host.get_visible()
             and (
                 not self.host.auto_show_on_focus
-                or not is_kde_environment()
+                or not self.host.desktop.capabilities.focus_reporting
             )
         ):
             self.show_tray_disabled_hint()

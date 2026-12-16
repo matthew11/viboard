@@ -23,6 +23,7 @@ from .constants import (
     SHIFTED_VALUES_NON_LETTERS,
     SHIFTED_VALUES_OFF,
 )
+from .desktop import create_desktop_backend
 from .dictionaries import DictionaryService
 from .dock_resize import DockResizeHandle
 from .gtk import Gdk, GLib, Gtk, Pango
@@ -100,6 +101,9 @@ class VirtualKeyboard(Gtk.Window):
     start_minimized = shared_setting("start_minimized")
     tray_icon_enabled = shared_setting("tray_icon_enabled")
     layout_lock = shared_setting("layout_lock")
+    sandbox_kwin_rule_notice_seen = shared_setting(
+        "sandbox_kwin_rule_notice_seen"
+    )
     key_repeat_enabled = shared_setting("key_repeat_enabled")
     key_repeat_interval_ms = shared_setting("key_repeat_interval_ms")
     lockscreen_height = shared_setting("lockscreen_height")
@@ -130,17 +134,18 @@ class VirtualKeyboard(Gtk.Window):
         application=None,
         role="normal",
         backend=None,
-        plasma_overlay=None,
         on_lockscreen_close=None,
         keyboard_settings=None,
         panel_backend=None,
         dictionaries=None,
+        desktop_backend=None,
     ):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
         if application is not None:
             self.set_application(application)
 
         self.role = role
+        self.desktop = desktop_backend or create_desktop_backend()
         self.lockscreen_mode = role == "lockscreen"
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
@@ -185,11 +190,6 @@ class VirtualKeyboard(Gtk.Window):
         self.set_deletable(True)
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
 
-        self.plasma_overlay = None
-        if self.lockscreen_mode and plasma_overlay is not None:
-            self.plasma_overlay = plasma_overlay
-            self.plasma_overlay.attach(self)
-
         self.connect("delete-event", self.on_delete_event)
         self.connect("destroy", self.on_destroy)
         self.connect("map-event", self.panel_mode.on_map_keep_above)
@@ -213,6 +213,7 @@ class VirtualKeyboard(Gtk.Window):
             self.style_variant = "onboard"
             self.start_minimized = False
             self.tray_icon_enabled = True
+            self.sandbox_kwin_rule_notice_seen = False
             self.key_repeat_enabled = True
             self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
             self.lockscreen_height = self.LOCKSCREEN_HEIGHT_DEFAULT
@@ -300,8 +301,12 @@ class VirtualKeyboard(Gtk.Window):
         content.pack_start(self.dictionary_warning, False, False, 0)
         self.generated_layout_warning = WarningBanner()
         content.pack_start(self.generated_layout_warning, False, False, 0)
+        self.sandbox_window_rule_warning = WarningBanner()
+        content.pack_start(self.sandbox_window_rule_warning, False, False, 0)
         if getattr(self, "theme_warning", None):
             GLib.idle_add(self.show_theme_warning)
+        if self.should_show_sandbox_window_rule_warning():
+            GLib.idle_add(self.show_sandbox_window_rule_warning)
 
         self.suggestions_ui.suggestion_revealer = Gtk.Revealer()
         self.suggestions_ui.suggestion_revealer.set_transition_type(
@@ -656,6 +661,27 @@ class VirtualKeyboard(Gtk.Window):
         self.theme_warning = None
         self.theme_warning_banner.show_warning(
             message,
+            dismissible=True,
+        )
+        return False
+
+    def should_show_sandbox_window_rule_warning(self):
+        capabilities = self.desktop.capabilities
+        return (
+            not self.lockscreen_mode
+            and capabilities.window_rule_export
+            and not capabilities.window_rule_install
+            and not self.sandbox_kwin_rule_notice_seen
+        )
+
+    def show_sandbox_window_rule_warning(self):
+        self.sandbox_kwin_rule_notice_seen = True
+        self.settings_io.save_settings()
+        self.sandbox_window_rule_warning.show_warning(
+            "KWin window rule is not installed",
+            "Viboard is running in a sandbox and cannot install its KWin "
+            "window rule automatically. Export it in Settings → System → "
+            "Window Rules and import it in Plasma's Window Rules settings.",
             dismissible=True,
         )
         return False

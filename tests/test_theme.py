@@ -1,5 +1,6 @@
 """Tests for the remaining theme presets and unknown-theme fallback."""
 
+from viboard import theme as theme_module
 from viboard.constants import (
     COLOR_CHOICES,
     ENHANCED_BACKGROUND_PRESET,
@@ -178,6 +179,65 @@ def test_theme_css_styles_dock_buttons(keyboard):
     assert "header-separator-accent" in css
     assert "header-separator-dashed" in css
     assert "header-separator-dotted" in css
+
+
+def test_modifier_palette_meets_contrast_for_all_themes(keyboard):
+    for _label, choice in COLOR_CHOICES:
+        if isinstance(choice, tuple):
+            keyboard.style_variant = "enhanced"
+            keyboard.bg_color = choice[1]
+        else:
+            keyboard.style_variant = "onboard"
+            keyboard.bg_color = choice
+
+        palette = keyboard.theme.get_modifier_state_palette()
+        key_rgb = palette["key_rgb"]
+        ratio = theme_module.contrast_ratio
+
+        assert ratio(palette["oneshot_border"], key_rgb) >= 3.0
+        assert ratio(palette["oneshot_text"], palette["oneshot_bg"]) >= 4.5
+        assert ratio(palette["locked_bg"], key_rgb) >= 3.0
+        assert ratio(palette["locked_text"], palette["locked_bg"]) >= 4.5
+        assert ratio(palette["direct_border"], key_rgb) >= 3.0
+        assert ratio(palette["direct_text"], palette["direct_hatch_bg"]) >= 4.5
+        assert ratio(palette["direct_text"], key_rgb) >= 4.5
+        assert palette["oneshot_bg"] != key_rgb
+        assert palette["locked_bg"] != key_rgb
+
+
+def test_modifier_state_css_uses_theme_colors(keyboard):
+    keyboard.style_variant = "enhanced"
+    keyboard.bg_color = "255,0,0"
+    keyboard.theme.apply_css()
+    css = keyboard.theme.css_provider.to_string()
+    palette = keyboard.theme.get_modifier_state_palette()
+
+    assert "194, 40, 40" not in css
+    assert "active-command-modifier" not in css
+    assert "active-modifier" not in css
+    assert "locked-modifier" not in css
+    assert "direct-modifier" not in css
+    assert "button.modifier-oneshot" in css
+    assert "button.modifier-locked" in css
+    assert "button.modifier-direct-locked" in css
+    assert ".modifier-oneshot#header-key-button" in css
+    assert ".modifier-locked#header-key-button" in css
+    assert ".modifier-direct-locked#header-key-button" in css
+
+    for name in (
+        "oneshot_border",
+        "oneshot_bg",
+        "oneshot_text",
+        "locked_bg",
+        "locked_text",
+        "direct_border",
+        "direct_text",
+    ):
+        red, green, blue = palette[name]
+        assert f"rgb({red},{green},{blue})" in css
+
+    assert "repeating-linear-gradient" in css
+    assert "dashed" in css
 
 
 def test_unknown_theme_falls_back_and_shows_warning(make_keyboard):

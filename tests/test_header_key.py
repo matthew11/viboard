@@ -306,7 +306,13 @@ def test_header_key_modifier_toggle_tracks_modifier_state(keyboard):
     index = add_header_key(keyboard, options={"key": "Ctrl_L"})
     widget, item, key = get_header_key_widget(keyboard)
     style = widget.get_style_context()
-    assert not style.has_class("checked")
+    state_classes = (
+        "modifier-oneshot",
+        "modifier-locked",
+        "modifier-direct-locked",
+        "checked",
+    )
+    assert not any(style.has_class(name) for name in state_classes)
 
     keyboard.input.set_modifier_action(
         "single", window_module.MODIFIER_ONESHOT
@@ -316,12 +322,13 @@ def test_header_key_modifier_toggle_tracks_modifier_state(keyboard):
     release_header_key(keyboard, widget, key)
 
     assert keyboard.input.modifier_states["Ctrl_L"] == window_module.MODIFIER_ONESHOT
-    assert style.has_class("checked")
+    assert style.has_class("modifier-oneshot")
+    assert not style.has_class("modifier-locked")
 
     keyboard.input.backend.events.clear()
     keyboard.input.emit_key("A")
     assert keyboard.input.modifier_states["Ctrl_L"] == window_module.MODIFIER_OFF
-    assert not style.has_class("checked")
+    assert not any(style.has_class(name) for name in state_classes)
 
     keyboard.input.set_modifier_action(
         "single", window_module.MODIFIER_LOCKED
@@ -330,7 +337,16 @@ def test_header_key_modifier_toggle_tracks_modifier_state(keyboard):
     press_header_key(keyboard, widget, item)
     release_header_key(keyboard, widget, key)
     assert keyboard.input.modifier_states["Ctrl_L"] == window_module.MODIFIER_LOCKED
-    assert style.has_class("checked")
+    assert style.has_class("modifier-locked")
+
+    keyboard.input.set_modifier_state(
+        "Ctrl_L", window_module.MODIFIER_DIRECT_LOCKED
+    )
+    assert style.has_class("modifier-direct-locked")
+    assert not style.has_class("modifier-locked")
+    keyboard.input.set_modifier_state(
+        "Ctrl_L", window_module.MODIFIER_LOCKED
+    )
 
     # Rebuilding the header while the modifier is active restores the toggle.
     header_ui = keyboard.header_ui
@@ -343,20 +359,30 @@ def test_header_key_modifier_toggle_tracks_modifier_state(keyboard):
         for entry in header_ui.header_key_buttons
         if entry["key"] == "Ctrl_L"
     ][-1]
-    assert rebuilt["button"].get_style_context().has_class("checked")
+    assert (
+        rebuilt["button"].get_style_context().has_class("modifier-locked")
+    )
 
     keyboard.input.set_modifier_state("Ctrl_L", window_module.MODIFIER_OFF)
-    assert not rebuilt["button"].get_style_context().has_class("checked")
+    assert not (
+        rebuilt["button"].get_style_context().has_class("modifier-locked")
+    )
 
 
 def test_non_modifier_header_key_is_not_a_toggle(keyboard):
     add_header_key(keyboard, options={"key": "Tab"})
     widget, item, key = get_header_key_widget(keyboard)
     style = widget.get_style_context()
-    assert not style.has_class("checked")
+    state_classes = (
+        "modifier-oneshot",
+        "modifier-locked",
+        "modifier-direct-locked",
+        "checked",
+    )
+    assert not any(style.has_class(name) for name in state_classes)
     press_header_key(keyboard, widget, item)
     release_header_key(keyboard, widget, key)
-    assert not style.has_class("checked")
+    assert not any(style.has_class(name) for name in state_classes)
 
 
 def test_lockscreen_modifier_header_key_toggles_without_tooltip(
@@ -375,7 +401,7 @@ def test_lockscreen_modifier_header_key_toggles_without_tooltip(
     keyboard.input.set_modifier_state(
         "Ctrl_L", window_module.MODIFIER_LOCKED
     )
-    assert button.get_style_context().has_class("checked")
+    assert button.get_style_context().has_class("modifier-locked")
     assert button.get_tooltip_text() is None
 
 

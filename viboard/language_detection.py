@@ -1,7 +1,6 @@
-"""System language and keyboard layout detection for KDE and GNOME."""
+"""System language and keyboard layout detection."""
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
-from .gtk import Gio, GLib
 
 
 from .context import ControllerBase
@@ -73,64 +72,15 @@ class LanguageDetectionController(ControllerBase):
 
     def detect_system_layout(self):
         """Return ``(xkb_layout, xkb_variant)`` for the active system layout."""
-        layout = None
-        variant = ""
-
-        try:
-            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            layouts_result = connection.call_sync(
-                "org.kde.keyboard",
-                "/Layouts",
-                "org.kde.KeyboardLayouts",
-                "getLayoutsList",
-                None,
-                GLib.VariantType.new("(a(sss))"),
-                Gio.DBusCallFlags.NONE,
-                1000,
-                None,
-            )
-            layouts = layouts_result.unpack()[0]
-            index_result = connection.call_sync(
-                "org.kde.keyboard",
-                "/Layouts",
-                "org.kde.KeyboardLayouts",
-                "getLayout",
-                None,
-                GLib.VariantType.new("(u)"),
-                Gio.DBusCallFlags.NONE,
-                1000,
-                None,
-            )
-            index = index_result.unpack()[0]
-            if 0 <= index < len(layouts):
-                layout = layouts[index][0]
-                variant = layouts[index][1] if len(layouts[index]) > 1 else ""
-        except Exception:
-            pass
-
-        if layout is None:
-            try:
-                connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-                result = connection.call_sync(
-                    "org.kde.keyboard",
-                    "/Layouts",
-                    "org.kde.KeyboardLayouts",
-                    "getCurrentLayout",
-                    None,
-                    GLib.VariantType.new("(s)"),
-                    Gio.DBusCallFlags.NONE,
-                    1000,
-                    None,
-                )
-                layout = result.unpack()[0]
-            except Exception:
-                pass
-
-        if layout is None:
-            detected = self._detect_layout_from_settings()
-            if detected is not None:
-                layout, variant = detected
-
+        detected = self.host.desktop.detect_layout()
+        if not detected:
+            return None, ""
+        if isinstance(detected, tuple):
+            layout = detected[0]
+            variant = detected[1] if len(detected) > 1 else ""
+        else:
+            layout = detected
+            variant = ""
         return layout, variant or ""
 
     def detect_system_language(self):
@@ -242,151 +192,24 @@ class LanguageDetectionController(ControllerBase):
 
     def read_xkb_config(self):
         """Return the session XKB options and model when available."""
-        kde_options = ()
-        kde_model = "pc105"
-        try:
-            from . import xkb_layouts
-
-            kde_options, kde_model = xkb_layouts.read_kde_options()
-        except Exception:
-            pass
-        if kde_options:
-            return kde_options, kde_model or "pc105"
-
-        options = ()
-        model = ""
-        try:
-            settings = Gio.Settings.new("org.gnome.desktop.input-sources")
-            options = tuple(
-                str(option)
-                for option in settings.get_value("xkb-options").unpack()
-            )
-            model = settings.get_value("xkb-model").unpack() or ""
-        except Exception:
-            pass
-
-        if options or model:
-            return options, model or "pc105"
-        return kde_options, kde_model or "pc105"
+        options, model = self.host.desktop.read_xkb_config()
+        return tuple(options or ()), model or "pc105"
 
     def detect_system_layout_async(self, callback):
-        """Detect the current system layout without blocking the main loop.
+        """Detect the current system layout without blocking the main loop."""
+        def finish(detected):
+            if not detected:
+                callback((None, ""))
+                return
+            if isinstance(detected, tuple):
+                layout = detected[0]
+                variant = detected[1] if len(detected) > 1 else ""
+            else:
+                layout = detected
+                variant = ""
+            callback((layout, variant or ""))
 
-        Every D-Bus query is asynchronous, so the UI keeps running while the
-        answer is in flight. ``callback((layout, variant) or (None, ""))`` is
-        invoked on the main loop once detection finishes.
-        """
-        try:
-            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        except GLib.Error:
-            callback(self._detect_layout_from_settings() or (None, ""))
-            return
-
-        connection.call(
-            "org.kde.keyboard",
-            "/Layouts",
-            "org.kde.KeyboardLayouts",
-            "getLayoutsList",
-            None,
-            GLib.VariantType.new("(a(sss))"),
-            Gio.DBusCallFlags.NONE,
-            1000,
-            None,
-            lambda conn, result, _user_data: self._on_kde_layouts_list(
-                conn, result, callback
-            ),
-            None,
-        )
-
-    def _on_kde_layouts_list(self, connection, result, callback):
-        layouts = None
-        try:
-            layouts = connection.call_finish(result).unpack()[0]
-        except Exception:
-            layouts = None
-        if layouts is None:
-            self._detect_kde_current_layout_async(connection, callback)
-            return
-        connection.call(
-            "org.kde.keyboard",
-            "/Layouts",
-            "org.kde.KeyboardLayouts",
-            "getLayout",
-            None,
-            GLib.VariantType.new("(u)"),
-            Gio.DBusCallFlags.NONE,
-            1000,
-            None,
-            lambda conn, res, _user_data: self._on_kde_layout_index(
-                conn, res, layouts, callback
-            ),
-            None,
-        )
-
-    def _on_kde_layout_index(self, connection, result, layouts, callback):
-        detected = None
-        try:
-            index = connection.call_finish(result).unpack()[0]
-            if 0 <= index < len(layouts):
-                entry = layouts[index]
-                detected = (
-                    entry[0],
-                    entry[1] if len(entry) > 1 else "",
-                )
-        except Exception:
-            detected = None
-        if detected is None:
-            self._detect_kde_current_layout_async(connection, callback)
-            return
-        callback(detected)
-
-    def _detect_kde_current_layout_async(self, connection, callback):
-        connection.call(
-            "org.kde.keyboard",
-            "/Layouts",
-            "org.kde.KeyboardLayouts",
-            "getCurrentLayout",
-            None,
-            GLib.VariantType.new("(s)"),
-            Gio.DBusCallFlags.NONE,
-            1000,
-            None,
-            lambda conn, result, _user_data: self._on_kde_current_layout(
-                conn, result, callback
-            ),
-            None,
-        )
-
-    def _on_kde_current_layout(self, connection, result, callback):
-        detected = None
-        try:
-            detected = connection.call_finish(result).unpack()[0]
-        except Exception:
-            detected = None
-        if detected is None:
-            callback(self._detect_layout_from_settings() or (None, ""))
-            return
-        callback((detected, ""))
-
-    @staticmethod
-    def _parse_gnome_source(source):
-        if not isinstance(source, tuple) or len(source) < 2:
-            return None
-        source_type, source_id = source[0], source[1]
-        if source_type != "xkb" or not isinstance(source_id, str):
-            return None
-        layout, _, variant = source_id.partition("+")
-        return layout, variant
-
-    def _detect_layout_from_settings(self):
-        try:
-            settings = Gio.Settings.new("org.gnome.desktop.input-sources")
-            sources = settings.get_value("mru-sources").unpack()
-            if sources:
-                return self._parse_gnome_source(sources[0])
-        except Exception:
-            pass
-        return None
+        self.host.desktop.detect_layout_async(finish)
 
     @staticmethod
     def _map_detected_language(detected):
@@ -401,7 +224,11 @@ class LanguageDetectionController(ControllerBase):
             return
         if isinstance(detected, tuple):
             layout, variant = detected
-            text = layout + (f"/{variant}" if variant else "")
+            text = (
+                layout + (f"/{variant}" if variant else "")
+                if layout
+                else ""
+            )
         else:
             text = detected
         if text:

@@ -1,7 +1,7 @@
 def main(argv=None):
-    from .environment import configure_gdk_backend
+    from .desktop import prepare_process_environment
 
-    configure_gdk_backend()
+    prepare_process_environment()
     from .app import main as app_main
 
     return app_main(argv)

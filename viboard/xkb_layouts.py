@@ -9,7 +9,6 @@ compile its keymap.  The layout language list and descriptions come from the
 
 from __future__ import annotations
 
-import configparser
 import ctypes
 import ctypes.util
 import json
@@ -714,15 +713,25 @@ def _find_hidden_key_for_char(keys, hidden_keys, character):
     """Return the hidden key that has ``character`` at one of its levels."""
     for attribute in ("label", "shifted", "altgr", "altgr_shift"):
         for key in hidden_keys:
-            if keys.get(key, {}).get(attribute) == character:
+            attributes = keys.get(key, {})
+            value = attributes.get(attribute)
+            if attribute == "label" and value is None:
+                value = key
+            if value == character:
                 return key
     return None
 
 
-def _add_function_key_alternatives(keys, hidden_alternatives, style):
+def _strip_default_label(key, attributes):
+    """Drop a label that repeats the key id; it is the built-in default."""
+    if attributes.get("label") == key:
+        attributes.pop("label")
+    return attributes
+
+
+def _add_function_key_alternatives(hidden_alternatives, style):
     """Expose F1-F12 as long-press key alternatives for compact/mini styles."""
     for host, function_key in FUNCTION_KEY_HOSTS.get(style, ()):
-        keys[function_key] = {"label": function_key}
         hidden_alternatives.setdefault(host, []).append(function_key)
 
 
@@ -814,6 +823,7 @@ def generate_layouts(
                         "height": height,
                     }
                 ]
+            _strip_default_label(key, attributes)
             if attributes:
                 keys[key] = attributes
 
@@ -821,6 +831,7 @@ def generate_layouts(
             attributes = _character_attributes(
                 key, keymap, force_label=True
             )
+            _strip_default_label(key, attributes)
             if attributes:
                 keys[key] = attributes
 
@@ -849,7 +860,7 @@ def generate_layouts(
                 "rare_letters",
                 "hidden",
             ]
-        _add_function_key_alternatives(keys, hidden_alternatives, style)
+        _add_function_key_alternatives(hidden_alternatives, style)
 
         keys[" "] = {"width": 1}
 
@@ -882,21 +893,44 @@ def generate_layouts(
 
 
 def _format_layout_json(layout):
-    """Serialize a layout with one keyboard row per line.
+    """Serialize a layout with compact rows and hidden alternative lists.
 
     ``json.dump`` puts every list element on its own line, which makes the
-    ``rows`` array of a generated layout hundreds of lines long.  The rows are
-    much easier to inspect when each physical row stays on one line.
+    ``rows`` array of a generated layout hundreds of lines long.  Rows stay on
+    one line, and each ``hidden_alternatives`` entry also keeps its key list
+    inline.
     """
-    marker = "__VIBOARD_LAYOUT_ROWS_PLACEHOLDER__"
+    rows_marker = "__VIBOARD_LAYOUT_ROWS_PLACEHOLDER__"
+    hidden_marker = "__VIBOARD_HIDDEN_ALTERNATIVES_PLACEHOLDER__"
     temporary = dict(layout)
-    temporary["rows"] = marker
+    temporary["rows"] = rows_marker
+    has_hidden = "hidden_alternatives" in temporary
+    if has_hidden:
+        temporary["hidden_alternatives"] = hidden_marker
     text = json.dumps(temporary, ensure_ascii=False, indent=2)
     rows_text = "[\n" + ",\n".join(
         "    " + json.dumps(row, ensure_ascii=False)
         for row in layout.get("rows", ())
     ) + "\n  ]"
-    return text.replace(json.dumps(marker), rows_text) + "\n"
+    text = text.replace(json.dumps(rows_marker), rows_text)
+
+    if has_hidden:
+        hidden = layout.get("hidden_alternatives") or {}
+        if hidden:
+            lines = ["{"]
+            items = list(hidden.items())
+            for index, (host, hidden_keys) in enumerate(items):
+                suffix = "," if index < len(items) - 1 else ""
+                lines.append(
+                    f"    {json.dumps(host, ensure_ascii=False)}: "
+                    f"{json.dumps(hidden_keys, ensure_ascii=False)}{suffix}"
+                )
+            lines.append("  }")
+            hidden_text = "\n".join(lines)
+        else:
+            hidden_text = "{}"
+        text = text.replace(json.dumps(hidden_marker), hidden_text)
+    return text + "\n"
 
 
 def _atomic_layout_write(path, data):
@@ -991,23 +1025,3 @@ def write_generated_layouts(
         _atomic_json_write(metadata_path, metadata)
 
     return written
-
-
-def read_kde_options():
-    """Return (options, model) from KDE's kxkbrc, if present."""
-    path = os.path.expanduser("~/.config/kxkbrc")
-    parser = configparser.ConfigParser()
-    try:
-        parser.read(path, encoding="utf-8")
-    except (OSError, configparser.Error):
-        return (), "pc105"
-    if not parser.has_section("Layout"):
-        return (), "pc105"
-    raw_options = parser.get("Layout", "OptionsList", fallback="")
-    options = [
-        option.strip()
-        for option in raw_options.split(",")
-        if option.strip()
-    ]
-    model = parser.get("Layout", "Model", fallback="") or "pc105"
-    return tuple(options), model
