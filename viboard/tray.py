@@ -4,9 +4,13 @@ import os
 
 from .constants import (
     APP_DISPLAY_NAME,
+    APP_HOMEPAGE_URL,
     APP_ICON_FILE,
     APP_ICON_NAME,
     APP_ID,
+    APP_ISSUE_TRACKER_URL,
+    APP_TRAY_ICON_FILE,
+    APP_TRAY_ICON_NAME,
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HIDE_FALLBACKS,
     MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS,
@@ -22,6 +26,7 @@ from .gtk import (
     AppIndicator3,
     Gdk,
     GdkPixbuf,
+    Gio,
     GLib,
     Gtk,
 )
@@ -58,9 +63,15 @@ class TrayController(ControllerBase):
             return preferred_icon
         return fallback_icon
 
-    def get_app_icon_pixbuf(self, size=32):
+    def get_tray_icon_name(self):
         icon_theme = Gtk.IconTheme.get_default()
-        icon_name = self.get_app_icon_name()
+        for icon_name in (APP_TRAY_ICON_NAME, APP_ICON_NAME):
+            if icon_theme and icon_theme.has_icon(icon_name):
+                return icon_name
+        return self.get_app_icon_name()
+
+    def _load_icon_pixbuf(self, icon_name, icon_file, size):
+        icon_theme = Gtk.IconTheme.get_default()
         if icon_theme is not None:
             try:
                 pixbuf = icon_theme.load_icon(icon_name, size, 0)
@@ -71,17 +82,34 @@ class TrayController(ControllerBase):
 
         local_icon = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
-            APP_ICON_FILE,
+            icon_file,
         )
         try:
             return GdkPixbuf.Pixbuf.new_from_file_at_scale(local_icon, size, size, True)
         except Exception:
             return None
 
+    def get_app_icon_pixbuf(self, size=32):
+        return self._load_icon_pixbuf(
+            self.get_app_icon_name(),
+            APP_ICON_FILE,
+            size,
+        )
+
+    def get_tray_icon_pixbuf(self, size=32):
+        pixbuf = self._load_icon_pixbuf(
+            self.get_tray_icon_name(),
+            APP_TRAY_ICON_FILE,
+            size,
+        )
+        if pixbuf is not None:
+            return pixbuf
+        return self.get_app_icon_pixbuf(size)
+
     def create_tray_icon(self):
         if not self.host.tray_icon_enabled:
             return
-        icon_name = self.get_app_icon_name()
+        icon_name = self.get_tray_icon_name()
         if self.create_status_notifier_tray_icon(icon_name):
             return
 
@@ -352,7 +380,6 @@ class TrayController(ControllerBase):
             "maintainers.\n\n"
             "Originally created by mdev588. The original vboard project was "
             "archived and later maintained by Archisman Panigrahi.\n\n"
-            "Special thanks to honjow for the icon and patches.\n"
             "Thanks to Yavuz Kagan Yadigar for the enhanced theme inspiration.\n"
             "Thanks to onboard developers for the droid theme inspiration.\n"
             "Thanks to the Hunspell project for the suggestion engine.\n"
@@ -386,37 +413,17 @@ class TrayController(ControllerBase):
                 break
         about_dialog.destroy()
 
-    def show_todo_dialog(self, title, message, parent=None):
-        dialog = Gtk.MessageDialog(
-            transient_for=(
-                parent
-                if parent is not None
-                else self.host.settings_ui.dialog_parent()
-            ),
-            modal=True,
-            message_type=Gtk.MessageType.INFO,
-            buttons=Gtk.ButtonsType.CLOSE,
-            text=title,
-        )
-        dialog.format_secondary_text(message)
-        dialog.run()
-        dialog.destroy()
+    def open_url(self, url):
+        try:
+            return Gio.AppInfo.launch_default_for_uri(url, None)
+        except Exception:
+            return False
 
     def on_tray_homepage(self, widget=None, parent=None):
-        self.show_todo_dialog(
-            "Homepage is not available yet",
-            "Viboard does not have a public repository or homepage yet. "
-            "This will be added once the project is published.",
-            parent=parent,
-        )
+        self.open_url(APP_HOMEPAGE_URL)
 
     def on_report_bugs(self, widget=None, parent=None):
-        self.show_todo_dialog(
-            "Bug reporting is not available yet",
-            "Viboard does not have a public issue tracker yet. "
-            "This will be added once the project is published.",
-            parent=parent,
-        )
+        self.open_url(APP_ISSUE_TRACKER_URL)
 
     def on_tray_quit(self, widget):
         self.host.exiting = True

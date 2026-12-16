@@ -5,3 +5,4 @@ AUR/src/
 AUR/viboard/
 AUR/*.tar.zst
 .pytest_cache/
+/.idea

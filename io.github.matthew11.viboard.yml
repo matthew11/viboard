@@ -1,0 +1,61 @@
+# Flatpak manifest for Viboard.
+#
+# The GNOME runtime provides Python 3, PyGObject, GTK 3, XKB data and Hunspell
+# dictionaries. python-uinput and gtk-layer-shell are built as bundled modules.
+#
+# For a Flathub submission, replace the local `dir` source of the viboard
+# module with a pinned git or archive source.
+
+app-id: io.github.matthew11.viboard
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: viboard
+
+finish-args:
+  # GTK 3 on Wayland; X11 is only a fallback.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+
+  # Viboard creates its virtual input device through /dev/uinput.
+  - --device=all
+
+  # KDE Plasma integration: KWin VirtualKeyboard and window rules, keyboard
+  # layout detection, and lock-screen monitoring.
+  - --talk-name=org.kde.KWin
+  - --talk-name=org.kde.keyboard
+  - --talk-name=org.freedesktop.ScreenSaver
+
+  # Tray icon via StatusNotifierItem. The sandbox process PID is normally 2,
+  # so the item owns the matching well-known name.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.freedesktop.StatusNotifierItem-2-1
+
+modules:
+  - name: python-uinput
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --no-build-isolation
+        --find-links="file://${PWD}" --prefix=${FLATPAK_DEST} python-uinput
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/1d/58/f0ac92b19b3a9eda6a1d88d48bd17993d8a749600d981715b9be372ded5d/python-uinput-1.0.1.tar.gz
+        sha256: 853697344b64df5537d4ae32ba6fbcf0515d51a9010910f5d5019959038b6eba
+
+  - name: gtk-layer-shell
+    buildsystem: meson
+    config-opts:
+      - -Dexamples=false
+      - -Ddocs=false
+      - -Dtests=false
+    sources:
+      - type: archive
+        url: https://github.com/wmww/gtk-layer-shell/archive/refs/tags/v0.10.1.tar.gz
+        sha256: 88c3a3e0a5300532f3d368d5df64838a87f1fb85273f22d41df0a6b8d0ec59c6
+
+  - name: viboard
+    buildsystem: meson
+    sources:
+      - type: dir
+        path: .

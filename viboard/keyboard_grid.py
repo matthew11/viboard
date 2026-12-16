@@ -51,12 +51,18 @@ class KeyboardGridController(ControllerBase):
         self.key_button_placements = []
         self.key_label_cache = {}
         self.modifier_buttons = {}
+        self._simple_labels = {}
+        self._overlay_labels = {}
         self._gap_placements = []
         self.key_font_size = host.BASE_KEY_FONT_SIZE
         self._key_font_update_pending = False
         self._fit_update_pending = False
         self._fit_retry_count = 0
         self._sync_label_fit_pending = False
+        self._fit_idle_source_id = None
+        self._sync_fit_source_id = None
+        self._dirty_fit_keys = set()
+        self._in_sync_label_fit = False
         self._applying_row_gaps = False
         self._row_gap_settings = ()
         self._row_gap_boundaries = frozenset()
@@ -77,7 +83,11 @@ class KeyboardGridController(ControllerBase):
         self.key_button_placements = []
         self.key_label_cache = {}
         self.modifier_buttons = {}
+        self._simple_labels = {}
+        self._overlay_labels = {}
         self._gap_placements = []
+        self._cancel_fit_sources()
+        self._dirty_fit_keys = set()
         self._row_gap_settings = ()
         self._row_gap_boundaries = frozenset()
         self._row_gap_last_height = None
@@ -153,6 +163,17 @@ class KeyboardGridController(ControllerBase):
         self.schedule_fit_labels()
         return False
 
+    def _cancel_fit_sources(self):
+        if self._fit_idle_source_id is not None:
+            GLib.source_remove(self._fit_idle_source_id)
+            self._fit_idle_source_id = None
+        if self._sync_fit_source_id is not None:
+            GLib.source_remove(self._sync_fit_source_id)
+            self._sync_fit_source_id = None
+        self._fit_update_pending = False
+        self._sync_label_fit_pending = False
+        self._fit_retry_count = 0
+
     def schedule_sync_label_fit(self):
         """Fit freshly rebuilt key labels before the next frame is drawn.
 
@@ -165,31 +186,56 @@ class KeyboardGridController(ControllerBase):
         """
         if self._sync_label_fit_pending:
             return
+        # A pending regular fit would otherwise repeat the same work after the
+        # synchronous pass. Drop it and let the high-priority fit cover the
+        # changed labels.
+        if self._fit_idle_source_id is not None:
+            GLib.source_remove(self._fit_idle_source_id)
+            self._fit_idle_source_id = None
+            self._fit_update_pending = False
+            self._fit_retry_count = 0
         self._sync_label_fit_pending = True
-        GLib.idle_add(
+        self._sync_fit_source_id = GLib.idle_add(
             self.apply_sync_label_fit,
             priority=GLib.PRIORITY_HIGH_IDLE,
         )
 
     def apply_sync_label_fit(self):
+        self._sync_fit_source_id = None
         self._sync_label_fit_pending = False
-        if self.grid.get_mapped():
+        if not self.grid.get_mapped():
+            return False
+        self._in_sync_label_fit = True
+        try:
             self.grid.check_resize()
-            self.fit_label_sizes()
+        finally:
+            self._in_sync_label_fit = False
+        keys = [
+            key_event
+            for key_event in self._dirty_fit_keys
+            if key_event in self.key_buttons
+        ]
+        if keys:
+            self.fit_label_sizes(keys)
         return False
 
     def schedule_fit_labels(self):
-        if self._fit_update_pending:
+        if (
+            self._sync_label_fit_pending
+            or self._in_sync_label_fit
+            or self._fit_update_pending
+        ):
             return
         self._fit_update_pending = True
         self._fit_retry_count = 0
-        GLib.idle_add(self.apply_fit_labels)
+        self._fit_idle_source_id = GLib.idle_add(self.apply_fit_labels)
 
     def apply_fit_labels(self):
         if self._fit_retry_count < 10 and self._fit_labels_unallocated():
             self._fit_retry_count += 1
             return True
 
+        self._fit_idle_source_id = None
         self._fit_update_pending = False
         self._fit_retry_count = 0
         self.fit_label_sizes()
@@ -200,51 +246,67 @@ class KeyboardGridController(ControllerBase):
             child = button.get_child()
             if child is None:
                 continue
-            if isinstance(child, ShrinkableLabel):
-                labels = (child,)
-            elif isinstance(child, Gtk.Container):
-                labels = child.get_children()
-            else:
-                continue
+            labels = self._visible_button_labels(child)
             for label in labels:
-                if not isinstance(label, ShrinkableLabel):
-                    continue
                 allocation = label.get_allocation()
                 if allocation.width <= 1 or allocation.height <= 1:
                     return True
 
         return False
 
-    def fit_label_sizes(self):
-        for button in self.key_buttons.values():
-            child = button.get_child()
-            if child is None:
-                continue
-            if isinstance(child, ShrinkableLabel):
-                child.fit_text(self.key_font_size)
-                continue
-            if not isinstance(child, Gtk.Container):
-                continue
+    @staticmethod
+    def _visible_button_labels(child):
+        if isinstance(child, ShrinkableLabel):
+            return (child,) if child.get_visible() else ()
+        if not isinstance(child, Gtk.Container):
+            return ()
+        return tuple(
+            label
+            for label in child.get_children()
+            if isinstance(label, ShrinkableLabel) and label.get_visible()
+        )
 
-            labels = [
-                label
-                for label in child.get_children()
-                if isinstance(label, ShrinkableLabel)
+    def fit_label_sizes(self, key_events=None):
+        if key_events is None:
+            items = list(self.key_buttons.items())
+            self._dirty_fit_keys.clear()
+        else:
+            keys = [
+                key_event
+                for key_event in key_events
+                if key_event in self.key_buttons
             ]
-            primary = next(
-                (label for label in labels if label._font_scale == 1.0),
-                None,
-            )
-            primary_font_size = self.key_font_size
-            if primary is not None:
-                primary.fit_text(primary_font_size)
-                primary_font_size *= primary._fit_scale
-            for label in labels:
-                if label is primary:
-                    continue
-                label.fit_text(primary_font_size)
+            items = [(key_event, self.key_buttons[key_event]) for key_event in keys]
+            self._dirty_fit_keys.difference_update(keys)
+        for _key_event, button in items:
+            self._fit_button_labels(button)
 
-            self.shrink_key_labels_to_fit(child, labels)
+    def _fit_button_labels(self, button):
+        child = button.get_child()
+        if child is None:
+            return
+        if isinstance(child, ShrinkableLabel):
+            if child.get_visible():
+                child.fit_text(self.key_font_size)
+            return
+        if not isinstance(child, Gtk.Container):
+            return
+
+        labels = list(self._visible_button_labels(child))
+        primary = next(
+            (label for label in labels if label._font_scale == 1.0),
+            None,
+        )
+        primary_font_size = self.key_font_size
+        if primary is not None:
+            primary.fit_text(primary_font_size)
+            primary_font_size *= primary._fit_scale
+        for label in labels:
+            if label is primary:
+                continue
+            label.fit_text(primary_font_size)
+
+        self.shrink_key_labels_to_fit(child, labels)
 
     def shrink_key_labels_to_fit(self, container, labels):
         """Shrink all key labels until their visible boxes do not overlap."""
@@ -364,35 +426,127 @@ class KeyboardGridController(ControllerBase):
             primary.set_margin_top(1)
         overlay.add(primary)
 
-        def add_secondary(text, valign, role):
-            label = ShrinkableLabel(
-                font_scale=self.host.SECONDARY_KEY_FONT_SCALE,
-                min_fit_scale=0.0,
-            )
-            label.set_label_text(text)
-            label.set_xalign(1.0)
-            label.set_yalign(0.0 if valign == Gtk.Align.START else 1.0)
-            label.set_margin_end(4)
-            label._key_label_role = role
-            if valign == Gtk.Align.START:
-                label.set_margin_top(1)
-            else:
-                label.set_margin_bottom(1)
-            overlay.add_overlay(label)
-            # The labels are only visual hints; without pass-through they would
-            # cover the key and swallow pointer events in their area.
-            if hasattr(overlay, "set_overlay_pass_through"):
-                overlay.set_overlay_pass_through(label, True)
-            return label
-
         if shifted:
-            add_secondary(shifted, Gtk.Align.START, "shifted")
+            self._add_secondary_label(
+                overlay, shifted, Gtk.Align.START, "shifted"
+            )
         if altgr:
-            add_secondary(altgr, Gtk.Align.END, "altgr")
+            self._add_secondary_label(
+                overlay, altgr, Gtk.Align.END, "altgr"
+            )
 
         self.host.make_shrinkable(overlay)
         overlay.show_all()
         return overlay
+
+    def _add_secondary_label(self, overlay, text, valign, role):
+        label = ShrinkableLabel(
+            font_scale=self.host.SECONDARY_KEY_FONT_SCALE,
+            min_fit_scale=0.0,
+        )
+        label.set_label_text(text)
+        label._source_text = text
+        label.set_xalign(1.0)
+        label.set_yalign(0.0 if valign == Gtk.Align.START else 1.0)
+        label.set_margin_end(4)
+        label._key_label_role = role
+        if valign == Gtk.Align.START:
+            label.set_margin_top(1)
+        else:
+            label.set_margin_bottom(1)
+        self.host.make_shrinkable(label)
+        overlay.add_overlay(label)
+        # The labels are only visual hints; without pass-through they would
+        # cover the key and swallow pointer events in their area.
+        if hasattr(overlay, "set_overlay_pass_through"):
+            overlay.set_overlay_pass_through(label, True)
+        label.show()
+        return label
+
+    @staticmethod
+    def _set_cached_label_text(label, text):
+        if getattr(label, "_source_text", None) == text:
+            return
+        label.set_label_text(text)
+        label._source_text = text
+
+    def _ensure_simple_label(self, key_event, primary_text):
+        label = self._simple_labels.get(key_event)
+        if label is None:
+            label = ShrinkableLabel()
+            self.host.make_shrinkable(label)
+            label.show()
+            self._simple_labels[key_event] = label
+        self._set_cached_label_text(label, primary_text)
+        return label
+
+    def _ensure_overlay_label(self, key_event, label_spec):
+        primary_text, shifted_text, altgr_text = label_spec
+        entry = self._overlay_labels.get(key_event)
+        if entry is None:
+            overlay = Gtk.Overlay()
+            primary = ShrinkableLabel()
+            primary._key_label_role = "primary"
+            primary.set_xalign(0.0)
+            primary.set_margin_start(4)
+            self.host.make_shrinkable(primary)
+            overlay.add(primary)
+            self.host.make_shrinkable(overlay)
+            overlay.show()
+            primary.show()
+            entry = {
+                "overlay": overlay,
+                "primary": primary,
+                "shifted": None,
+                "altgr": None,
+            }
+            self._overlay_labels[key_event] = entry
+
+        primary = entry["primary"]
+        self._set_cached_label_text(primary, primary_text)
+        if shifted_text:
+            primary.set_yalign(0.5)
+            primary.set_margin_top(0)
+        else:
+            primary.set_yalign(0.0)
+            primary.set_margin_top(1)
+
+        for role, text, valign in (
+            ("shifted", shifted_text, Gtk.Align.START),
+            ("altgr", altgr_text, Gtk.Align.END),
+        ):
+            secondary = entry[role]
+            if text:
+                if secondary is None:
+                    secondary = self._add_secondary_label(
+                        entry["overlay"], text, valign, role
+                    )
+                    entry[role] = secondary
+                else:
+                    self._set_cached_label_text(secondary, text)
+                    if not secondary.get_visible():
+                        secondary.show()
+            elif secondary is not None and secondary.get_visible():
+                secondary.hide()
+        return entry["overlay"]
+
+    def _apply_key_label_spec(
+        self, button, key_event, label_spec, mark_dirty=True
+    ):
+        primary_text, shifted_text, altgr_text = label_spec
+        if shifted_text or altgr_text:
+            desired = self._ensure_overlay_label(key_event, label_spec)
+        else:
+            desired = self._ensure_simple_label(key_event, primary_text)
+        current = button.get_child()
+        if current is not desired:
+            if current is not None:
+                button.remove(current)
+            button.add(desired)
+            desired.show()
+        button.queue_resize()
+        if mark_dirty:
+            self._dirty_fit_keys.add(key_event)
 
     def get_key_metrics(self, key_event):
         widths = {**KEY_WIDTHS, **self.host.layouts.get_layout_config().get("key_widths", {})}
@@ -489,9 +643,12 @@ class KeyboardGridController(ControllerBase):
             button.set_can_focus(False)
             if placement["primary"]:
                 label_spec = self.get_key_label_spec(key_event)
+                self._apply_key_label_spec(
+                    button, key_event, label_spec, mark_dirty=False
+                )
             else:
                 label_spec = (" ", None, None)
-            button.add(self._create_button_label(*label_spec))
+                button.add(self._create_button_label(*label_spec))
             self.host.make_shrinkable(button)
             button.add_events(
                 Gdk.EventMask.BUTTON_PRESS_MASK
@@ -868,11 +1025,9 @@ class KeyboardGridController(ControllerBase):
             if self.key_label_cache.get(key_event) == label_spec:
                 continue
             self.key_label_cache[key_event] = label_spec
-            child = button.get_child()
-            if child is not None:
-                button.remove(child)
-            button.add(self._create_button_label(*label_spec))
-            button.queue_resize()
+            self._apply_key_label_spec(
+                button, key_event, label_spec, mark_dirty=True
+            )
             changed = True
         if changed:
             self.grid.queue_resize()

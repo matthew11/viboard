@@ -78,6 +78,11 @@ remove_file() {
 remove_file "$BINDIR/viboard"
 remove_file "$DATADIR/applications/io.github.matthew11.viboard.desktop"
 remove_file "$DATADIR/icons/hicolor/scalable/apps/io.github.matthew11.viboard.svg"
+remove_file "$DATADIR/icons/hicolor/scalable/apps/io.github.matthew11.viboard-symbolic.svg"
+for size in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+  remove_file "$DATADIR/icons/hicolor/$size/apps/io.github.matthew11.viboard.png"
+done
+remove_file "$DATADIR/metainfo/io.github.matthew11.viboard.metainfo.xml"
 remove_file "$VIBOARD_DATA_DIR/uinput.md"
 remove_file "$VIBOARD_DATA_DIR/LICENSE"
 remove_file "$VIBOARD_DATA_DIR/udev/70-viboard-uinput.rules"

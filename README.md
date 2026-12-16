@@ -1,7 +1,7 @@
 # <img src="io.github.matthew11.viboard.svg" align="left" width="100" height="100">  <br> viboard
-*A vibe-coded fork of vboard: a virtual keyboard for GNU/Linux with Wayland support on KDE Plasma, plus GNOME support via Xwayland, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
+*A vibe-coded fork of vboard: a virtual keyboard for GNU/Linux with Wayland support on KDE Plasma, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
 
-*Wayland-compatible on KDE Plasma; also works on GNOME via Xwayland*.
+*Current scope: KDE Plasma with full desktop integration. GNOME support is planned for a later release.*
 
 Viboard keeps the spirit of the original vboard project while following its own design decisions. It is an independent project and is not affiliated with or maintained by the original vboard maintainers.
 
@@ -12,7 +12,7 @@ It supports many themes, as you can see below:
 <img src="screenshots/viboard-themes.gif" width="760">
 
 ## Overview
-Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. It runs as a Wayland-compatible on-screen keyboard on KDE Plasma, and also works on GNOME by falling back to Xwayland. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
+Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. It currently targets KDE Plasma with full Wayland integration; GNOME support is planned for a later release. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
 
 - Touchscreen devices without physical keyboards
 - Systems with malfunctioning physical keyboards
@@ -26,7 +26,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Persistent settings**: Configuration is saved between sessions
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Configurable modifier gestures**: Single click, double click and long press can each apply one key, lock, turn off, or open the modifier state picker
-- **Desktop compatibility**: Native Wayland-friendly behavior on KDE Plasma, with GNOME support via Xwayland fallback
+- **Desktop compatibility**: Full native integration on KDE Plasma Wayland; GNOME support is planned for a later release
 - **Docked panel mode**: On KDE Plasma Wayland, dock the keyboard to the top or bottom edge so it reserves workspace like a system panel
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
@@ -34,10 +34,24 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Automatic XKB layout import**: Generates a compact layout from the system keyboard layout when no packaged language package exists; full, full + numpad and mini variants can be generated from Settings
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Optional tray icon**: Adds quick show/hide access while viboard keeps running in the background; the icon can be hidden in Settings without changing the window-close behavior
-- **uinput input backend**: Injects keys through Linux `uinput`
+- **uinput input backend**: Injects keys through Linux `uinput`; any key supported by `uinput` can be placed on the keyboard through a layout file
 - **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM)
 
 Implementation notes for gesture typing are documented in [GESTURE_TYPING.md](./GESTURE_TYPING.md).
+
+## What's new since the vboard fork
+
+Viboard started as a fork of vboard and has since grown its own feature set and architecture. The larger additions include:
+
+- **New identity:** Viboard uses its own application ID (`io.github.matthew11.viboard`), separate configuration directory (`~/.config/viboard`), JSON-based settings format, new application icon and a monochrome symbolic tray icon.
+- **Language packages and layouts:** layouts are organized into per-language packages with portrait and landscape defaults, symbolic `key_map` definitions, configurable row metadata with hideable rows and key takeover, and a layout lock that ignores screen rotation. Hungarian compact and full layouts are included.
+- **Arbitrary uinput keys:** any key supported by the Linux `uinput` backend can be placed on the keyboard through a layout file using symbolic evdev names in `key_map` (for example `KEY_F13`, media keys or `BTN_*` buttons). The original vboard only supported a fixed, hardcoded set of keys.
+- **Automatic XKB layouts:** languages without a packaged layout can be imported from the system XKB configuration, with Compact, Full, Full + Numpad and Mini variants generated from Settings.
+- **Typing and modifiers:** configurable key-repeat interval and hold priority, a long-press character alternatives popup, configurable single-click/double-click/long-press modifier gestures with a pinned options panel, and Alt Gr/shifted secondary key hints.
+- **KDE Plasma integration:** dockable panel mode with top/bottom placement, workspace reservation, drag resizing and monitor policies; lock-screen overlay above the Plasma lock screen; automatic show/hide driven by KWin text-input focus; `zwp_input_panel_v1` support for Plasma's On-Screen Keyboard applet; KWin window-rule management and a development launcher.
+- **Configurable header and appearance:** separate floating and docked appearance settings; an editable header bar with reorderable widgets on both sides, custom key buttons with alternatives, separators, spacers, opacity-slider options, a theme selector and a configurable title with Pango markup; controls to hide the header, title or close button.
+- **Per-language suggestions:** Hunspell dictionaries are loaded per language, keeping the previous language's word list in memory for instant switching.
+- **Internal cleanup:** the monolithic window code was split into focused controllers, startup was optimized, settings were unified, and a pytest suite with GUI tests and Meson integration was added.
 
 ## Screenshots
 
@@ -79,15 +93,11 @@ show only Viboard and never capture the rest of the desktop.
 
 ## Project status
 
-Viboard is an early independent fork. It does not have a public repository, homepage, release downloads, or an issue tracker yet. The **Homepage** and **Report bugs** buttons in the About window currently show a TODO dialog instead of sending users to the original vboard project. These links will be added once the Viboard repository is published.
-
-The project uses its own `0.x` semantic versioning scheme, starting at `0.1.0`.
+Viboard is an early independent fork. The project uses its own `0.x` semantic versioning scheme, starting at `0.1.0`.
 
 ## Installation
 
-### From source (current method)
-
-Binary packages and distribution repositories are not published yet. Build Viboard from a local checkout.
+Build and install Viboard from source:
 
 ### 1. Install dependencies
 
@@ -220,15 +230,28 @@ When launched, viboard presents a compact keyboard with a minimal interface. The
 - Experimental swipe typing on alphabetic keys: drag across the intended letters and release to insert the best matching dictionary word
 
 ### Interface Controls
-- ☰ (menu) - Toggle visibility of other interface controls
-- **Options** - Open in-app options for typing, startup, layout, about, homepage and bug reports
-- `+ -` Increase opacity
-- `- -` Decrease opacity
-- **Background dropdown** - Change the keyboard background color or pick a color theme
-- **Right-click a key** - Send Shift + that key once
-- **Tray icon click** - Hide or show viboard
-- **Tray icon right-click** - Open tray controls when the tray backend supports a separate context menu
-- **Tray and header menus** - Use symbolic icons when the desktop icon theme provides them
+
+The keyboard uses a GTK header bar whose contents can be rearranged in **Settings → Header**. The default header contains:
+
+- **Layout lock** (pin icon) – locks the active layout so screen rotation does not switch it; click again to follow the orientation layout.
+- **Key repeat** (↻) – master switch for holding a key to repeat it.
+- **Automatic visibility** (◉) – master switch for showing and hiding the keyboard on text input focus.
+- **Layout selector** – choose the active layout for the current orientation.
+- **Title** – application name (or a custom Pango-markup title) in the centre.
+- **Opacity slider** (◐) – adjusts the opacity of the active floating or docked mode.
+- **Menu (☰)** – opens Settings, About, Homepage, Report bugs and Quit.
+- **Close button (✕)** – hides the keyboard window; viboard keeps running in the background.
+
+Optional header widgets can be added or removed in **Settings → Header**: theme selector, dock to top, dock to bottom, close button, custom key buttons (with optional alternatives), separators and spacers. The header itself, its title and the close button can also be hidden.
+
+Keyboard and tray controls:
+
+- **Key tap** – sends the key; long-press opens character alternatives where the layout defines them (depending on repeat and alternatives settings); right-click sends Shift + the key once.
+- **Modifier keys** – single-click, double-click and long-press actions are configurable; locked modifiers stay active and are highlighted.
+- **Caps Lock** – toggles Caps Lock.
+- **Tray icon click** – hide or show viboard.
+- **Tray icon right-click** – opens the tray controls: Hide/Show, Settings, Start Minimized, Keyboard Layout, About and Quit (when the tray backend supports a separate context menu).
+- **Tray and header menus** – use symbolic icons when the desktop icon theme provides them.
 
 ## Settings
 
@@ -310,7 +333,7 @@ In floating mode the installed KWin window rule remembers the window position, s
   - **Active display** follows the monitor of the focused window. On touch screens, tapping a text field activates that window and moves the keyboard there.
   - **Last used display** restores the monitor where the panel was last placed.
 
-The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell; on GNOME the window falls back to floating mode. GNOME support is planned through a Shell extension backend.
+The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell. GNOME support is planned for a later release.
 
 ### Appearance
 
@@ -412,7 +435,7 @@ User layouts can be added or overridden in:
 ~/.config/viboard/languages/
 ```
 
-Each layout file defines an `id`, display `label`, `rows`, and optionally a `keys` map. A `keys` entry is a per-key object with attributes: `label`, `shifted`, `width`, `height`, `shape`, `altgr`, `alternatives`. Optional top-level `key_map` maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic evdev event names (`KEY_F13`, `BTN_SOUTH`); the backend resolves these symbols; the core does not import uinput. Layouts may add or override keys at runtime without touching the device capabilities.
+Each layout file defines an `id`, display `label`, `rows`, and optionally a `keys` map. A `keys` entry is a per-key object with attributes: `label`, `shifted`, `width`, `height`, `shape`, `altgr`, `alternatives`. Optional top-level `key_map` maps friendly key names (e.g. `"F13"`, `"BTN_SOUTH"`) to symbolic evdev event names (`KEY_F13`, `BTN_SOUTH`); the backend resolves these symbols; the core does not import uinput. This makes any key supported by the Linux `uinput` backend usable on the keyboard, not only the built-in hardcoded key set. Layouts may add or override keys at runtime without touching the device capabilities.
 
 Rows may carry optional metadata in `row_settings`. The keys are row indices as strings, because JSON object keys are always strings:
 
@@ -673,7 +696,7 @@ The packaged Hungarian layouts now use a regular `Super_R` modifier instead of t
 
 ### Automatic Layout Detection
 viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog (or tray menu). The app will:
-- Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources`) for the active layout.
+- Query KDE (`org.kde.KeyboardLayouts`) for the active layout.
 - Match it to the corresponding language package.
 - Switch the on-screen layout accordingly.
 - If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a one-time warning banner. The full, full + numpad and mini variants can be generated from Settings. If XKB import is unavailable, fall back to **English**.
@@ -781,7 +804,7 @@ sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
 ```
 
 ## Contributing
-Contributions are welcome once the Viboard repository is published.
+Contributions are welcome via the [GitHub issue tracker](https://github.com/matthew11/viboard/issues).
 
 ## Credits
 
@@ -803,6 +826,3 @@ This project is licensed under GPLv3.
 
 ## License
 Viboard is licensed under the GNU General Public License v3. See `LICENSE` for details.
-
-## Note
-All packaged layouts (de, en, fr, hu, ru, sv) are now available.

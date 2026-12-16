@@ -1,7 +1,7 @@
 Source: viboard
 Section: utils
 Priority: optional
-Maintainer: Viboard contributors <viboard@example.com>
+Maintainer: Viboard contributors <matthew11@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13),
  dh-python,
  meson,

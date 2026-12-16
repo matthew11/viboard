@@ -2,6 +2,8 @@
 
 from viboard import window
 from viboard.constants import (
+    APP_HOMEPAGE_URL,
+    APP_ISSUE_TRACKER_URL,
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HIDE_FALLBACKS,
     MENU_ICON_KEYBOARD_LAYOUT_FALLBACKS,
@@ -161,6 +163,20 @@ def test_about_dialog_exposes_homepage_and_report_bugs(keyboard):
     assert report_bugs.get_label() == "Report bugs"
 
     dialog.destroy()
+
+
+def test_about_links_open_project_urls(keyboard, monkeypatch):
+    opened = []
+    monkeypatch.setattr(
+        keyboard.tray,
+        "open_url",
+        lambda url: opened.append(url) or True,
+    )
+
+    keyboard.tray.on_tray_homepage()
+    keyboard.tray.on_report_bugs()
+
+    assert opened == [APP_HOMEPAGE_URL, APP_ISSUE_TRACKER_URL]
 
 
 def test_settings_event_opens_dialog(keyboard, monkeypatch):

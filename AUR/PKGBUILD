@@ -1,5 +1,4 @@
 # Maintainer: Viboard contributors
-# Contributor: honjow
 
 _pkgname=viboard
 pkgname="${_pkgname}-git"

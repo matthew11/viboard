@@ -1,16 +1,12 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: viboard
-Upstream-Contact: Viboard contributors <viboard@example.com>
+Upstream-Contact: Viboard contributors <matthew11@users.noreply.github.com>
 Source: https://github.com/matthew11/viboard
 
 Files: *
 Copyright: 2025 mdev588
            2026 Archisman Panigrahi <apandada1@gmail.com>
            2026 Viboard contributors
-License: GPL-3
-
-Files: io.github.matthew11.viboard.svg
-Copyright: 2025 honjow
 License: GPL-3
 
 License: GPL-3

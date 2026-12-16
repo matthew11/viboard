@@ -8,6 +8,7 @@ BASE_DESKTOP_ID="$BASE_APP_ID.desktop"
 DEV_APP_ID="$BASE_APP_ID.dev"
 DESKTOP_ID="$DEV_APP_ID.desktop"
 ICON_ID="$BASE_APP_ID.svg"
+SYMBOLIC_ICON_ID="$BASE_APP_ID-symbolic.svg"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 APPLICATIONS_DIR="$DATA_HOME/applications"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
@@ -16,6 +17,8 @@ TARGET="$APPLICATIONS_DIR/$DESKTOP_ID"
 TEMPLATE="$SOURCE_ROOT/dev/$DESKTOP_ID.in"
 ICON_SOURCE="$SOURCE_ROOT/$ICON_ID"
 ICON_TARGET="$ICON_DIR/$ICON_ID"
+SYMBOLIC_ICON_SOURCE="$SOURCE_ROOT/$SYMBOLIC_ICON_ID"
+SYMBOLIC_ICON_TARGET="$ICON_DIR/$SYMBOLIC_ICON_ID"
 LAUNCHER="$BIN_DIR/viboard-dev-launcher"
 CC="${VIBOARD_DEV_CC:-cc}"
 PYTHON_CONFIG="${VIBOARD_DEV_PYTHON_CONFIG:-python3-config}"
@@ -76,7 +79,7 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
         fi
     done
     if [[ "$has_base_entry" -eq 0 ]]; then
-        rm -f "$ICON_TARGET"
+        rm -f "$ICON_TARGET" "$SYMBOLIC_ICON_TARGET"
     fi
 
     remove_kwin_rule
@@ -146,6 +149,10 @@ if [[ -f "$ICON_SOURCE" ]]; then
     install -m644 "$ICON_SOURCE" "$ICON_TARGET"
 fi
 
+if [[ -f "$SYMBOLIC_ICON_SOURCE" ]]; then
+    install -m644 "$SYMBOLIC_ICON_SOURCE" "$SYMBOLIC_ICON_TARGET"
+fi
+
 VIBOARD_RULE_NAME="viboard-dev" \
     VIBOARD_APP_ID="$DEV_APP_ID" \
     VIBOARD_RULE_DESCRIPTION="Viboard development build, always on top, no focus" \
@@ -162,6 +169,7 @@ refresh_caches
 echo "Compiled development launcher: $LAUNCHER"
 echo "Installed development desktop entry: $TARGET"
 echo "Installed development icon: $ICON_TARGET"
+echo "Installed development symbolic icon: $SYMBOLIC_ICON_TARGET"
 echo "Development app identity: $DEV_APP_ID"
 if [[ "$SET_DEFAULT" -eq 1 ]]; then
     echo "Set Plasma Wayland InputMethod to: $TARGET"

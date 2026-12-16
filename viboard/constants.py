@@ -7,6 +7,10 @@ BASE_APP_ID = "io.github.matthew11.viboard"
 APP_ID = os.environ.get("VIBOARD_APP_ID", BASE_APP_ID)
 APP_ICON_NAME = BASE_APP_ID
 APP_ICON_FILE = f"{BASE_APP_ID}.svg"
+APP_TRAY_ICON_NAME = f"{BASE_APP_ID}-symbolic"
+APP_TRAY_ICON_FILE = f"{APP_TRAY_ICON_NAME}.svg"
+APP_HOMEPAGE_URL = "https://github.com/matthew11/viboard"
+APP_ISSUE_TRACKER_URL = "https://github.com/matthew11/viboard/issues"
 VERSION = "0.1.0"
 
 MENU_ICON_SHOW = "window-restore-symbolic"

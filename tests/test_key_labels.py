@@ -210,3 +210,79 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
 
     window.destroy()
     pump()
+
+
+def test_caps_lock_updates_key_labels_in_place(keyboard):
+    keyboard.layouts.altgr_map = {"Q": "\\"}
+    keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
+    keyboard.show_altgr_values = True
+    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.grid_ui.update_key_labels()
+
+    q_child = keyboard.grid_ui.key_buttons["Q"].get_child()
+    assert isinstance(q_child, Gtk.Overlay)
+    q_labels = {
+        label.get_text(): label
+        for label in q_child.get_children()
+        if isinstance(label, window_module.ShrinkableLabel)
+    }
+    w_child = keyboard.grid_ui.key_buttons["W"].get_child()
+    assert isinstance(w_child, window_module.ShrinkableLabel)
+
+    keyboard.input.set_caps_lock_active(True, update_system=False)
+
+    assert keyboard.grid_ui.key_buttons["Q"].get_child() is q_child
+    assert q_labels["q"].get_text() == "Q"
+    assert not q_labels["Q"].get_visible()
+    assert q_labels["\\"].get_visible()
+    assert keyboard.grid_ui.key_buttons["W"].get_child() is w_child
+    assert w_child.get_text() == "W"
+
+    keyboard.input.set_caps_lock_active(False, update_system=False)
+
+    assert keyboard.grid_ui.key_buttons["Q"].get_child() is q_child
+    assert q_labels["q"].get_text() == "q"
+    assert q_labels["Q"].get_visible()
+    assert w_child.get_text() == "w"
+
+
+def test_modifier_toggle_reuses_cached_key_labels(keyboard):
+    keyboard.layouts.altgr_map = {"Q": "\\"}
+    keyboard.show_altgr_values = True
+    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
+    keyboard.grid_ui.update_key_labels()
+
+    overlay = keyboard.grid_ui.key_buttons["Q"].get_child()
+    assert isinstance(overlay, Gtk.Overlay)
+
+    keyboard.input.set_modifier_state(
+        "Shift_L", window_module.MODIFIER_ONESHOT
+    )
+    simple = keyboard.grid_ui.key_buttons["Q"].get_child()
+    assert isinstance(simple, window_module.ShrinkableLabel)
+    assert simple.get_text() == "Q"
+
+    keyboard.input.set_modifier_state(
+        "Shift_L", window_module.MODIFIER_OFF
+    )
+    assert keyboard.grid_ui.key_buttons["Q"].get_child() is overlay
+    labels = {
+        label.get_text(): label
+        for label in overlay.get_children()
+        if isinstance(label, window_module.ShrinkableLabel)
+    }
+    assert labels["q"].get_text() == "q"
+    assert labels["\\"].get_visible()
+
+
+def test_sync_label_fit_cancels_a_pending_regular_fit(keyboard):
+    grid = keyboard.grid_ui
+    grid.schedule_fit_labels()
+    assert grid._fit_update_pending is True
+
+    grid.schedule_sync_label_fit()
+
+    assert grid._fit_update_pending is False
+    assert grid._fit_idle_source_id is None
+    assert grid._sync_label_fit_pending is True
+    grid._cancel_fit_sources()

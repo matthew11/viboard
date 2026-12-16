@@ -21,8 +21,6 @@ Options:
   --toggle        Toggle the {APP_DISPLAY_NAME} window show/hide status
   --enable-tray   Enable the system tray icon (failsafe)
   --help          Show this help message
-
-Bug reporting is not available yet: Viboard has no public issue tracker.
 """
 
 SCREENSAVER_NAME = "org.freedesktop.ScreenSaver"

@@ -6,6 +6,7 @@ scripts_install_dir = join_paths(viboard_data_dir, 'scripts')
 udev_data_dir = join_paths(viboard_data_dir, 'udev')
 applications_dir = join_paths(get_option('datadir'), 'applications')
 icons_dir = join_paths(get_option('datadir'), 'icons', 'hicolor', 'scalable', 'apps')
+metainfo_dir = join_paths(get_option('datadir'), 'metainfo')
 
 install_data(
   'viboard.py',
@@ -77,7 +78,20 @@ install_subdir(
 
 install_data(
   'io.github.matthew11.viboard.svg',
+  'io.github.matthew11.viboard-symbolic.svg',
   install_dir: icons_dir,
+)
+
+foreach size : ['16x16', '24x24', '32x32', '48x48', '64x64', '128x128', '256x256', '512x512']
+  install_data(
+    join_paths('icons', 'hicolor', size, 'apps', 'io.github.matthew11.viboard.png'),
+    install_dir: join_paths(get_option('datadir'), 'icons', 'hicolor', size, 'apps'),
+  )
+endforeach
+
+install_data(
+  'io.github.matthew11.viboard.metainfo.xml',
+  install_dir: metainfo_dir,
 )
 
 install_data(

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.matthew11.viboard</id>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Viboard</name>
+  <summary>A virtual keyboard for KDE Plasma Wayland</summary>
+
+  <developer id="io.github.matthew11">
+    <name>Viboard contributors</name>
+  </developer>
+
+  <description>
+    <p>
+      Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux,
+      focused on KDE Plasma with full Wayland integration.
+    </p>
+    <p>Features include:</p>
+    <ul>
+      <li>Customizable themes, opacity and per-mode appearance</li>
+      <li>Configurable header bar with layout, repeat, automatic visibility and opacity controls</li>
+      <li>Word suggestions and gesture typing with Hunspell dictionaries</li>
+      <li>Automatic XKB layout import and per-language layout packages</li>
+      <li>Docked panel mode, lock-screen overlay and focus-driven show/hide on KDE Plasma</li>
+      <li>Modifier gestures, character alternatives and configurable key repeat</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.matthew11.viboard.desktop</launchable>
+
+  <provides>
+    <binary>viboard</binary>
+  </provides>
+
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+
+  <keywords>
+    <keyword>keyboard</keyword>
+    <keyword>on-screen keyboard</keyword>
+    <keyword>virtual keyboard</keyword>
+    <keyword>Wayland</keyword>
+    <keyword>KDE Plasma</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/matthew11/viboard</url>
+  <url type="bugtracker">https://github.com/matthew11/viboard/issues</url>
+  <url type="vcs-browser">https://github.com/matthew11/viboard</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Floating keyboard with the Onboard theme</caption>
+      <image>https://raw.githubusercontent.com/matthew11/viboard/main/screenshots/viboard-main-onboard.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Themed floating keyboard and theme selector</caption>
+      <image>https://raw.githubusercontent.com/matthew11/viboard/main/screenshots/viboard-main-lavender.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Docked panel mode</caption>
+      <image>https://raw.githubusercontent.com/matthew11/viboard/main/screenshots/viboard-docked.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Header layout editor in Settings</caption>
+      <image>https://raw.githubusercontent.com/matthew11/viboard/main/screenshots/viboard-settings-header.png</image>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-03">
+      <description>
+        <p>Initial independent Viboard release.</p>
+      </description>
+    </release>
+  </releases>
+
+  <content_rating type="oars-1.1"/>
+</component>

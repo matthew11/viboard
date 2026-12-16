@@ -235,7 +235,7 @@ class StatusNotifierTrayIcon:
         return self._icon_pixmap
 
     def _build_icon_pixmap(self):
-        pixbuf = self.window.tray.get_app_icon_pixbuf()
+        pixbuf = self.window.tray.get_tray_icon_pixbuf()
         if pixbuf is None:
             return []
 
