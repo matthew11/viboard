@@ -123,9 +123,9 @@ def test_set_language_switches_engine_and_resets_state(keyboard):
 def test_set_language_uses_layout_metadata_codes(keyboard):
     service = install_fake_service(keyboard)
 
-    keyboard.suggestions_ui.set_language("hu")
+    keyboard.suggestions_ui.set_language("qq")
 
-    assert service.requested[-1][1] == ("hu", "hu_HU", "Hungarian")
+    assert service.requested[-1][1] == ("qq", "qq_QQ", "Example")
 
 
 def test_setting_the_same_language_again_keeps_the_current_word(keyboard):
@@ -171,9 +171,9 @@ def test_preload_depends_on_prediction_and_gesture(keyboard, monkeypatch):
 def test_layout_language_change_switches_the_dictionary(keyboard):
     service = install_fake_service(keyboard)
 
-    keyboard.layouts.apply_language("hu")
+    keyboard.layouts.apply_language("qq")
 
-    assert keyboard.suggestions_ui.suggestion_engine is service.engines["hu"]
+    assert keyboard.suggestions_ui.suggestion_engine is service.engines["qq"]
 
 
 def test_dictionary_service_ownership(make_keyboard):

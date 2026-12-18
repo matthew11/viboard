@@ -8,6 +8,7 @@ symbols to its own concrete event codes, so layouts do not depend on uinput.
 DEFAULT_KEY_MAP = {
     "Esc": "KEY_ESC",
     "Backspace": "KEY_BACKSPACE",
+    "BackspaceAlt": "KEY_BACKSPACE",
     "Tab": "KEY_TAB",
     "Enter": "KEY_ENTER",
     "Space": "KEY_SPACE",

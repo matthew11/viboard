@@ -13,6 +13,7 @@ from .gtk import Gdk, GLib
 from .keymaps import F_KEYS, merge_key_map
 from .layouts import (
     KeyAlternative,
+    build_effective_layout,
     discover_language_metadata,
     discover_layouts,
     get_default_layout_key,
@@ -22,6 +23,16 @@ from .layouts import (
 
 
 from .context import ControllerBase
+
+
+KEY_ALTERNATIVE_NAMES = frozenset(F_KEYS) | {
+    "Esc",
+    "Escape",
+    "Home",
+    "End",
+    "Del",
+    "Delete",
+}
 
 
 class LayoutController(ControllerBase):
@@ -39,6 +50,9 @@ class LayoutController(ControllerBase):
         self.layout_variant = "default"
         self.current_orientation = ORIENTATION_PORTRAIT
         self._active_layout_config = None
+        self._effective_layout = None
+        self._effective_layout_source = None
+        self._effective_layout_hidden = None
         self.current_layout_error = None
         self.layout_character_lookup = {}
         self.altgr_map = {}
@@ -225,6 +239,7 @@ class LayoutController(ControllerBase):
                 self.keyboard_layouts
             )
         self._active_layout_config = None
+        self.invalidate_effective_layout()
 
     def reload_layouts(self):
         """Reload discovered layouts and rebuild the active keyboard."""
@@ -411,6 +426,7 @@ class LayoutController(ControllerBase):
             try:
                 self._active_layout_config = load_keyboard_layout(metadata["path"])
             except (OSError, ValueError) as exc:
+                self._active_layout_config = None
                 self.current_layout_error = {
                     "path": metadata["path"],
                     "error": str(exc),
@@ -418,24 +434,38 @@ class LayoutController(ControllerBase):
                 return None
         return self._active_layout_config
 
-    def get_active_key_rows(self):
+    def invalidate_effective_layout(self):
+        self._effective_layout = None
+        self._effective_layout_source = None
+        self._effective_layout_hidden = None
+
+    def get_effective_layout(self):
         config = self.get_layout_config()
         if config is None:
+            self.invalidate_effective_layout()
+            return None
+        hidden = frozenset(self.hidden_row_ids)
+        if (
+            self._effective_layout is None
+            or self._effective_layout_source is not config
+            or self._effective_layout_hidden != hidden
+        ):
+            self._effective_layout = build_effective_layout(config, hidden)
+            self._effective_layout_source = config
+            self._effective_layout_hidden = hidden
+        return self._effective_layout
+
+    def get_active_key_rows(self):
+        effective = self.get_effective_layout()
+        if effective is None:
             return []
+        return [list(row) for row in effective.rows]
 
-        rows = config["rows"]
-        if not self.hidden_row_ids:
-            return rows
-
-        row_settings = config.get("row_settings") or ()
-        if len(row_settings) != len(rows):
-            return rows
-
-        return [
-            row
-            for row, setting in zip(rows, row_settings)
-            if setting.get("id") not in self.hidden_row_ids
-        ]
+    def get_active_key_shapes(self):
+        effective = self.get_effective_layout()
+        if effective is None:
+            return {}
+        return effective.key_shapes
 
     def get_active_row_settings(self):
         config = self.get_layout_config()
@@ -443,20 +473,10 @@ class LayoutController(ControllerBase):
 
     def get_visible_row_settings(self):
         """Return row settings aligned with the visible key rows."""
-        config = self.get_layout_config()
-        if config is None:
+        effective = self.get_effective_layout()
+        if effective is None:
             return ()
-
-        rows = config["rows"]
-        row_settings = config.get("row_settings") or ()
-        if len(row_settings) != len(rows):
-            return ()
-
-        return tuple(
-            setting
-            for setting in row_settings
-            if setting.get("id") not in self.hidden_row_ids
-        )
+        return tuple(effective.row_settings)
 
     def get_row_visibility_options(self):
         """Return the rows that the active layout allows hiding."""
@@ -499,6 +519,7 @@ class LayoutController(ControllerBase):
             if setting.get("hideable")
         }
         self.hidden_row_ids = persisted & valid
+        self.invalidate_effective_layout()
 
     def _set_row_state_hidden(self, row_id, hidden):
         language = self.host.language
@@ -569,6 +590,7 @@ class LayoutController(ControllerBase):
             self.hidden_row_ids.discard(row_id)
 
         if changed:
+            self.invalidate_effective_layout()
             self._set_row_state_hidden(row_id, hidden)
             self._refresh_after_row_visibility_change()
             self.host.settings_io.save_settings()
@@ -872,7 +894,8 @@ class LayoutController(ControllerBase):
         ]
 
         for group in (config or {}).get("alternative_include", ()):
-            if group == "accents":
+            if group in ("accents", "all_accents"):
+                include_visible = group == "all_accents"
                 base_keys = {}
                 for key_event in key_events:
                     label = labels.get(key_event, key_event)
@@ -882,7 +905,7 @@ class LayoutController(ControllerBase):
                 for label in (config or {}).get("key_map", {}):
                     if len(label) != 1 or not label.isalpha():
                         continue
-                    if label in visible_labels:
+                    if not include_visible and label in visible_labels:
                         continue
                     decomposed = unicodedata.normalize("NFD", label)
                     if len(decomposed) <= 1:
@@ -893,9 +916,19 @@ class LayoutController(ControllerBase):
                         add(key_event, label)
 
                 # Accented characters may live on hidden keys (the mini layout
-                # hides its number row and rarely used punctuation).
+                # hides its number row and rarely used punctuation) or, for
+                # all_accents, on visible key levels as well.
+                if include_visible:
+                    accent_sources = [
+                        key_event
+                        for key_event in all_events
+                        if key_event not in MODIFIER_KEYS
+                        and not key_event.isspace()
+                    ]
+                else:
+                    accent_sources = hidden_keys
                 hidden_accents = {}
-                for hidden_key in hidden_keys:
+                for hidden_key in accent_sources:
                     for attribute, mapping in (
                         ("label", labels),
                         ("shifted", shifted_map),
@@ -914,7 +947,10 @@ class LayoutController(ControllerBase):
                             continue
                         base = decomposed[0].upper()
                         key_event = base_keys.get(base)
-                        if key_event is None or value in visible_labels:
+                        if key_event is None or (
+                            not include_visible
+                            and value in visible_labels
+                        ):
                             continue
                         hidden_accents.setdefault(key_event, set()).add(
                             value.lower()
@@ -930,7 +966,10 @@ class LayoutController(ControllerBase):
                     if host not in visible:
                         continue
                     for hidden_key in hidden_list:
-                        found = False
+                        if hidden_key in visible:
+                            continue
+                        if labels.get(hidden_key) is None and len(hidden_key) == 1:
+                            add(host, hidden_key)
                         for _attribute, mapping in (
                             ("label", labels),
                             ("shifted", shifted_map),
@@ -940,9 +979,6 @@ class LayoutController(ControllerBase):
                             value = mapping.get(hidden_key)
                             if value:
                                 add(host, value)
-                                found = True
-                        if not found and len(hidden_key) == 1:
-                            add(host, hidden_key)
             elif group == "digit_shift":
                 for key_event in key_events:
                     label = labels.get(key_event, key_event)
@@ -1089,7 +1125,10 @@ class LayoutController(ControllerBase):
                     collected = []
                     seen = {host}
                     for hidden_key in hidden_list:
-                        if hidden_key not in F_KEYS or hidden_key in seen:
+                        if (
+                            hidden_key not in KEY_ALTERNATIVE_NAMES
+                            or hidden_key in seen
+                        ):
                             continue
                         seen.add(hidden_key)
                         collected.append(
@@ -1103,9 +1142,10 @@ class LayoutController(ControllerBase):
                         if host in visible:
                             alternatives[host] = collected
 
-        if self.hidden_row_ids:
-            rows = config["rows"]
-            settings = config.get("row_settings") or ()
+        effective = self.get_effective_layout()
+        if self.hidden_row_ids and effective is not None:
+            rows = effective.all_rows
+            settings = effective.all_row_settings
             if len(settings) == len(rows):
                 settings_by_id = {
                     setting["id"]: (index, setting)
@@ -1231,6 +1271,7 @@ class LayoutController(ControllerBase):
         normalized_layout = self.normalize_keyboard_layout(layout_key)
         self.keyboard_layout = normalized_layout
         self._active_layout_config = None
+        self.invalidate_effective_layout()
         metadata = self.keyboard_layouts[normalized_layout]
         self.host.language = metadata.get("language", normalized_layout)
         self.layout_variant = metadata.get("variant", "default")

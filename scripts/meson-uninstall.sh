@@ -86,30 +86,32 @@ remove_file "$DATADIR/metainfo/io.github.matthew11.viboard.metainfo.xml"
 remove_file "$VIBOARD_DATA_DIR/uinput.md"
 remove_file "$VIBOARD_DATA_DIR/LICENSE"
 remove_file "$VIBOARD_DATA_DIR/udev/70-viboard-uinput.rules"
-remove_file "$VIBOARD_PYTHON_DIR/__init__.py"
-remove_file "$VIBOARD_PYTHON_DIR/__main__.py"
-remove_file "$VIBOARD_PYTHON_DIR/app.py"
-remove_file "$VIBOARD_PYTHON_DIR/constants.py"
-remove_file "$VIBOARD_PYTHON_DIR/desktop.py"
-remove_file "$VIBOARD_PYTHON_DIR/desktop_kde.py"
-remove_file "$VIBOARD_PYTHON_DIR/desktop_gnome.py"
-remove_file "$VIBOARD_PYTHON_DIR/gesture.py"
-remove_file "$VIBOARD_PYTHON_DIR/gtk.py"
-remove_file "$VIBOARD_PYTHON_DIR/input_backends.py"
-remove_file "$VIBOARD_PYTHON_DIR/keymaps.py"
-remove_file "$VIBOARD_PYTHON_DIR/layouts.py"
-remove_file "$VIBOARD_PYTHON_DIR/plasma_overlay.py"
-remove_file "$VIBOARD_PYTHON_DIR/suggestions.py"
-remove_file "$VIBOARD_PYTHON_DIR/window.py"
 remove_file "$SCRIPTS_DIR/uninstall-kwin-rule.sh"
 remove_file "$SCRIPTS_DIR/meson-post-install.sh"
 remove_file "$SCRIPTS_DIR/setup-uinput.sh"
 
-# Remove the packaged language layouts (system data directory only).
-if [[ -d "$VIBOARD_PYTHON_DIR/languages" ]]; then
-  rm -rf "$VIBOARD_PYTHON_DIR/languages"
-  echo "removed: $VIBOARD_PYTHON_DIR/languages"
+remove_dir() {
+  local path="$1"
+  if [[ -d "$path" || -L "$path" ]]; then
+    rm -rf "$path"
+    echo "removed: $path"
+  fi
+}
+
+# Remove all installed Python modules from the dedicated package directory,
+# including modules added after this script was written.
+if [[ -d "$VIBOARD_PYTHON_DIR" ]]; then
+  for path in "$VIBOARD_PYTHON_DIR"/*.py; do
+    if [[ -e "$path" || -L "$path" ]]; then
+      rm -f "$path"
+      echo "removed: $path"
+    fi
+  done
+  remove_dir "$VIBOARD_PYTHON_DIR/__pycache__"
 fi
+
+# Remove the packaged language layouts (system data directory only).
+remove_dir "$VIBOARD_PYTHON_DIR/languages"
 
 # Prune empty directories we touched; ignore non-empty dirs.
 rmdir "$VIBOARD_PYTHON_DIR/layouts" 2>/dev/null || true

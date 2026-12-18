@@ -115,14 +115,6 @@ def click_modifier_option(keyboard, value):
     pump()
 
 
-def test_packaged_hungarian_layout_uses_a_regular_super_modifier(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
-
-    assert "Super_R" in keyboard.grid_ui.key_buttons
-    assert "Super_R" in keyboard.grid_ui.modifier_buttons
-    assert "Super_R_Press" not in keyboard.grid_ui.key_buttons
-
-
 def test_single_click_actions(keyboard):
     reset_modifier(keyboard)
     tap_modifier(keyboard)

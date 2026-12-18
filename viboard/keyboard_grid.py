@@ -561,7 +561,7 @@ class KeyboardGridController(ControllerBase):
         occupied = set()
         placements = []
         self._gap_placements = []
-        shapes_config = self.host.layouts.get_layout_config().get("key_shapes") or {}
+        shapes_config = self.host.layouts.get_active_key_shapes() or {}
         for row_index, keys in enumerate(self.host.layouts.get_active_key_rows()):
             col = 0
             for key_event in keys:
@@ -604,6 +604,8 @@ class KeyboardGridController(ControllerBase):
                     rect_width,
                     rect_height,
                 ) in enumerate(rects):
+                    last_row = rect_row + rect_height - 1
+                    last_col = rect_col + rect_width - 1
                     joins = {
                         "top": any(
                             (rect_row - 1, column) in cells
@@ -621,6 +623,22 @@ class KeyboardGridController(ControllerBase):
                             (row, rect_col + rect_width) in cells
                             for row in range(rect_row, rect_row + rect_height)
                         ),
+                        "top-left": (
+                            (rect_row - 1, rect_col) in cells
+                            or (rect_row, rect_col - 1) in cells
+                        ),
+                        "top-right": (
+                            (rect_row - 1, last_col) in cells
+                            or (rect_row, last_col + 1) in cells
+                        ),
+                        "bottom-left": (
+                            (last_row + 1, rect_col) in cells
+                            or (last_row, rect_col - 1) in cells
+                        ),
+                        "bottom-right": (
+                            (last_row + 1, last_col) in cells
+                            or (last_row, last_col + 1) in cells
+                        ),
                     }
                     placements.append(
                         {
@@ -634,6 +652,17 @@ class KeyboardGridController(ControllerBase):
                         }
                     )
                 col += max(dx + part_width for dx, _dy, part_width, _height in shapes)
+        if self._gap_placements and occupied:
+            self._gap_placements = [
+                gap
+                for gap in self._gap_placements
+                if not any(
+                    (gap["row"], column) in occupied
+                    for column in range(
+                        gap["col"], gap["col"] + gap["width"]
+                    )
+                )
+            ]
         return placements
 
     def create_keys(self, grid):

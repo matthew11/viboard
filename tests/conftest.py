@@ -14,7 +14,7 @@ import sys
 
 import pytest
 
-from helpers import pump
+from helpers import pump, write_test_language_package
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
@@ -113,6 +113,7 @@ def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     config_dir = home / ".config" / "viboard"
     config_dir.mkdir(parents=True)
+    write_test_language_package(config_dir)
     monkeypatch.setenv("HOME", str(home))
     return config_dir
 

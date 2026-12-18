@@ -17,7 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
-MAIN_WIDTH = 30
+MAIN_WIDTH = 31
+MINI_WIDTH = 26
 FULL_WIDTH = 37
 FULL_NUMPAD_WIDTH = 46
 
@@ -51,6 +52,13 @@ class Template:
     # Optional per-row presentation settings (for example the gap below the
     # function row).  Row numbers are zero-based, as in the layout schema.
     row_settings: dict[int, dict] = field(default_factory=dict)
+    # Optional shape overrides: key id -> ((dx, dy, width, height), ...).
+    # Offsets are relative to the placement's top-left cell and may be
+    # negative (for example the top part of an L-shaped Enter extending
+    # into the row above).
+    shapes: dict[str, tuple[tuple[int, int, int, int], ...]] = field(
+        default_factory=dict
+    )
 
 
 MAIN_ROW_LABELS = (
@@ -93,7 +101,13 @@ def _main_placements(
         _add(placements, key, row_offset, 2 + index * 2, 2)
     _add(placements, "-", row_offset, 22, 2)
     _add(placements, "=", row_offset, 24, 2)
-    _add(placements, "Backspace", row_offset, 26, 4)
+    _add(
+        placements,
+        "Backspace",
+        row_offset,
+        26,
+        4 if nav_arrows else 5,
+    )
 
     # Tab row.
     _add(placements, "Tab", row_offset + 1, 0, 3)
@@ -101,7 +115,13 @@ def _main_placements(
         _add(placements, key, row_offset + 1, 3 + index * 2, 2)
     _add(placements, "[", row_offset + 1, 23, 2)
     _add(placements, "]", row_offset + 1, 25, 2)
-    _add(placements, "\\", row_offset + 1, 27, 3)
+    _add(
+        placements,
+        "\\",
+        row_offset + 1,
+        27,
+        3 if nav_arrows else 2,
+    )
 
     # Home row.
     _add(placements, "CapsLock", row_offset + 2, 0, 4)
@@ -109,21 +129,27 @@ def _main_placements(
         _add(placements, key, row_offset + 2, 4 + index * 2, 2)
     _add(placements, ";", row_offset + 2, 22, 2)
     _add(placements, "'", row_offset + 2, 24, 2)
-    _add(placements, "Enter", row_offset + 2, 26, 4)
+    _add(
+        placements,
+        "Enter",
+        row_offset + 2,
+        26,
+        4 if nav_arrows else 5,
+    )
 
     # Bottom letter row.  The ISO extra key is optional: on layouts without a
-    # useful symbol there the wider Shift key keeps the row aligned.
+    # useful symbol there the wider Shift key keeps the row aligned.  The
+    # compact row widens the left Shift by one unit and the right cluster
+    # moves with it.
     if include_lsgt:
-        _add(placements, "Shift_L", row_offset + 3, 0, 3)
-        _add(placements, "LSGT", row_offset + 3, 3, 2)
-        letter_start = 5
-        shift_r_col = 25
-        shift_r_width = 5 if wide_bottom else 3
+        shift_left_width = 3
+        _add(placements, "Shift_L", row_offset + 3, 0, shift_left_width)
+        _add(placements, "LSGT", row_offset + 3, shift_left_width, 2)
+        letter_start = shift_left_width + 2
     else:
-        _add(placements, "Shift_L", row_offset + 3, 0, 4)
-        letter_start = 4
-        shift_r_col = 24
-        shift_r_width = 6 if wide_bottom else 4
+        shift_left_width = 4 if nav_arrows else 5
+        _add(placements, "Shift_L", row_offset + 3, 0, shift_left_width)
+        letter_start = shift_left_width
 
     for index, key in enumerate(BOTTOM_LETTERS):
         _add(placements, key, row_offset + 3, letter_start + index * 2, 2)
@@ -131,9 +157,18 @@ def _main_placements(
     _add(placements, ",", row_offset + 3, punctuation_start, 2)
     _add(placements, ".", row_offset + 3, punctuation_start + 2, 2)
     _add(placements, "/", row_offset + 3, punctuation_start + 4, 2)
-    _add(placements, "Shift_R", row_offset + 3, shift_r_col, shift_r_width)
-    up_col = 33 if nav_arrows else 28
-    _add(placements, "↑", row_offset + 3, up_col, 2)
+    if nav_arrows:
+        shift_r_col = 25 if include_lsgt else 24
+        if wide_bottom:
+            shift_r_width = 5 if include_lsgt else 6
+        else:
+            shift_r_width = 3 if include_lsgt else 4
+        _add(placements, "Shift_R", row_offset + 3, shift_r_col, shift_r_width)
+        _add(placements, "↑", row_offset + 3, 33, 2)
+    else:
+        _add(placements, "PageUp", row_offset + 3, 25, 2)
+        _add(placements, "↑", row_offset + 3, 27, 2)
+        _add(placements, "PageDown", row_offset + 3, 29, 2)
 
     # Bottom modifier row.
     if wide_bottom:
@@ -148,10 +183,10 @@ def _main_placements(
         _add(placements, "Ctrl_L", row_offset + 4, 0, 2)
         _add(placements, "Super_L", row_offset + 4, 2, 2)
         _add(placements, "Alt_L", row_offset + 4, 4, 2)
-        _add(placements, "Space", row_offset + 4, 6, 12)
-        _add(placements, "Alt_R", row_offset + 4, 18, 2)
-        _add(placements, "Super_R", row_offset + 4, 20, 2)
-        _add(placements, "Ctrl_R", row_offset + 4, 22, 2)
+        _add(placements, "Space", row_offset + 4, 6, 13)
+        _add(placements, "Alt_R", row_offset + 4, 19, 2)
+        _add(placements, "Super_R", row_offset + 4, 21, 2)
+        _add(placements, "Ctrl_R", row_offset + 4, 23, 2)
     if nav_arrows:
         # Align the cursor keys under the navigation cluster: Left under
         # Delete, Down under End and Right under PageDown.  Up is on the row
@@ -160,9 +195,9 @@ def _main_placements(
         _add(placements, "↓", row_offset + 4, 33, 2)
         _add(placements, "→", row_offset + 4, 35, 2)
     else:
-        _add(placements, "←", row_offset + 4, 24, 2)
-        _add(placements, "↓", row_offset + 4, 26, 2)
-        _add(placements, "→", row_offset + 4, 28, 2)
+        _add(placements, "←", row_offset + 4, 25, 2)
+        _add(placements, "↓", row_offset + 4, 27, 2)
+        _add(placements, "→", row_offset + 4, 29, 2)
 
     return placements
 
@@ -178,6 +213,18 @@ def compact_template(include_lsgt=True):
         rows=5,
         width=MAIN_WIDTH,
         placements=tuple(_main_placements(include_lsgt=include_lsgt)),
+        shapes={
+            "Enter": (
+                (
+                    3,
+                    -1,
+                    2,
+                    1,
+                    {"row": "number_row", "hidden": False},
+                ),
+                (0, 0, 5, 1),
+            ),
+        },
         row_settings={
             0: {
                 "id": "number_row",
@@ -256,7 +303,14 @@ def full_template(include_lsgt=True, include_numpad=False):
         rows=6,
         width=FULL_NUMPAD_WIDTH if include_numpad else FULL_WIDTH,
         placements=tuple(placements),
-        row_settings={0: {"gap_bottom": 50}},
+        row_settings={
+            0: {
+                "id": "function_row",
+                "label": "Function row",
+                "hideable": True,
+                "gap_bottom": 50,
+            },
+        },
     )
 
 
@@ -279,6 +333,8 @@ MINI_HIDDEN = (
     "0",
     "-",
     "=",
+    ",",
+    "/",
     "[",
     "]",
     ";",
@@ -298,9 +354,7 @@ MINI_HIDDEN_ALTERNATIVES = {
     "I": ("8",),
     "O": ("9",),
     "P": ("0",),
-    ",": (";", "'"),
-    ".": ("-", "=", "`"),
-    "/": ("[", "]", "\\", "LSGT"),
+    ".": (",", ";", "'", "/", "[", "]", "\\", "LSGT", "-", "=", "`"),
 }
 
 
@@ -313,46 +367,44 @@ def mini_template(include_lsgt=False):
     """
     placements = []
 
-    # Row 0: Tab + letters + wide Backspace.
-    _add(placements, "Tab", 0, 0, 3)
+    # Row 0: Tab + letters + Backspace.
+    _add(placements, "Tab", 0, 0, 2)
     for index, key in enumerate(TAB_LETTERS):
-        _add(placements, key, 0, 3 + index * 2, 2)
-    _add(placements, "Backspace", 0, 23, 7)
+        _add(placements, key, 0, 2 + index * 2, 2)
+    _add(placements, "Backspace", 0, 22, 4)
 
-    # Row 1: Caps + letters + wide Enter.  The apostrophe key is hidden:
-    # on layouts such as Hungarian it carries an accented letter, and the
-    # mini keeps base letters visible with accents on long-press instead.
-    _add(placements, "CapsLock", 1, 0, 4)
+    # Row 1: Caps + letters + Enter.  The apostrophe key is hidden: on
+    # layouts such as Hungarian it carries an accented letter, and the mini
+    # keeps base letters visible with accents on long-press instead.
+    _add(placements, "CapsLock", 1, 0, 3)
     for index, key in enumerate(HOME_LETTERS):
-        _add(placements, key, 1, 4 + index * 2, 2)
-    _add(placements, "Enter", 1, 22, 8)
+        _add(placements, key, 1, 3 + index * 2, 2)
+    _add(placements, "Enter", 1, 21, 5)
 
-    # Row 2: Shift + letters + punctuation + Shift + arrow.
+    # Row 2: Shift + letters + a single punctuation key (primary ".") and the
+    # PageUp / Up / PageDown cluster.  Up sits above Down.
     _add(placements, "Shift_L", 2, 0, 4)
     for index, key in enumerate(BOTTOM_LETTERS):
         _add(placements, key, 2, 4 + index * 2, 2)
-    _add(placements, ",", 2, 18, 2)
-    _add(placements, ".", 2, 20, 2)
-    _add(placements, "/", 2, 22, 2)
-    _add(placements, "Shift_R", 2, 24, 4)
-    _add(placements, "↑", 2, 28, 2)
+    _add(placements, ".", 2, 18, 2)
+    _add(placements, "PageUp", 2, 20, 2)
+    _add(placements, "↑", 2, 22, 2)
+    _add(placements, "PageDown", 2, 24, 2)
 
-    # Row 3: modifiers, space and arrows.
+    # Row 3: modifiers, space and the arrow cluster.
     _add(placements, "Ctrl_L", 3, 0, 2)
     _add(placements, "Super_L", 3, 2, 2)
     _add(placements, "Alt_L", 3, 4, 2)
     _add(placements, "Space", 3, 6, 12)
     _add(placements, "Alt_R", 3, 18, 2)
-    _add(placements, "Super_R", 3, 20, 2)
-    _add(placements, "Ctrl_R", 3, 22, 2)
-    _add(placements, "←", 3, 24, 2)
-    _add(placements, "↓", 3, 26, 2)
-    _add(placements, "→", 3, 28, 2)
+    _add(placements, "←", 3, 20, 2)
+    _add(placements, "↓", 3, 22, 2)
+    _add(placements, "→", 3, 24, 2)
 
     return Template(
         name="mini",
         rows=4,
-        width=MAIN_WIDTH,
+        width=MINI_WIDTH,
         placements=tuple(placements),
         hidden=MINI_HIDDEN,
         hidden_alternatives=dict(MINI_HIDDEN_ALTERNATIVES),
@@ -405,9 +457,50 @@ def validate_template(template):
                     )
                 occupied.add((row, col))
 
+    by_key = {placement.key: placement for placement in template.placements}
     hidden = set(template.hidden)
     if hidden & seen:
         raise ValueError("hidden keys must not be rendered")
+    for key, parts in template.shapes.items():
+        if key not in by_key:
+            raise ValueError(f"shape points to unknown key: {key}")
+        if not isinstance(parts, (list, tuple)) or not parts:
+            raise ValueError(f"shape for {key} must be a non-empty list")
+        anchor = by_key[key]
+        for part in parts:
+            if not isinstance(part, (list, tuple)) or len(part) not in (4, 5):
+                raise ValueError(
+                    f"shape part for {key} must have dx, dy, width, height"
+                )
+            dx, dy, part_width, part_height = part[:4]
+            if len(part) == 5 and not isinstance(part[4], dict):
+                raise ValueError(
+                    f"shape part condition for {key} must be an object"
+                )
+            if (
+                not isinstance(dx, int)
+                or isinstance(dx, bool)
+                or not isinstance(dy, int)
+                or isinstance(dy, bool)
+                or not isinstance(part_width, int)
+                or isinstance(part_width, bool)
+                or part_width < 1
+                or not isinstance(part_height, int)
+                or isinstance(part_height, bool)
+                or part_height < 1
+            ):
+                raise ValueError(
+                    f"shape part for {key} must use integer offsets and positive sizes"
+                )
+            for row in range(anchor.row + dy, anchor.row + dy + part_height):
+                for col in range(anchor.col + dx, anchor.col + dx + part_width):
+                    if not (
+                        0 <= row < template.rows
+                        and 0 <= col < template.width
+                    ):
+                        raise ValueError(
+                            f"shape part for {key} is outside the grid"
+                        )
     for visible, keys in template.hidden_alternatives.items():
         if visible not in seen:
             raise ValueError(
@@ -447,6 +540,19 @@ def render_template(template):
     by_row = {row: [] for row in range(template.rows)}
     for placement in template.placements:
         by_row[placement.row].append(placement)
+    shape_cells = set()
+    for placement in template.placements:
+        for part in template.shapes.get(placement.key, ()):
+            dx, dy, part_width, part_height = part[:4]
+            for row in range(
+                placement.row + dy,
+                placement.row + dy + part_height,
+            ):
+                for col in range(
+                    placement.col + dx,
+                    placement.col + dx + part_width,
+                ):
+                    shape_cells.add((row, col))
 
     rows = []
     for row_index in range(template.rows):
@@ -463,7 +569,13 @@ def render_template(template):
             row.append(placement.key)
             col += placement.width
         if col < template.width:
-            row.extend([" "] * (template.width - col))
+            padding = template.width - col
+            while (
+                padding > 0
+                and (row_index, col + padding - 1) in shape_cells
+            ):
+                padding -= 1
+            row.extend([" "] * padding)
         rows.append(row)
 
     geometry = {

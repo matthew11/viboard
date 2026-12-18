@@ -15,15 +15,27 @@ sudo apt-mark manual python3-uinput
 
 Then restart viboard.
 
-If `viboard.py` fails with:
+If viboard starts with a non-dismissible warning bar such as:
 
 ```text
-OSError: [Errno 19] Failed to open the uinput device: No such device
+Key output is disabled: Cannot open /dev/uinput ([Errno 19] No such device)
 ```
 
-it usually means the Linux `uinput` kernel module is not loaded, or the current user cannot access `/dev/uinput`.
+or `Key output is disabled: Cannot open /dev/uinput ([Errno 13] Permission denied)`, it usually means the Linux `uinput` kernel module is not loaded, or the current user cannot access `/dev/uinput`. The same reason is printed to the terminal as `Warning: Cannot open /dev/uinput (...)`.
+
+If an unexpected error occurs during backend initialization, the warning bar instead says `Key output is disabled: Could not initialize uinput backend (...)`.
 
 ## Fixes
+
+From a source checkout you can also run the setup helper as root to load the
+module, install the udev rule for system installs and verify `/dev/uinput`
+access:
+
+```bash
+sudo bash scripts/setup-uinput.sh
+```
+
+Otherwise, follow these steps:
 
 1. Check whether the module is loaded:
 

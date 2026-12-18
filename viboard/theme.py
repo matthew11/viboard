@@ -1032,34 +1032,52 @@ class ThemeController(ControllerBase):
             }}
         """
 
-        css += """
-            #viboard-main #grid button.join-top {
+        grid_margin_px = (
+            1 if self.host.style_variant == "onboard" else 2
+        )
+        css += f"""
+            #viboard-main #grid button.join-top,
+            #viboard-main #grid button.join-bottom,
+            #viboard-main #grid button.join-left,
+            #viboard-main #grid button.join-right {{
+                background-image: none;
+                box-shadow: none;
+            }}
+
+            #viboard-main #grid button.join-top {{
                 border-top-width: 0px;
-                margin-top: 0px;
-                border-top-left-radius: 0px;
-                border-top-right-radius: 0px;
-            }
+            }}
 
-            #viboard-main #grid button.join-bottom {
+            #viboard-main #grid button.join-bottom {{
                 border-bottom-width: 0px;
-                margin-bottom: 0px;
-                border-bottom-left-radius: 0px;
-                border-bottom-right-radius: 0px;
-            }
+                margin-bottom: -{grid_margin_px}px;
+            }}
 
-            #viboard-main #grid button.join-left {
+            #viboard-main #grid button.join-left {{
                 border-left-width: 0px;
                 margin-left: 0px;
-                border-top-left-radius: 0px;
-                border-bottom-left-radius: 0px;
-            }
+            }}
 
-            #viboard-main #grid button.join-right {
+            #viboard-main #grid button.join-right {{
                 border-right-width: 0px;
                 margin-right: 0px;
+            }}
+
+            #viboard-main #grid button.join-top-left {{
+                border-top-left-radius: 0px;
+            }}
+
+            #viboard-main #grid button.join-top-right {{
                 border-top-right-radius: 0px;
+            }}
+
+            #viboard-main #grid button.join-bottom-left {{
+                border-bottom-left-radius: 0px;
+            }}
+
+            #viboard-main #grid button.join-bottom-right {{
                 border-bottom-right-radius: 0px;
-            }
+            }}
 
         """
 

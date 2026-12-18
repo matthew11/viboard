@@ -133,7 +133,7 @@ def test_apply_row_gaps_is_idempotent(keyboard, monkeypatch):
 
 
 def test_rapid_resize_keeps_row_heights_consistent(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
     install_gaps(
         keyboard,

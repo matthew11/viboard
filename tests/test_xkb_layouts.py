@@ -66,6 +66,13 @@ def test_generate_layouts_returns_requested_styles():
     assert len(mini["rows"]) == 4
     assert "F1" in full["rows"][0]
     assert "F1" in full_numpad["rows"][0]
+    assert "Shift_R" in full["keys"]
+    assert "Shift_R" not in compact["keys"]
+    assert "Shift_R" not in mini["keys"]
+    assert "PageUp" in compact["keys"]
+    assert "PageDown" in compact["keys"]
+    assert "PageUp" in mini["keys"]
+    assert "PageDown" in mini["keys"]
     assert "KP_Plus" not in full["keys"]
     assert "KP_Plus" in full_numpad["keys"]
     assert full["keys"]["\\"]["width"] == 3
@@ -80,11 +87,19 @@ def test_generate_layouts_returns_requested_styles():
     assert "1" not in {key for row in mini["rows"] for key in row}
     assert mini["hidden_alternatives"]["Q"] == ["1", "F1"]
     assert mini["hidden_alternatives"]["P"] == ["0", "F10"]
-    assert mini["hidden_alternatives"]["Tab"] == ["F11"]
-    assert mini["hidden_alternatives"]["Backspace"] == ["F12"]
+    assert mini["hidden_alternatives"]["Tab"] == ["Esc", "F11"]
+    assert mini["hidden_alternatives"]["Backspace"] == ["F12", "Del"]
+    assert compact["hidden_alternatives"]["Backspace"] == ["Del"]
+    assert compact["hidden_alternatives"]["BackspaceAlt"] == ["\\", "Del"]
+    assert compact["hidden_alternatives"]["Tab"] == ["Esc"]
+    assert compact["hidden_alternatives"]["PageUp"] == ["Home"]
+    assert compact["hidden_alternatives"]["PageDown"] == ["End"]
+    assert mini["hidden_alternatives"]["PageUp"] == ["Home"]
+    assert mini["hidden_alternatives"]["PageDown"] == ["End"]
     assert "F12" not in mini["keys"]
-    assert mini["alternative_include"] == ["accents", "hidden"]
+    assert mini["alternative_include"] == ["all_accents", "hidden"]
     assert compact["alternative_include"] == [
+        "all_accents",
         "altgr",
         "altgr_shift",
         "rare_letters",
@@ -93,8 +108,16 @@ def test_generate_layouts_returns_requested_styles():
     assert "alternative_include" not in full
     assert "alternative_include" not in full_numpad
     assert "alternatives" not in mini["keys"]["Q"]
-    assert full["row_settings"] == {"0": {"gap_bottom": 50}}
-    assert full_numpad["row_settings"] == {"0": {"gap_bottom": 50}}
+    expected_full_row_settings = {
+        "0": {
+            "id": "function_row",
+            "label": "Function row",
+            "hideable": True,
+            "gap_bottom": 50,
+        }
+    }
+    assert full["row_settings"] == expected_full_row_settings
+    assert full_numpad["row_settings"] == expected_full_row_settings
     assert compact["row_settings"] == {
         "0": {
             "id": "number_row",
@@ -115,6 +138,19 @@ def test_generate_layouts_returns_requested_styles():
     assert full["keys"]["`"]["width"] == 2
     assert full["keys"]["Backspace"]["width"] == 4
     assert "width" not in full["keys"]["LSGT"]
+    assert "width" not in compact["keys"]["Ctrl_L"]
+    assert compact["keys"]["Space"]["width"] == 13
+    assert compact["keys"]["BackspaceAlt"]["width"] == 4
+    assert compact["keys"]["Enter"]["shape"] == [
+        {
+            "dx": 3,
+            "dy": -1,
+            "width": 2,
+            "height": 1,
+            "visible_when": {"row": "number_row", "hidden": False},
+        },
+        {"dx": 0, "dy": 0, "width": 5, "height": 1},
+    ]
 
 
 def test_generated_layouts_omit_default_labels_and_empty_keys():
@@ -133,20 +169,60 @@ def test_generated_layouts_omit_default_labels_and_empty_keys():
     assert "F12" not in generated["mini"]["keys"]
 
 
+def test_generated_compact_swaps_backslash_for_backspace_when_number_row_is_hidden():
+    _require_xkb()
+    compact = xkb_layouts.generate_layouts(
+        "cs", "cz", styles=("compact",)
+    )["compact"]
+    assert compact["rows"][1][-2:] == ["\\", "BackspaceAlt"]
+    assert compact["keys"]["\\"]["visible_when"] == {
+        "row": "number_row",
+        "hidden": False,
+    }
+    assert compact["keys"]["BackspaceAlt"] == {
+        "label": "⭠",
+        "width": 4,
+        "visible_when": {"row": "number_row", "hidden": True},
+    }
+    assert compact["hidden_alternatives"]["BackspaceAlt"] == ["\\", "Del"]
+    full = xkb_layouts.generate_layouts(
+        "cs", "cz", styles=("full",)
+    )["full"]
+    assert "BackspaceAlt" not in full["keys"]
+    assert "visible_when" not in full["keys"]["\\"]
+
+
 def test_mini_declares_hidden_alternatives_and_accent_groups():
     _require_xkb()
     mini = xkb_layouts.generate_layouts(
         "hu", "hu", styles=("mini",)
     )["mini"]
-    assert mini["alternative_include"] == ["accents", "hidden"]
+    assert mini["alternative_include"] == ["all_accents", "hidden"]
     assert mini["hidden_alternatives"]["Q"] == ["1", "F1"]
     assert mini["hidden_alternatives"]["P"] == ["`", "F10"]
-    assert mini["hidden_alternatives"]["Tab"] == ["F11"]
-    assert mini["hidden_alternatives"]["Backspace"] == ["F12"]
-    assert mini["hidden_alternatives"][","] == [";", "'"]
+    assert mini["hidden_alternatives"]["Tab"] == ["Esc", "F11"]
+    assert mini["hidden_alternatives"]["Backspace"] == ["F12", "Del"]
+    assert mini["hidden_alternatives"]["."] == [
+        ",",
+        ";",
+        "'",
+        "/",
+        "[",
+        "]",
+        "\\",
+        "LSGT",
+        "-",
+        "=",
+        "`",
+    ]
+    assert "," not in mini["hidden_alternatives"]
+    assert "/" not in mini["hidden_alternatives"]
     assert "'" in mini["keys"]
     visible = {key for row in mini["rows"] for key in row}
     assert "'" not in visible
+    assert "," not in visible
+    assert "/" not in visible
+    assert "." in visible
 
 
 def test_layout_json_keeps_one_row_per_line():
@@ -267,6 +343,14 @@ def test_full_geometry_is_shared_across_languages():
         )[0]
         for style in ("full", "full-numpad")
     }
+    expected_row_settings = {
+        "0": {
+            "id": "function_row",
+            "label": "Function row",
+            "hideable": True,
+            "gap_bottom": 50,
+        }
+    }
     for language, layout in (("de", "de"), ("cs", "cz"), ("fr", "fr")):
         generated = xkb_layouts.generate_layouts(
             language,
@@ -276,7 +360,7 @@ def test_full_geometry_is_shared_across_languages():
         for style in ("full", "full-numpad"):
             data = generated[style]
             assert data["rows"] == expected_rows[style]
-            assert data["row_settings"] == {"0": {"gap_bottom": 50}}
+            assert data["row_settings"] == expected_row_settings
             assert data["keys"]["Ctrl_L"]["width"] == 3
             assert data["keys"]["Shift_R"]["width"] == 5
             assert data["keys"]["PrintScreen"]["label"] == "PrtSc"

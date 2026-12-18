@@ -77,11 +77,13 @@ def test_gtk_menu_layout_submenu_is_language_filtered(keyboard):
     )
     submenu_labels = gtk_menu_labels(layout_item.get_submenu())
     assert "English (US)" in submenu_labels
-    assert "Hungarian" not in submenu_labels
+    assert "Example Compact" not in submenu_labels
 
-    keyboard.layouts.apply_language("hu")
+    keyboard.layouts.apply_language("qq")
     keyboard.layouts.refresh_header_layout_selector()
-    assert "Hungarian" in gtk_menu_labels(layout_item.get_submenu())
+    labels = gtk_menu_labels(layout_item.get_submenu())
+    assert "Example Compact" in labels
+    assert "Example Full" in labels
 
 
 def test_native_menu_rows(keyboard):
@@ -119,7 +121,7 @@ def test_tray_toggle_icon_follows_visibility(keyboard, monkeypatch):
 
 def test_get_layout_honours_parent_id(keyboard):
     notifier = make_notifier(keyboard)
-    keyboard.layouts.apply_language("hu")
+    keyboard.layouts.apply_language("qq")
 
     root = notifier.get_menu_layout(0)
     assert root[0] == 0
@@ -273,7 +275,7 @@ def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):
 
 def test_layout_event_switches_layout(keyboard):
     notifier = make_notifier(keyboard)
-    keyboard.language = "hu"
+    keyboard.layouts.apply_language("qq")
     keyboard.layouts.current_orientation = keyboard.layouts.get_screen_orientation()
     choices = keyboard.tray.get_tray_layout_choices()
     target_index = next(

@@ -74,7 +74,7 @@ def release(keyboard, widget, key_event, x=5, y=5):
 
 
 def test_tap_with_gesture_typing_emits_the_key(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     install_gesture_controller(keyboard)
@@ -89,7 +89,7 @@ def test_tap_with_gesture_typing_emits_the_key(keyboard):
 
 
 def test_number_key_still_emits_with_gesture_typing(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     install_gesture_controller(keyboard)
@@ -102,7 +102,7 @@ def test_number_key_still_emits_with_gesture_typing(keyboard):
 
 
 def test_long_press_opens_alternatives_with_gesture_typing(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     install_gesture_controller(keyboard)
@@ -125,7 +125,7 @@ def test_long_press_opens_alternatives_with_gesture_typing(keyboard, monkeypatch
 
 
 def test_gesture_commit_emits_suggested_word(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     controller = install_gesture_controller(keyboard)
@@ -148,7 +148,7 @@ def test_gesture_commit_emits_suggested_word(keyboard):
 
 
 def test_replace_committed_word_rewrites_the_suggestion(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     controller = install_gesture_controller(keyboard)

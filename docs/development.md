@@ -1,0 +1,63 @@
+# Development
+
+This page collects development-related notes. See also [GESTURE_TYPING.md](../GESTURE_TYPING.md) and the [script documentation](../scripts/README.md).
+
+## What's new since the vboard fork
+
+Viboard started as a fork of vboard and has since grown its own feature set and architecture. The larger additions include:
+
+- **New identity:** Viboard uses its own application ID (`io.github.matthew11.viboard`), separate configuration directory (`~/.config/viboard`), JSON-based settings format, new application icon and a monochrome symbolic tray icon.
+- **Language packages and layouts:** layouts are organized into per-language packages with portrait and landscape defaults, symbolic `key_map` definitions, configurable row metadata with hideable rows and key takeover, and a layout lock that ignores screen rotation.
+- **Arbitrary uinput keys:** any key supported by the Linux `uinput` backend can be placed on the keyboard through a layout file using symbolic evdev names in `key_map` (for example `KEY_F13`, media keys or `BTN_*` buttons). The original vboard only supported a fixed, hardcoded set of keys.
+- **Automatic XKB layouts:** languages without a packaged layout can be imported from the system XKB configuration, with Compact, Full, Full + Numpad and Mini variants generated from Settings.
+- **Typing and modifiers:** configurable key-repeat interval and hold priority, a long-press character alternatives popup, configurable single-click/double-click/long-press modifier gestures with a pinned options panel, and Alt Gr/shifted secondary key hints.
+- **KDE Plasma integration:** dockable panel mode with top/bottom placement, workspace reservation, drag resizing and monitor policies; lock-screen overlay above the Plasma lock screen; automatic show/hide driven by KWin text-input focus; `zwp_input_panel_v1` support for Plasma's On-Screen Keyboard applet; KWin window-rule management and a development launcher.
+- **Configurable header and appearance:** separate floating and docked appearance settings; an editable header bar with reorderable widgets on both sides, custom key buttons with alternatives, separators, spacers, opacity-slider options, a theme selector and a configurable title with Pango markup; controls to hide the header, title or close button.
+- **Per-language suggestions:** Hunspell dictionaries are loaded per language, keeping the previous language's word list in memory for instant switching.
+- **Internal cleanup:** the monolithic window code was split into focused controllers, startup was optimized, settings were unified, and a pytest suite with GUI tests and Meson integration was added.
+
+## Development desktop entry
+
+To register the source tree as a development build, run:
+
+```bash
+bash scripts/install-dev-desktop.sh
+```
+
+This compiles a small launcher that ignores KWin's restricted `WAYLAND_SOCKET`, reconnects to the normal display, and runs `viboard.py` directly from the checkout. It installs a separate **Viboard (Development)** desktop entry and a matching `viboard-dev` KWin rule, then optionally selects that entry as the Plasma Wayland input method.
+
+The development entry has its own desktop ID and Wayland application ID, so it can coexist with a normal installation and is not overwritten by `meson install`. Select either **Viboard** or **Viboard (Development)** in **System Settings → Virtual Keyboard**.
+
+Use `--no-set-default` to install the entry without changing the input method, or `--uninstall` to remove the development entry, launcher, icon, and KWin rule.
+
+Requires a C compiler and the Python development headers (`python3-dev` on Debian/Ubuntu). Re-run the script after moving the checkout or upgrading Python. Set `VIBOARD_DEV_CC` or `VIBOARD_DEV_PYTHON_CONFIG` to override the compiler or the `python3-config` executable.
+
+## Testing
+
+The test suite lives in `tests/` and uses [pytest](https://pytest.org). Run it from the source checkout:
+
+```bash
+python3 -m pytest
+```
+
+The GUI tests build a real `VirtualKeyboard` in an isolated `$HOME` and stub out hardware integration (uinput, the tray icon, system language detection), so no root privileges are needed. A display is required for those tests; they are skipped automatically when none is available.
+
+Tests that build a real GTK window are marked `gui` automatically. For a fast feedback loop, run only the unit/controller tests:
+
+```bash
+python3 -m pytest -m "not gui"
+```
+
+The full suite can also run in parallel with [pytest-xdist](https://pytest-xdist.readthedocs.io/) (install it with `sudo apt install python3-pytest-xdist` or in a virtualenv):
+
+```bash
+python3 -m pytest -n auto
+```
+
+With Meson you can run the same suite via `meson test`:
+
+```bash
+meson setup builddir
+meson test -C builddir
+```
+

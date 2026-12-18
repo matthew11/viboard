@@ -55,8 +55,8 @@ class SettingsHost:
         self.layouts = SimpleNamespace(
             keyboard_layouts={
                 "en": {"language": "en"},
-                "hu": {"language": "hu", "variant": "default"},
-                "hu-full": {"language": "hu", "variant": "full"},
+                "qq-compact": {"language": "qq", "variant": "compact"},
+                "qq-full": {"language": "qq", "variant": "full"},
             }
         )
         self.layout_preferences = {}
@@ -73,7 +73,7 @@ class SettingsHost:
         return value if value in SHIFTED_VALUES_MODES else SHIFTED_VALUES_OFF
 
     def normalize_language(self, language):
-        return language if language in ("en", "hu") else "en"
+        return language if language in ("en", "qq") else "en"
 
     def clamp_modifier_long_press_delay(self, delay_ms):
         return max(
@@ -159,12 +159,12 @@ def test_reads_all_settings(make_keyboard):
 def test_missing_colour_options_keep_defaults_and_load_prefs():
     # bg_color/opacity are absent: the whole read must not abort.
     host = read_settings(
-        {"language": "hu", "auto_layout": False},
+        {"language": "qq", "auto_layout": False},
         {
-            "hu": {
+            "qq": {
                 "layout_preferences": {
-                    "portrait": "hu",
-                    "landscape": "hu-full",
+                    "portrait": "qq-compact",
+                    "landscape": "qq-full",
                 }
             }
         },
@@ -172,9 +172,9 @@ def test_missing_colour_options_keep_defaults_and_load_prefs():
     assert host.appearance == default_appearance()
     assert host.appearance[APPEARANCE_FLOATING]["bg_color"] == "0,0,0"
     assert host.appearance[APPEARANCE_FLOATING]["opacity"] == "0.90"
-    assert host.language == "hu"
+    assert host.language == "qq"
     assert host.layout_preferences == {
-        "hu": {"portrait": "hu", "landscape": "hu-full"}
+        "qq": {"portrait": "qq-compact", "landscape": "qq-full"}
     }
 
 
@@ -204,11 +204,11 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     keyboard.modifier_double_action = "off"
     keyboard.modifier_long_action = "panel"
     keyboard.modifier_long_press_delay_ms = 650
-    keyboard.language = "hu"
+    keyboard.language = "qq"
     keyboard.auto_show_on_focus = True
     keyboard.auto_hide_enabled = False
     keyboard.auto_visibility_enabled = False
-    keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
+    keyboard.layout_preferences = {"qq": {"portrait": "qq-compact", "landscape": "qq-full"}}
     keyboard.settings_io.save_settings()
 
     with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
@@ -245,13 +245,13 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert settings["modifier_double_action"] == "off"
     assert settings["modifier_long_action"] == "panel"
     assert settings["modifier_long_press_delay_ms"] == 650
-    assert settings["language"] == "hu"
+    assert settings["language"] == "qq"
     assert settings["auto_show_on_focus"] is True
     assert settings["auto_hide_enabled"] is False
     assert settings["auto_visibility_enabled"] is False
-    assert data["languages"]["hu"]["layout_preferences"] == {
-        "portrait": "hu",
-        "landscape": "hu-full",
+    assert data["languages"]["qq"]["layout_preferences"] == {
+        "portrait": "qq-compact",
+        "landscape": "qq-full",
     }
 
 
@@ -413,9 +413,9 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal.alternatives_enabled = False
     normal.modifier_single_action = "locked"
     normal.modifier_long_press_delay_ms = 700
-    normal.language = "hu"
+    normal.language = "qq"
     normal.layout_preferences = {
-        "hu": {"portrait": "hu", "landscape": "hu-full"}
+        "qq": {"portrait": "qq-compact", "landscape": "qq-full"}
     }
 
     lockscreen = make_keyboard(
@@ -434,7 +434,7 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     assert lockscreen.alternatives_enabled is False
     assert lockscreen.modifier_single_action == "locked"
     assert lockscreen.modifier_long_press_delay_ms == 700
-    assert lockscreen.language == "hu"
+    assert lockscreen.language == "qq"
 
 
 def test_lockscreen_overrides_do_not_touch_shared_settings(make_keyboard):
@@ -469,8 +469,8 @@ def test_lockscreen_refreshes_layout_after_shared_language_change(make_keyboard)
     )
     assert lockscreen.language == "en"
 
-    normal.layouts.apply_language("hu")
+    normal.layouts.apply_language("qq")
     lockscreen.refresh_settings_ui()
 
-    assert lockscreen.language == "hu"
+    assert lockscreen.language == "qq"
     assert lockscreen.layouts.keyboard_layout == normal.layouts.keyboard_layout

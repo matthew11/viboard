@@ -1,5 +1,7 @@
 """Tests for the dynamically sized suggestion strip."""
 
+from helpers import write_broken_test_layout
+
 CONFIG = """\
 [DEFAULT]
 language = en
@@ -19,12 +21,14 @@ def test_suggestion_strip_does_not_raise_the_window_minimum(make_keyboard):
     assert keyboard.suggestions_ui.suggestion_bar.get_size_request() == (-1, -1)
 
 
-def test_layout_error_hides_the_suggestion_strip(make_keyboard):
+def test_layout_error_hides_the_suggestion_strip(make_keyboard, isolated_home):
+    write_broken_test_layout(isolated_home)
     keyboard = make_keyboard(config_text=CONFIG)
     suggestions = keyboard.suggestions_ui
     assert suggestions.suggestion_revealer.get_reveal_child() is True
 
-    keyboard.layouts.set_keyboard_layout("hu-erroneous")
+    keyboard.layouts.refresh_layout_discovery()
+    keyboard.layouts.set_keyboard_layout("qq-erroneous")
 
     assert keyboard.layouts.current_layout_error is not None
     assert suggestions.suggestion_revealer.get_reveal_child() is False
@@ -35,11 +39,13 @@ def test_layout_error_hides_the_suggestion_strip(make_keyboard):
     assert suggestions.suggestion_revealer.get_reveal_child() is True
 
 
-def test_layout_error_hides_the_suggestion_spinner(make_keyboard):
+def test_layout_error_hides_the_suggestion_spinner(make_keyboard, isolated_home):
+    write_broken_test_layout(isolated_home)
     keyboard = make_keyboard(config_text=CONFIG)
     suggestions = keyboard.suggestions_ui
 
-    keyboard.layouts.set_keyboard_layout("hu-erroneous")
+    keyboard.layouts.refresh_layout_discovery()
+    keyboard.layouts.set_keyboard_layout("qq-erroneous")
     suggestions._dictionary_loading = True
     suggestions.update_suggestion_bar_visibility()
 

@@ -1,4 +1,4 @@
-"""Tests for long-press alternatives and the compact Hungarian layout."""
+"""Tests for long-press alternatives on a compact layout."""
 
 import time
 
@@ -109,7 +109,7 @@ def select_cell(keyboard, popup, index):
 
 
 def test_compact_layout_exposes_reachable_alternatives(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
 
     assert "Á" in keyboard.layouts.get_key_alternatives("A")
     assert {"Ó", "Ö", "Ő"} <= set(keyboard.layouts.get_key_alternatives("O"))
@@ -128,7 +128,7 @@ def test_compact_layout_exposes_reachable_alternatives(keyboard):
     )
     keyboard.input.update_modifier("Shift_L", False)
 
-    assert keyboard.layouts.keyboard_layout == "hu-compact"
+    assert keyboard.layouts.keyboard_layout == "qq-compact"
     assert keyboard.input.character_to_key_event("ó")[0] == "Ó"
     assert keyboard.input.character_to_key_event("ő")[0] == "Ő"
     assert keyboard.input.character_to_key_event("ű")[0] == "Ű"
@@ -152,7 +152,7 @@ def install_fake_altgr_maps(
 
 
 def test_generated_altgr_and_level4_alternatives(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     install_fake_altgr_maps(
         keyboard,
         monkeypatch,
@@ -186,7 +186,7 @@ def test_generated_altgr_and_level4_alternatives(keyboard, monkeypatch):
 
 
 def test_digit_shift_group_generates_number_alternatives(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     install_fake_altgr_maps(
         keyboard,
         monkeypatch,
@@ -206,7 +206,7 @@ def test_digit_shift_group_generates_number_alternatives(keyboard, monkeypatch):
 
 
 def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     install_fake_altgr_maps(
         keyboard,
         monkeypatch,
@@ -233,7 +233,7 @@ def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
 
 
 def test_auto_alternatives_can_use_layout_altgr_fields(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     install_fake_altgr_maps(keyboard, monkeypatch, altgr={"W": "~"})
 
     config = dict(keyboard.layouts.get_layout_config())
@@ -252,7 +252,7 @@ def test_alternative_popup_layout_follows_key_size(keyboard, monkeypatch):
     pump()
     # Mapping the window re-applies the orientation default, so switch the
     # layout afterwards to keep the compact alternative set under test.
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
 
     press(keyboard, "O")
@@ -289,7 +289,7 @@ def test_alternative_popup_layout_follows_key_size(keyboard, monkeypatch):
 def test_real_gtk_event_delivery_emits_a_key_event(keyboard):
     from viboard.gtk import Gdk
 
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     keyboard.show_all()
@@ -312,7 +312,7 @@ def test_real_gtk_event_delivery_emits_a_key_event(keyboard):
 
 
 def test_emit_character_skips_unreachable_characters(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
 
@@ -326,7 +326,7 @@ def test_emit_character_skips_unreachable_characters(keyboard):
 def test_long_press_opens_alternatives_and_release_emits_primary(
     keyboard, monkeypatch
 ):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -349,7 +349,7 @@ def test_long_press_opens_alternatives_and_release_emits_primary(
 
 
 def test_dragging_over_a_cell_emits_that_alternative(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -379,7 +379,7 @@ def test_dragging_over_a_cell_emits_that_alternative(keyboard, monkeypatch):
 
 
 def test_shift_makes_alternatives_uppercase(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -401,7 +401,7 @@ def test_shift_makes_alternatives_uppercase(keyboard, monkeypatch):
 
 
 def test_long_press_without_alternatives_starts_repeat(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -421,7 +421,7 @@ def test_long_press_without_alternatives_starts_repeat(keyboard, monkeypatch):
 
 
 def test_repeat_first_mode_skips_the_alternatives_popup(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -439,7 +439,7 @@ def test_repeat_first_mode_skips_the_alternatives_popup(keyboard, monkeypatch):
 
 
 def test_repeat_off_still_allows_alternatives(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -461,7 +461,7 @@ def test_repeat_off_still_allows_alternatives(keyboard, monkeypatch):
 
 
 def test_moving_before_the_hold_timer_starts_gesture_typing(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -482,7 +482,7 @@ def test_moving_before_the_hold_timer_starts_gesture_typing(keyboard, monkeypatc
 
 
 def test_motion_after_repeat_starts_does_not_start_a_gesture(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     backend = RecordingBackend()
     keyboard.input.backend = backend
     patch_timers(monkeypatch)
@@ -504,7 +504,7 @@ def test_popup_uses_real_allocations_when_the_window_is_mapped(
 ):
     keyboard.show_all()
     pump()
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
     patch_timers(monkeypatch)
 
@@ -536,7 +536,7 @@ def test_popup_uses_real_allocations_when_the_window_is_mapped(
 
 
 def test_layout_change_closes_the_alternatives_popup(keyboard, monkeypatch):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     patch_timers(monkeypatch)
     press(keyboard, "O")
     keyboard.input.show_alternatives_for_press("O")

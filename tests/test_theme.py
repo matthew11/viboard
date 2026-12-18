@@ -33,6 +33,34 @@ def test_theme_combo_index_matches_active_preset(keyboard):
     assert keyboard.theme.get_color_active_index() == -1
 
 
+def test_theme_join_css_flattens_seams_and_rounds_unjoined_corners(keyboard):
+    keyboard.theme.apply_css()
+    css = keyboard.theme.css_provider.to_string()
+
+    join_start = css.index("button.join-top")
+    join_css = css[join_start - 40 : join_start + 1800]
+    assert "background-image: none;" in join_css
+    assert "box-shadow: none;" in join_css
+    for corner, radius in (
+        ("join-top-left", "border-top-left-radius: 0"),
+        ("join-top-right", "border-top-right-radius: 0"),
+        ("join-bottom-left", "border-bottom-left-radius: 0"),
+        ("join-bottom-right", "border-bottom-right-radius: 0"),
+    ):
+        corner_rule = css.index(f"button.{corner} {{")
+        assert radius in css[corner_rule : corner_rule + 100]
+    side_rule = css.index("button.join-top {\n  border-top-width")
+    side_end = css.index("}", side_rule)
+    side_css = css[side_rule:side_end]
+    assert "border-top-width: 0" in side_css
+    assert "margin-top" not in side_css
+    assert "border-top-left-radius" not in side_css
+    assert "border-top-right-radius" not in side_css
+    bottom_rule = css.index("button.join-bottom {\n  border-bottom-width: 0")
+    bottom_end = css.index("}", bottom_rule)
+    assert "margin-bottom: -1px" in css[bottom_rule:bottom_end]
+
+
 def test_header_theme_selector_matches_theme_choices(keyboard):
     selector = keyboard.header_ui.theme_selector
     menu = keyboard.header_ui.theme_selector_menu

@@ -6,6 +6,9 @@
   "order": 1001,
   "row_settings": {
     "0": {
+      "id": "function_row",
+      "label": "Function row",
+      "hideable": true,
       "gap_bottom": 50
     }
   },
@@ -338,9 +341,6 @@
     "Ctrl_R": {
       "label": "Ctrl",
       "width": 3
-    },
-    "Esc": {
-      "label": "Esc"
     },
     "PrintScreen": {
       "label": "PrtSc"

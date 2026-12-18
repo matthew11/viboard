@@ -2,6 +2,7 @@
 
 import pytest
 
+from helpers import write_test_language_package
 from viboard.language_detection import LanguageDetectionController
 from viboard.layout_controller import LayoutController
 
@@ -24,6 +25,7 @@ class LayoutHost:
 @pytest.fixture
 def pure_layouts(tmp_path):
     host = LayoutHost(tmp_path / "config")
+    write_test_language_package(host.CONFIG_DIR)
     host.layouts = LayoutController(host)
     host.language_detector = LanguageDetectionController(host)
     return host
@@ -31,7 +33,7 @@ def pure_layouts(tmp_path):
 
 def test_resolve_detected_language(pure_layouts):
     detector = pure_layouts.language_detector
-    assert detector.resolve_detected_language("hu_HU.UTF-8") == "hu"
+    assert detector.resolve_detected_language("qq_QQ.UTF-8") == "qq"
     assert detector.resolve_detected_language("de_DE") == "de"
     assert detector.resolve_detected_language("us") is None
     assert detector.resolve_detected_language("xx") is None
@@ -42,104 +44,104 @@ def test_layout_choices_are_filtered_by_language(pure_layouts):
     keys = [
         key
         for key, _label in pure_layouts.layouts.get_layout_choices_for_language(
-            "hu"
+            "qq"
         )
     ]
-    assert "hu" in keys
-    assert "hu-full" in keys
+    assert "qq-compact" in keys
+    assert "qq-full" in keys
     assert not any(key.startswith("de") for key in keys)
 
 
 def test_preference_beats_metadata_default(pure_layouts):
-    pure_layouts.layout_preferences = {"hu": {"landscape": "hu-full"}}
+    pure_layouts.layout_preferences = {"qq": {"landscape": "qq-full"}}
     assert (
-        pure_layouts.layouts.resolve_layout_for_orientation("hu", "landscape")
-        == "hu-full"
+        pure_layouts.layouts.resolve_layout_for_orientation("qq", "landscape")
+        == "qq-full"
     )
 
 
 def test_metadata_default_is_used_without_preference(pure_layouts):
     pure_layouts.layout_preferences = {}
-    pure_layouts.layouts.language_metadata["hu"]["default_landscape"] = "full"
+    pure_layouts.layouts.language_metadata["qq"]["default_landscape"] = "full"
     assert (
-        pure_layouts.layouts.resolve_layout_for_orientation("hu", "landscape")
-        == "hu-full"
+        pure_layouts.layouts.resolve_layout_for_orientation("qq", "landscape")
+        == "qq-full"
     )
 
 
 def test_falls_back_to_other_orientation_preference(pure_layouts):
-    pure_layouts.layout_preferences = {"hu": {"portrait": "hu-full"}}
-    pure_layouts.layouts.language_metadata["hu"]["default_portrait"] = None
-    pure_layouts.layouts.language_metadata["hu"]["default_landscape"] = None
+    pure_layouts.layout_preferences = {"qq": {"portrait": "qq-full"}}
+    pure_layouts.layouts.language_metadata["qq"]["default_portrait"] = None
+    pure_layouts.layouts.language_metadata["qq"]["default_landscape"] = None
     assert (
-        pure_layouts.layouts.resolve_layout_for_orientation("hu", "landscape")
-        == "hu-full"
+        pure_layouts.layouts.resolve_layout_for_orientation("qq", "landscape")
+        == "qq-full"
     )
 
 
 def test_falls_back_to_first_layout(pure_layouts):
     pure_layouts.layout_preferences = {}
-    pure_layouts.layouts.language_metadata["hu"]["default_portrait"] = None
-    pure_layouts.layouts.language_metadata["hu"]["default_landscape"] = None
+    pure_layouts.layouts.language_metadata["qq"]["default_portrait"] = None
+    pure_layouts.layouts.language_metadata["qq"]["default_landscape"] = None
     result = pure_layouts.layouts.resolve_layout_for_orientation(
-        "hu", "landscape"
+        "qq", "landscape"
     )
     assert result in {
         key
         for key, _label in pure_layouts.layouts.get_layout_choices_for_language(
-            "hu"
+            "qq"
         )
     }
 
 
 def test_orientation_change_applies_matching_layout(keyboard, monkeypatch):
-    keyboard.language = "hu"
-    keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
+    keyboard.language = "qq"
+    keyboard.layout_preferences = {"qq": {"portrait": "qq-compact", "landscape": "qq-full"}}
     keyboard.layouts.current_orientation = "portrait"
-    keyboard.layouts.keyboard_layout = "hu"
+    keyboard.layouts.keyboard_layout = "qq-compact"
     monkeypatch.setattr(keyboard.layouts, "get_screen_orientation", lambda: "landscape")
 
     keyboard.layouts.refresh_orientation()
 
     assert keyboard.layouts.current_orientation == "landscape"
-    assert keyboard.layouts.keyboard_layout == "hu-full"
+    assert keyboard.layouts.keyboard_layout == "qq-full"
 
 
 def test_locked_layout_ignores_orientation_change(keyboard, monkeypatch):
-    keyboard.language = "hu"
-    keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
+    keyboard.language = "qq"
+    keyboard.layout_preferences = {"qq": {"portrait": "qq-compact", "landscape": "qq-full"}}
     keyboard.header_ui.set_layout_lock(True)
     keyboard.layouts.current_orientation = "portrait"
-    keyboard.layouts.keyboard_layout = "hu"
+    keyboard.layouts.keyboard_layout = "qq-compact"
     monkeypatch.setattr(keyboard.layouts, "get_screen_orientation", lambda: "landscape")
 
     keyboard.layouts.refresh_orientation()
 
     assert keyboard.layouts.current_orientation == "landscape"
-    assert keyboard.layouts.keyboard_layout == "hu"
+    assert keyboard.layouts.keyboard_layout == "qq-compact"
 
 
 def test_unlocking_returns_to_orientation_layout(keyboard, monkeypatch):
-    keyboard.language = "hu"
-    keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
+    keyboard.language = "qq"
+    keyboard.layout_preferences = {"qq": {"portrait": "qq-compact", "landscape": "qq-full"}}
     keyboard.header_ui.set_layout_lock(True)
     keyboard.layouts.current_orientation = "landscape"
-    keyboard.layouts.keyboard_layout = "hu"
+    keyboard.layouts.keyboard_layout = "qq-compact"
 
     keyboard.header_ui.set_layout_lock(False)
 
     assert keyboard.layout_lock is False
-    assert keyboard.layouts.keyboard_layout == "hu-full"
+    assert keyboard.layouts.keyboard_layout == "qq-full"
 
 
 def test_apply_language_resolves_layout_for_current_orientation(keyboard):
-    keyboard.layout_preferences = {"hu": {"portrait": "hu", "landscape": "hu-full"}}
+    keyboard.layout_preferences = {"qq": {"portrait": "qq-compact", "landscape": "qq-full"}}
     keyboard.layouts.current_orientation = "landscape"
 
-    keyboard.layouts.apply_language("hu")
+    keyboard.layouts.apply_language("qq")
 
-    assert keyboard.language == "hu"
-    assert keyboard.layouts.keyboard_layout == "hu-full"
+    assert keyboard.language == "qq"
+    assert keyboard.layouts.keyboard_layout == "qq-full"
 
 
 def test_lock_button_behaviour(keyboard):

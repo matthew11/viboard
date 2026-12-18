@@ -108,6 +108,67 @@ def test_hidden_alternatives_accept_default_key_map_entries():
     assert layouts.validate_keyboard_layout(layout, "test.json") is None
 
 
+def test_key_visibility_rules_validate_and_build_effective_layout(tmp_path):
+    layout = valid_layout(
+        rows=[["a", "b"], ["c", "d"]],
+        keys={
+            "a": {"label": "A"},
+            "b": {"label": "B"},
+            "c": {
+                "label": "C",
+                "visible_when": {"row": "number_row", "hidden": True},
+            },
+            "d": {
+                "label": "D",
+                "visible_when": {"row": "number_row", "hidden": False},
+            },
+        },
+        hidden_alternatives={"d": ["c"]},
+        row_settings={
+            "0": {
+                "id": "number_row",
+                "label": "Number row",
+                "hideable": True,
+            }
+        },
+    )
+    path = write_layout(tmp_path, layout)
+    config = layouts.load_keyboard_layout(path)
+    assert config["visible_when"] == {
+        "c": (("number_row", True),),
+        "d": (("number_row", False),),
+    }
+
+    visible = layouts.build_effective_layout(config, ())
+    assert visible.rows == (("a", "b"), ("d",))
+    assert visible.visible_keys == frozenset({"a", "b", "d"})
+
+    hidden = layouts.build_effective_layout(config, {"number_row"})
+    assert hidden.rows == (("c",),)
+    assert hidden.visible_keys == frozenset({"c"})
+    assert hidden.all_rows == (("a", "b"), ("c",))
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        [],
+        "number_row",
+        {"row": "", "hidden": True},
+        {"row": "number_row"},
+        {"row": "number_row", "hidden": "yes"},
+        {"row": "missing", "hidden": True},
+    ],
+)
+def test_invalid_key_visibility_rules_are_rejected(rule):
+    layout = valid_layout(
+        keys={"a": {"label": "A", "visible_when": rule}},
+        row_settings={"0": {"id": "number_row"}},
+    )
+    with pytest.raises(ValueError):
+        layouts.validate_keyboard_layout(layout, "test.json")
+
+
 def test_load_keyboard_layout_default_row_settings(tmp_path):
     path = write_layout(tmp_path, valid_layout())
     config = layouts.load_keyboard_layout(path)
@@ -422,53 +483,11 @@ def test_invalid_json_raises(tmp_path):
 
 def test_discover_packaged_layouts(tmp_path):
     found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
-    for expected in (
-        "en",
-        "de",
-        "fr",
-        "hu",
-        "hu-compact",
-        "hu-full",
-        "hu-full-numpad",
-        "ru",
-        "sv",
-    ):
+    for expected in ("en", "de", "fr", "ru", "sv"):
         assert expected in found
     assert found["en"]["language"] == "en"
-    assert found["hu-compact"]["variant"] == "compact"
-    assert found["hu-full"]["variant"] == "full"
-    assert found["hu-full-numpad"]["variant"] == "full-numpad"
+    assert found["en"]["variant"] == "default"
     assert found["en"]["path"].endswith(".json")
-
-
-def test_compact_hungarian_layout_declares_generated_alternatives(tmp_path):
-    found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
-    config = layouts.load_keyboard_layout(found["hu-compact"]["path"])
-
-    visible_keys = {key for row in config["rows"] for key in row}
-    assert "Ö" not in visible_keys
-    assert "Ó" not in visible_keys
-    assert config["alternatives"] == {}
-    assert config["alternative_include"] == (
-        "accents",
-        "digit_shift",
-        "altgr",
-        "altgr_shift",
-        "rare_letters",
-    )
-    assert config["auto_alternatives"] == ("altgr",)
-    assert config["key_map"]["Ö"] == "KEY_0"
-    assert config["row_settings"][0] == {
-        "id": "number_row",
-        "label": "Number row",
-        "hideable": True,
-        "takeover_rows": (),
-        "gap_top": 0,
-        "gap_bottom": 0,
-    }
-    assert config["row_settings"][1]["hideable"] is False
-    for digit in "0123456789":
-        assert digit not in config["shifted"]
 
 
 def test_discover_uses_system_dir_and_reports_invalid_files(tmp_path, monkeypatch):
@@ -489,13 +508,30 @@ def test_discover_uses_system_dir_and_reports_invalid_files(tmp_path, monkeypatc
     assert "xx-bad" in found  # invalid file is still listed for error reporting
 
 
-def test_discover_language_metadata(tmp_path):
+def test_discover_language_metadata(tmp_path, monkeypatch):
+    system_dir = tmp_path / "languages"
+    language_dir = system_dir / "qq"
+    language_dir.mkdir(parents=True)
+    (language_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "id": "qq",
+                "label": "Example",
+                "system_codes": ["qq", "qq_QQ", "Example"],
+                "default_portrait": "compact",
+                "default_landscape": "full",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(layouts, "SYSTEM_LAYOUT_DIR", str(system_dir))
+
     metadata = layouts.discover_language_metadata(
         user_layout_dir=str(tmp_path / "none")
     )
-    assert metadata["hu"]["default_portrait"] == "default"
-    assert metadata["hu"]["default_landscape"] == "default"
-    assert metadata["hu"]["system_codes"] == ["hu", "hu_HU", "Hungarian"]
+    assert metadata["qq"]["default_portrait"] == "compact"
+    assert metadata["qq"]["default_landscape"] == "full"
+    assert metadata["qq"]["system_codes"] == ["qq", "qq_QQ", "Example"]
 
 
 def test_discover_language_metadata_skips_invalid(tmp_path, monkeypatch):
@@ -508,12 +544,20 @@ def test_discover_language_metadata_skips_invalid(tmp_path, monkeypatch):
     ) == {}
 
 
-def test_layout_choice_sorting(tmp_path):
+def test_layout_choice_sorting(tmp_path, monkeypatch):
+    system_dir = tmp_path / "languages" / "qq" / "layouts"
+    system_dir.mkdir(parents=True)
+    for layout_id, order in (("qq-second", 20), ("qq-first", 10)):
+        (system_dir / f"{layout_id}.json").write_text(
+            json.dumps(valid_layout(id=layout_id, language="qq", order=order)),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(layouts, "SYSTEM_LAYOUT_DIR", str(tmp_path / "languages"))
+
     discovered = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
     choices = layouts.get_layout_choices(discovered)
     keys = [key for key, _label in choices]
-    # Order field wins first; hu-full has order 9, en has order 10.
-    assert keys.index("hu-full") < keys.index("en")
+    assert keys.index("qq-first") < keys.index("qq-second")
 
 
 def test_get_default_layout_key(tmp_path):

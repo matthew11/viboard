@@ -729,10 +729,48 @@ def _strip_default_label(key, attributes):
     return attributes
 
 
+def _add_compact_backspace_swap(rows, keys, hidden_alternatives):
+    """Show Backspace on the QWERTY row whenever the number row is hidden."""
+    for row in rows:
+        if "\\" in row and "Backspace" not in row:
+            row.insert(row.index("\\") + 1, "BackspaceAlt")
+            break
+    keys.setdefault("\\", {})["visible_when"] = {
+        "row": "number_row",
+        "hidden": False,
+    }
+    keys["BackspaceAlt"] = {
+        "label": "⭠",
+        "width": 4,
+        "visible_when": {"row": "number_row", "hidden": True},
+    }
+    hidden_alternatives["BackspaceAlt"] = ["\\"]
+
+
 def _add_function_key_alternatives(hidden_alternatives, style):
     """Expose F1-F12 as long-press key alternatives for compact/mini styles."""
     for host, function_key in FUNCTION_KEY_HOSTS.get(style, ()):
         hidden_alternatives.setdefault(host, []).append(function_key)
+    if style in ("compact", "mini"):
+        tab_alternatives = hidden_alternatives.setdefault("Tab", [])
+        if "Esc" not in tab_alternatives:
+            tab_alternatives.insert(0, "Esc")
+        for host, navigation_key in (
+            ("PageUp", "Home"),
+            ("PageDown", "End"),
+        ):
+            alternatives = hidden_alternatives.setdefault(host, [])
+            if navigation_key not in alternatives:
+                alternatives.append(navigation_key)
+        backspace_alternatives = hidden_alternatives.setdefault("Backspace", [])
+        if "Del" not in backspace_alternatives:
+            backspace_alternatives.append("Del")
+        if style == "compact":
+            alt_alternatives = hidden_alternatives.setdefault(
+                "BackspaceAlt", []
+            )
+            if "Del" not in alt_alternatives:
+                alt_alternatives.append("Del")
 
 
 def _generated_id(layout, variant, style):
@@ -815,6 +853,22 @@ def generate_layouts(
                 attributes["width"] = width
             if height > 1:
                 attributes["height"] = height
+            shape_parts = template.shapes.get(key)
+            if shape_parts:
+                shape_attributes = []
+                for part in shape_parts:
+                    dx, dy, part_width, part_height = part[:4]
+                    part_attributes = {
+                        "dx": dx,
+                        "dy": dy,
+                        "width": part_width,
+                        "height": part_height,
+                    }
+                    if len(part) == 5:
+                        part_attributes["visible_when"] = part[4]
+                    shape_attributes.append(part_attributes)
+                attributes["shape"] = shape_attributes
+            elif height > 1:
                 attributes["shape"] = [
                     {
                         "dx": 0,
@@ -852,14 +906,16 @@ def generate_layouts(
                 )
                 if host is not None:
                     hidden_alternatives[visible] = [host]
-            include_groups = ["accents", "hidden"]
+            include_groups = ["all_accents", "hidden"]
         elif style == "compact":
             include_groups = [
+                "all_accents",
                 "altgr",
                 "altgr_shift",
                 "rare_letters",
                 "hidden",
             ]
+            _add_compact_backspace_swap(rows, keys, hidden_alternatives)
         _add_function_key_alternatives(hidden_alternatives, style)
 
         keys[" "] = {"width": 1}

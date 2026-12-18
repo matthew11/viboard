@@ -302,25 +302,8 @@ def test_regenerate_button_requires_a_selected_variant(keyboard):
     pump()
 
 
-def test_generated_mini_numbers_follow_the_layout(keyboard):
+def test_generated_mini_digits_follow_the_layout(keyboard):
     _require_xkb()
-
-    keyboard.layouts.ensure_generated_layouts(
-        "hu", "hu", styles=("mini",)
-    )
-    keyboard.layouts._apply_layout("xkb-hu-mini")
-    key_event, _modifiers = keyboard.input.character_to_key_event("0")
-    assert key_event == "`"
-    assert "0" in keyboard.layouts.get_key_alternatives("P")
-    assert "á" in keyboard.layouts.get_key_alternatives("A")
-    assert "é" in keyboard.layouts.get_key_alternatives("E")
-    assert "í" in keyboard.layouts.get_key_alternatives("I")
-    assert {"ó", "ö", "ő"}.issubset(
-        set(keyboard.layouts.get_key_alternatives("O"))
-    )
-    assert {"ú", "ü", "ű"}.issubset(
-        set(keyboard.layouts.get_key_alternatives("U"))
-    )
 
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("mini",)
@@ -345,6 +328,18 @@ def test_generated_compact_and_mini_expose_function_key_alternatives(keyboard):
     assert keyboard.layouts.get_row_key_alternatives("=") == (
         KeyAlternative("F12", "F12"),
     )
+    assert keyboard.layouts.get_row_key_alternatives("Tab") == (
+        KeyAlternative("Esc", "Esc"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("Backspace") == (
+        KeyAlternative("Del", "Del"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("PageUp") == (
+        KeyAlternative("Home", "Home"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("PageDown") == (
+        KeyAlternative("End", "End"),
+    )
     assert "F1" in [
         label
         for label, _value in keyboard.layouts.get_alternatives_for_press("1")
@@ -352,18 +347,155 @@ def test_generated_compact_and_mini_expose_function_key_alternatives(keyboard):
 
     keyboard.layouts._apply_layout("xkb-cz-mini")
     assert "1" in keyboard.layouts.get_key_alternatives("Q")
+    assert "2" in keyboard.layouts.get_key_alternatives("W")
+    assert "0" in keyboard.layouts.get_key_alternatives("P")
     assert keyboard.layouts.get_row_key_alternatives("Q") == (
         KeyAlternative("F1", "F1"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("PageUp") == (
+        KeyAlternative("Home", "Home"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("PageDown") == (
+        KeyAlternative("End", "End"),
     )
     assert keyboard.layouts.get_row_key_alternatives("P") == (
         KeyAlternative("F10", "F10"),
     )
     assert keyboard.layouts.get_row_key_alternatives("Tab") == (
+        KeyAlternative("Esc", "Esc"),
         KeyAlternative("F11", "F11"),
     )
     assert keyboard.layouts.get_row_key_alternatives("Backspace") == (
         KeyAlternative("F12", "F12"),
+        KeyAlternative("Del", "Del"),
     )
+
+
+def test_generated_mini_merges_punctuation_keys(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.ensure_generated_layouts(
+        "cs", "cz", styles=("mini",)
+    )
+    keyboard.layouts._apply_layout("xkb-cz-mini")
+    pump()
+
+    assert "." in keyboard.grid_ui.key_buttons
+    assert "," not in keyboard.grid_ui.key_buttons
+    assert "/" not in keyboard.grid_ui.key_buttons
+    assert keyboard.grid_ui.get_button_label(".") == "."
+    punctuation_alternatives = keyboard.layouts.get_key_alternatives(".")
+    assert "," in punctuation_alternatives
+    assert ";" in punctuation_alternatives
+    assert "-" in punctuation_alternatives
+
+    assert keyboard.layouts.get_row_key_alternatives("PageUp") == (
+        KeyAlternative("Home", "Home"),
+    )
+    assert keyboard.layouts.get_row_key_alternatives("PageDown") == (
+        KeyAlternative("End", "End"),
+    )
+
+
+def test_generated_compact_all_accents_includes_visible_accents(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.ensure_generated_layouts(
+        "de", "de", styles=("compact",)
+    )
+    keyboard.layouts._apply_layout("xkb-de-compact")
+    pump()
+    assert "ä" in keyboard.layouts.get_key_alternatives("A")
+
+    config = dict(keyboard.layouts.get_layout_config())
+    config["alternative_include"] = ("accents",)
+    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.invalidate_effective_layout()
+    keyboard.layouts.refresh_key_alternatives()
+    assert "ä" not in keyboard.layouts.get_key_alternatives("A")
+
+
+def test_generated_compact_has_l_shaped_enter_and_updated_widths(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.ensure_generated_layouts(
+        "cs", "cz", styles=("compact",)
+    )
+    keyboard.layouts._apply_layout("xkb-cz-compact")
+    pump()
+
+    enter_placements = sorted(
+        (
+            placement["row"],
+            placement["col"],
+            placement["width"],
+            placement["height"],
+        )
+        for _button, placement in keyboard.grid_ui.key_button_placements
+        if placement["key"] == "Enter"
+    )
+    assert enter_placements == [(1, 29, 2, 1), (2, 26, 5, 1)]
+    enter_parts = {
+        (placement["row"], placement["col"]): placement
+        for _button, placement in keyboard.grid_ui.key_button_placements
+        if placement["key"] == "Enter"
+    }
+    top_part = enter_parts[(1, 29)]
+    bottom_part = enter_parts[(2, 26)]
+    assert top_part["joins"]["bottom"] is True
+    assert top_part["joins"]["bottom-left"] is True
+    assert top_part["joins"]["bottom-right"] is True
+    assert top_part["joins"]["top-left"] is False
+    assert top_part["joins"]["top-right"] is False
+    assert bottom_part["joins"]["top"] is True
+    assert bottom_part["joins"]["top-left"] is False
+    assert bottom_part["joins"]["top-right"] is True
+    assert bottom_part["joins"]["bottom-left"] is False
+    assert bottom_part["joins"]["bottom-right"] is False
+    assert "Enter" in keyboard.grid_ui.key_buttons
+    assert keyboard.grid_ui.get_key_metrics("\\")[0] == 2
+    assert keyboard.grid_ui.get_key_metrics("Backspace")[0] == 5
+    assert keyboard.grid_ui.get_key_metrics("Space")[0] == 13
+    assert keyboard.grid_ui.get_key_metrics("Ctrl_L")[0] == 2
+    assert not any(
+        gap["row"] == 1 and gap["col"] >= 29
+        for gap in keyboard.grid_ui._gap_placements
+    )
+
+    assert keyboard.layouts.set_row_hidden("number_row", True) is True
+    pump()
+    hidden_enter_placements = sorted(
+        (
+            placement["row"],
+            placement["col"],
+            placement["width"],
+            placement["height"],
+        )
+        for _button, placement in keyboard.grid_ui.key_button_placements
+        if placement["key"] == "Enter"
+    )
+    assert hidden_enter_placements == [(1, 26, 5, 1)]
+    backspace_alternatives = [
+        (placement["row"], placement["col"], placement["width"])
+        for _button, placement in keyboard.grid_ui.key_button_placements
+        if placement["key"] == "BackspaceAlt"
+    ]
+    assert backspace_alternatives == [(0, 27, 4)]
+    assert keyboard.grid_ui.get_key_metrics("BackspaceAlt")[0] == 4
+
+    assert keyboard.layouts.set_row_hidden("number_row", False) is True
+    pump()
+    restored_enter_placements = sorted(
+        (
+            placement["row"],
+            placement["col"],
+            placement["width"],
+            placement["height"],
+        )
+        for _button, placement in keyboard.grid_ui.key_button_placements
+        if placement["key"] == "Enter"
+    )
+    assert restored_enter_placements == [(1, 29, 2, 1), (2, 26, 5, 1)]
 
 
 def test_generated_compact_number_row_is_hideable_with_takeover(keyboard):
@@ -383,12 +515,24 @@ def test_generated_compact_number_row_is_hideable_with_takeover(keyboard):
         },
     )
     assert keyboard.layouts.get_row_key_alternatives("Q") == ()
+    assert "\\" in keyboard.grid_ui.key_buttons
+    assert "Backspace" in keyboard.grid_ui.key_buttons
+    assert "BackspaceAlt" not in keyboard.grid_ui.key_buttons
+    visible_effective = keyboard.layouts.get_effective_layout()
+    assert keyboard.layouts.get_effective_layout() is visible_effective
 
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
     pump()
 
+    hidden_effective = keyboard.layouts.get_effective_layout()
+    assert hidden_effective is not visible_effective
+    assert keyboard.layouts.get_effective_layout() is hidden_effective
     assert "1" not in keyboard.grid_ui.key_buttons
     assert "Q" in keyboard.grid_ui.key_buttons
+    assert "\\" not in keyboard.grid_ui.key_buttons
+    assert "Backspace" not in keyboard.grid_ui.key_buttons
+    assert "BackspaceAlt" in keyboard.grid_ui.key_buttons
+    assert keyboard.layouts.get_key_alternatives("BackspaceAlt")
     q_alternatives = keyboard.layouts.get_row_key_alternatives("Q")
     assert [item.key_event for item in q_alternatives] == ["1", "F1"]
     bracket_alternatives = keyboard.layouts.get_row_key_alternatives("]")
@@ -397,37 +541,39 @@ def test_generated_compact_number_row_is_hideable_with_takeover(keyboard):
     assert keyboard.layouts.set_row_hidden("number_row", False) is True
     pump()
     assert "1" in keyboard.grid_ui.key_buttons
+    assert "\\" in keyboard.grid_ui.key_buttons
+    assert "Backspace" in keyboard.grid_ui.key_buttons
+    assert "BackspaceAlt" not in keyboard.grid_ui.key_buttons
     assert keyboard.layouts.get_row_key_alternatives("Q") == ()
 
 
-def test_hu_full_variants_build_the_expected_keys(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-full")
+def test_generated_full_function_row_is_hideable(keyboard):
+    _require_xkb()
+
+    keyboard.layouts.ensure_generated_layouts(
+        "de", "de", styles=("full",)
+    )
+    keyboard.layouts._apply_layout("xkb-de-full")
     pump()
 
-    assert keyboard.layouts.keyboard_layout == "hu-full"
+    assert keyboard.layouts.get_row_visibility_options() == (
+        {
+            "id": "function_row",
+            "label": "Function row",
+            "hidden": False,
+        },
+    )
     assert "F1" in keyboard.grid_ui.key_buttons
-    assert "KP_Plus" not in keyboard.grid_ui.key_buttons
-    assert "KP_Enter" not in keyboard.grid_ui.key_buttons
-    assert "LSGT" in keyboard.grid_ui.key_buttons
-    assert keyboard.grid_ui.get_key_metrics("\\")[0] == 3
-    assert keyboard.layouts.get_active_row_settings()[0]["gap_bottom"] == 50
-    gaps = keyboard.grid_ui._gap_placements
-    assert any(gap["col"] == 30 for gap in gaps)
-    assert keyboard.input.character_to_key_event("ö")[0] == "0"
-    assert keyboard.input.character_to_key_event("í")[0] == "LSGT"
 
-    keyboard.layouts.set_keyboard_layout("hu-full-numpad")
+    assert keyboard.layouts.set_row_hidden("function_row", True) is True
     pump()
+    assert "F1" not in keyboard.grid_ui.key_buttons
+    assert len(keyboard.layouts.get_active_key_rows()) == 5
 
-    assert keyboard.layouts.keyboard_layout == "hu-full-numpad"
+    assert keyboard.layouts.set_row_hidden("function_row", False) is True
+    pump()
     assert "F1" in keyboard.grid_ui.key_buttons
-    assert "KP_Plus" in keyboard.grid_ui.key_buttons
-    assert "KP_Enter" in keyboard.grid_ui.key_buttons
-    assert "LSGT" in keyboard.grid_ui.key_buttons
-    assert keyboard.layouts.get_active_row_settings()[0]["gap_bottom"] == 50
-    gaps = keyboard.grid_ui._gap_placements
-    assert any(gap["col"] == 30 for gap in gaps)
-    assert any(gap["col"] == 37 for gap in gaps)
+    assert len(keyboard.layouts.get_active_key_rows()) == 6
 
 
 def test_regenerate_generated_language_keeps_the_selected_variant(keyboard):

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from viboard import key_templates, layouts
+from viboard import key_templates
 
 
 @pytest.mark.parametrize(
@@ -58,7 +58,14 @@ def test_full_template_omits_numpad():
     assert rows[1][-1] == "PageUp"
     assert rows[2][-1] == "PageDown"
     assert rows[5][-1] == "→"
-    assert template.row_settings == {0: {"gap_bottom": 50}}
+    assert template.row_settings == {
+        0: {
+            "id": "function_row",
+            "label": "Function row",
+            "hideable": True,
+            "gap_bottom": 50,
+        }
+    }
 
     placements = {placement.key: placement for placement in template.placements}
     assert placements["F1"].col == placements["2"].col == 4
@@ -114,7 +121,14 @@ def test_full_numpad_template_contains_numpad_shapes():
     assert rows[0][18] == "PrintScreen"
     assert rows[0][19] == "ScrollLock"
     assert rows[0][20] == "Pause"
-    assert template.row_settings == {0: {"gap_bottom": 50}}
+    assert template.row_settings == {
+        0: {
+            "id": "function_row",
+            "label": "Function row",
+            "hideable": True,
+            "gap_bottom": 50,
+        }
+    }
 
     placements = {placement.key: placement for placement in template.placements}
     assert placements["F1"].col == placements["2"].col == 4
@@ -167,15 +181,133 @@ def test_compact_template_has_no_function_row_or_numpad():
     }
 
 
-@pytest.mark.parametrize("name", ["compact", "full", "full-numpad"])
-def test_main_block_last_key_reaches_the_enter_column(name):
+@pytest.mark.parametrize("include_lsgt", [True, False])
+def test_compact_template_replaces_right_shift_with_page_keys(include_lsgt):
+    template = key_templates.compact_template(include_lsgt=include_lsgt)
+    placements = {placement.key: placement for placement in template.placements}
+    assert template.width == 31
+    assert "Shift_R" not in placements
+    assert placements["Shift_L"].col == 0
+    assert placements["Shift_L"].width == (3 if include_lsgt else 5)
+    if include_lsgt:
+        assert placements["LSGT"].col == 3
+    assert placements["Z"].col == 5
+    assert placements[","].col == 19
+    assert placements["/"].col == 23
+    assert placements["PageUp"].col == 25
+    assert placements["↑"].col == 27
+    assert placements["PageDown"].col == 29
+    assert (
+        placements["PageDown"].col + placements["PageDown"].width == 31
+    )
+    assert placements["Backspace"].col == 26
+    assert placements["Backspace"].width == 5
+    assert placements["\\"].col == 27
+    assert placements["\\"].width == 2
+    assert placements["Enter"].col == 26
+    assert placements["Enter"].width == 5
+    assert template.shapes["Enter"] == (
+        (3, -1, 2, 1, {"row": "number_row", "hidden": False}),
+        (0, 0, 5, 1),
+    )
+    rows, _geometry = key_templates.render_template(template)
+    assert rows[1][-1] == "\\"
+    assert placements["Ctrl_L"].width == 2
+    assert placements["Super_L"].col == 2
+    assert placements["Alt_L"].col == 4
+    assert placements["Space"].col == 6
+    assert placements["Space"].width == 13
+    assert placements["Alt_R"].col == 19
+    assert placements["Super_R"].col == 21
+    assert placements["Ctrl_R"].col == 23
+    assert placements["←"].col == 25
+    assert placements["↓"].col == 27
+    assert placements["→"].col == 29
+    assert (
+        placements["→"].col + placements["→"].width == 31
+    )
+
+
+def test_mini_template_uses_page_keys_instead_of_right_shift():
+    template = key_templates.mini_template()
+    placements = {placement.key: placement for placement in template.placements}
+    assert template.width == 26
+    assert "Shift_R" not in placements
+    assert "Super_R" not in placements
+    assert "Ctrl_R" not in placements
+    assert "," not in placements
+    assert "/" not in placements
+    assert "," in template.hidden
+    assert "/" in template.hidden
+    assert placements["Tab"].width == 2
+    assert placements["Q"].col == 2
+    assert placements["P"].col == 20
+    assert placements["Backspace"].col == 22
+    assert placements["Backspace"].width == 4
+    assert (
+        placements["Backspace"].col + placements["Backspace"].width == 26
+    )
+    assert placements["CapsLock"].col == 0
+    assert placements["CapsLock"].width == 3
+    assert placements["A"].col == 3
+    assert placements["Enter"].col == 21
+    assert placements["Enter"].width == 5
+    assert placements["Enter"].col + placements["Enter"].width == 26
+    assert placements["Shift_L"].col == 0
+    assert placements["Shift_L"].width == 4
+    assert placements["Z"].col == 4
+    assert placements["."].col == 18
+    assert placements["."].width == 2
+    assert placements["PageUp"].row == 2
+    assert placements["PageUp"].col == 20
+    assert placements["↑"].row == 2
+    assert placements["↑"].col == 22
+    assert placements["PageDown"].row == 2
+    assert placements["PageDown"].col == 24
+    assert placements["Alt_R"].col == 18
+    assert placements["←"].col == 20
+    assert placements["←"].width == 2
+    assert placements["↓"].col == 22
+    assert placements["↓"].width == 2
+    assert placements["→"].col == 24
+    assert placements["→"].width == 2
+    assert placements["→"].col + placements["→"].width == 26
+    assert template.hidden_alternatives["."] == (
+        ",",
+        ";",
+        "'",
+        "/",
+        "[",
+        "]",
+        "\\",
+        "LSGT",
+        "-",
+        "=",
+        "`",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "slash_width", "row_width"),
+    [
+        ("compact", 2, 31),
+        ("full", 3, 30),
+        ("full-numpad", 3, 30),
+    ],
+)
+def test_main_block_last_key_reaches_the_enter_column(
+    name, slash_width, row_width
+):
     template = key_templates.get_template(name)
     placements = {placement.key: placement for placement in template.placements}
     last_key = placements["\\"]
-    assert last_key.width == 3
+    assert last_key.width == slash_width
     assert last_key.col == 27
-    assert last_key.col + last_key.width == 30
-    assert placements["Enter"].col + placements["Enter"].width == 30
+    assert placements["Enter"].col + placements["Enter"].width == row_width
+    if name == "compact":
+        assert last_key.col + last_key.width == 29
+    else:
+        assert last_key.col + last_key.width == 30
 
 
 def test_mini_template_hides_numbers_and_punctuation():
@@ -202,32 +334,3 @@ def test_templates_reject_overlaps():
     )
     with pytest.raises(ValueError):
         key_templates.validate_template(template)
-
-
-def test_hu_full_uses_the_full_template():
-    discovered = layouts.discover_layouts(
-        user_layout_dir="/nonexistent-viboard-user-layouts"
-    )
-    config = layouts.load_keyboard_layout(discovered["hu-full"]["path"])
-    assert len(config["rows"]) == 6
-    assert "F1" in config["rows"][0]
-    assert "KP_Plus" not in config["key_heights"]
-    assert "KP_Enter" not in config["key_heights"]
-    assert config["labels"]["`"] == "0"
-    assert "LSGT" not in config["key_widths"]
-    assert config["altgr_shift"]
-    assert config["row_settings"][0]["gap_bottom"] == 50
-
-
-def test_hu_full_numpad_uses_the_full_numpad_template():
-    discovered = layouts.discover_layouts(
-        user_layout_dir="/nonexistent-viboard-user-layouts"
-    )
-    config = layouts.load_keyboard_layout(
-        discovered["hu-full-numpad"]["path"]
-    )
-    assert len(config["rows"]) == 6
-    assert "F1" in config["rows"][0]
-    assert config["key_heights"]["KP_Plus"] == 2
-    assert config["key_heights"]["KP_Enter"] == 2
-    assert config["row_settings"][0]["gap_bottom"] == 50

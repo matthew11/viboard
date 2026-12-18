@@ -30,8 +30,8 @@ def install_hideable_row(keyboard, row_index=0, row_id="number_row"):
     return config
 
 
-def test_hu_compact_exposes_its_number_row_as_hideable(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+def test_layout_exposes_its_number_row_as_hideable(keyboard):
+    keyboard.layouts.set_keyboard_layout("qq-compact")
 
     assert keyboard.layouts.get_row_visibility_options() == (
         {"id": "number_row", "label": "Number row", "hidden": False},
@@ -68,61 +68,61 @@ def test_layout_change_clears_hidden_rows(keyboard):
     install_hideable_row(keyboard)
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
 
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
 
     assert keyboard.layouts.hidden_row_ids == set()
     assert keyboard.layouts.get_row_visibility_options()[0]["hidden"] is False
 
 
 def test_hidden_row_state_is_saved_under_the_language(keyboard, isolated_home):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
 
     with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
         data = json.load(config_file)
 
-    assert data["languages"]["hu"]["layout_states"]["hu-compact"]["rows"][
+    assert data["languages"]["qq"]["layout_states"]["qq-compact"]["rows"][
         "number_row"
     ]["hidden"] is True
 
 
 def test_unhiding_row_removes_saved_state(keyboard, isolated_home):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
     assert keyboard.layouts.set_row_hidden("number_row", False) is True
 
     with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
         data = json.load(config_file)
 
-    language = data["languages"]["hu"]
+    language = data["languages"]["qq"]
     assert "layout_states" not in language
 
 
 def test_layout_switch_loads_each_layout_state(keyboard, isolated_home):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
 
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("qq-full")
     assert keyboard.layouts.hidden_row_ids == set()
     assert keyboard.layouts.set_row_hidden("func", True) is True
 
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     assert keyboard.layouts.hidden_row_ids == {"number_row"}
 
     with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
-        states = json.load(config_file)["languages"]["hu"]["layout_states"]
+        states = json.load(config_file)["languages"]["qq"]["layout_states"]
 
-    assert states["hu-compact"]["rows"]["number_row"]["hidden"] is True
-    assert states["hu"]["rows"]["func"]["hidden"] is True
+    assert states["qq-compact"]["rows"]["number_row"]["hidden"] is True
+    assert states["qq-full"]["rows"]["func"]["hidden"] is True
 
 
 def test_hidden_row_state_survives_restart(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
 
     rebuilt = window_module.VirtualKeyboard()
     try:
-        assert rebuilt.layouts.keyboard_layout == "hu-compact"
+        assert rebuilt.layouts.keyboard_layout == "qq-compact"
         assert rebuilt.layouts.hidden_row_ids == {"number_row"}
         assert "Backspace" not in rebuilt.grid_ui.key_buttons
     finally:
@@ -134,14 +134,17 @@ def test_hidden_state_ignores_non_hideable_rows(make_keyboard):
     config = {
         "version": 1,
         "settings": {
-            "language": "hu",
+            "language": "qq",
             "auto_layout": False,
         },
         "languages": {
-            "hu": {
-                "layout_preferences": {"portrait": "hu", "landscape": "hu"},
+            "qq": {
+                "layout_preferences": {
+                    "portrait": "qq-compact",
+                    "landscape": "qq-compact",
+                },
                 "layout_states": {
-                    "hu": {
+                    "qq-compact": {
                         "rows": {
                             "row_1": {"hidden": True},
                         }

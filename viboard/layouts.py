@@ -2,6 +2,7 @@ import json
 import math
 import os
 from collections import namedtuple
+from dataclasses import dataclass
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
 from .keymaps import DEFAULT_KEY_MAP
@@ -23,10 +24,12 @@ KEY_ATTRIBUTE_FIELDS = (
     "altgr",
     "altgr_shift",
     "alternatives",
+    "visible_when",
 )
 
 ALTERNATIVE_INCLUDE_GROUPS = (
     "accents",
+    "all_accents",
     "digit_shift",
     "altgr",
     "altgr_shift",
@@ -180,6 +183,37 @@ def discover_language_metadata(user_layout_dir=USER_LAYOUT_DIR):
     return metadata_by_language
 
 
+def _normalize_visible_when(raw, key, valid_row_ids=None):
+    """Normalize a key's visibility rule to ``((row_id, hidden), ...)``."""
+    conditions = [raw] if isinstance(raw, dict) else raw
+    if not isinstance(conditions, list) or not conditions:
+        raise ValueError(
+            f"keys visible_when for {key} must be an object or a non-empty list"
+        )
+    normalized = []
+    for condition in conditions:
+        if not isinstance(condition, dict):
+            raise ValueError(
+                f"keys visible_when for {key} must contain objects"
+            )
+        row_id = condition.get("row")
+        hidden = condition.get("hidden")
+        if not isinstance(row_id, str) or not row_id:
+            raise ValueError(
+                f"keys visible_when row for {key} must be a non-empty string"
+            )
+        if not isinstance(hidden, bool):
+            raise ValueError(
+                f"keys visible_when hidden for {key} must be a boolean"
+            )
+        if valid_row_ids is not None and row_id not in valid_row_ids:
+            raise ValueError(
+                f"keys visible_when for {key} references unknown row: {row_id}"
+            )
+        normalized.append((row_id, hidden))
+    return tuple(normalized)
+
+
 def _flatten_key_attributes(keys):
     labels = {}
     shifted = {}
@@ -189,6 +223,7 @@ def _flatten_key_attributes(keys):
     altgr = {}
     altgr_shift = {}
     alternatives = {}
+    visible_when = {}
     for key, attributes in keys.items():
         if "label" in attributes:
             labels[key] = attributes["label"]
@@ -199,13 +234,25 @@ def _flatten_key_attributes(keys):
         if "height" in attributes:
             key_heights[key] = attributes["height"]
         if "shape" in attributes:
-            key_shapes[key] = attributes["shape"]
+            shape_parts = []
+            for part in attributes["shape"]:
+                normalized_part = dict(part)
+                if "visible_when" in normalized_part:
+                    normalized_part["visible_when"] = _normalize_visible_when(
+                        normalized_part["visible_when"], key
+                    )
+                shape_parts.append(normalized_part)
+            key_shapes[key] = shape_parts
         if "altgr" in attributes:
             altgr[key] = attributes["altgr"]
         if "altgr_shift" in attributes:
             altgr_shift[key] = attributes["altgr_shift"]
         if "alternatives" in attributes:
             alternatives[key] = tuple(attributes["alternatives"])
+        if "visible_when" in attributes:
+            visible_when[key] = _normalize_visible_when(
+                attributes["visible_when"], key
+            )
     return (
         labels,
         shifted,
@@ -215,6 +262,7 @@ def _flatten_key_attributes(keys):
         altgr,
         altgr_shift,
         alternatives,
+        visible_when,
     )
 
 
@@ -366,27 +414,128 @@ def _normalize_row_settings(raw_settings, row_count):
     return tuple(settings)
 
 
-def _validate_key_shapes(parts, path):
+@dataclass(frozen=True)
+class EffectiveLayout:
+    """Layout view after row hide state and key visibility rules."""
+
+    rows: tuple
+    row_settings: tuple
+    all_rows: tuple
+    all_row_settings: tuple
+    visible_keys: frozenset
+    key_shapes: dict
+
+
+def _visible_when_matches(conditions, hidden_row_ids):
+    if isinstance(conditions, dict):
+        conditions = [conditions]
+    for condition in conditions or ():
+        if isinstance(condition, dict):
+            row_id = condition.get("row")
+            expected_hidden = condition.get("hidden")
+        else:
+            row_id, expected_hidden = condition
+        if (row_id in hidden_row_ids) != expected_hidden:
+            return False
+    return True
+
+
+def build_effective_layout(config, hidden_row_ids=()):
+    """Return the active view of *config* for the current hidden row state."""
+    hidden_row_ids = frozenset(hidden_row_ids or ())
+    rows = config.get("rows") or ()
+    row_settings = config.get("row_settings") or ()
+    if len(row_settings) != len(rows):
+        row_settings = tuple(
+            _default_row_setting(index) for index in range(len(rows))
+        )
+    visible_when = config.get("visible_when") or {}
+
+    all_rows = []
+    all_row_settings = []
+    for row, setting in zip(rows, row_settings):
+        filtered = []
+        for key in row:
+            if not key.isspace():
+                conditions = visible_when.get(key)
+                if conditions and not all(
+                    (row_id in hidden_row_ids) == expected_hidden
+                    for row_id, expected_hidden in conditions
+                ):
+                    continue
+            filtered.append(key)
+        all_rows.append(tuple(filtered))
+        all_row_settings.append(setting)
+
+    visible_rows = []
+    visible_row_settings = []
+    for row, setting in zip(all_rows, all_row_settings):
+        if setting.get("id") in hidden_row_ids:
+            continue
+        visible_rows.append(row)
+        visible_row_settings.append(setting)
+
+    visible_keys = frozenset(
+        key
+        for row in visible_rows
+        for key in row
+        if not key.isspace()
+    )
+    key_shapes = {}
+    for key, parts in (config.get("key_shapes") or {}).items():
+        kept = [
+            part
+            for part in parts
+            if "visible_when" not in part
+            or _visible_when_matches(part["visible_when"], hidden_row_ids)
+        ]
+        if kept:
+            key_shapes[key] = kept
+    return EffectiveLayout(
+        rows=tuple(visible_rows),
+        row_settings=tuple(visible_row_settings),
+        all_rows=tuple(all_rows),
+        all_row_settings=tuple(all_row_settings),
+        visible_keys=visible_keys,
+        key_shapes=key_shapes,
+    )
+
+
+def _validate_key_shapes(parts, path, key="key", valid_row_ids=None):
     if not isinstance(parts, list) or not parts:
         raise ValueError("key_shapes values must be non-empty lists")
     covered = set()
     for part in parts:
         if not isinstance(part, dict):
             raise ValueError("key_shapes parts must be objects")
-        values = []
-        for field in ("dx", "dy", "width", "height"):
-            value = part.get(field)
-            minimum = 0 if field in ("dx", "dy") else 1
-            if (
-                not isinstance(value, int)
-                or isinstance(value, bool)
-                or value < minimum
-            ):
-                raise ValueError(
-                    "key_shapes part fields must be integer coordinates and positive sizes"
-                )
-            values.append(value)
-        dx, dy, part_width, part_height = values
+        if "visible_when" in part:
+            _normalize_visible_when(
+                part["visible_when"],
+                f"{key} shape",
+                valid_row_ids,
+            )
+        dx, dy, part_width, part_height = (
+            part.get("dx"),
+            part.get("dy"),
+            part.get("width"),
+            part.get("height"),
+        )
+        if (
+            not isinstance(dx, int)
+            or isinstance(dx, bool)
+            or not isinstance(dy, int)
+            or isinstance(dy, bool)
+            or not isinstance(part_width, int)
+            or isinstance(part_width, bool)
+            or part_width < 1
+            or not isinstance(part_height, int)
+            or isinstance(part_height, bool)
+            or part_height < 1
+        ):
+            raise ValueError(
+                "key_shapes part fields must be integer offsets "
+                "and positive sizes"
+            )
         for row in range(dy, dy + part_height):
             for col in range(dx, dx + part_width):
                 if (row, col) in covered:
@@ -409,6 +558,7 @@ def load_keyboard_layout(path):
         altgr,
         altgr_shift,
         alternatives,
+        visible_when,
     ) = _flatten_key_attributes(keys or {})
     return {
         "id": layout["id"],
@@ -428,6 +578,7 @@ def load_keyboard_layout(path):
         "altgr": altgr,
         "altgr_shift": altgr_shift,
         "alternatives": alternatives,
+        "visible_when": visible_when,
         "key_map": layout.get("key_map", {}),
         "hidden_alternatives": {
             host: tuple(hidden_keys)
@@ -465,7 +616,10 @@ def validate_keyboard_layout(layout, path):
             if not isinstance(key, str) or not key:
                 raise ValueError("each key must be a non-empty string")
 
-    _normalize_row_settings(layout.get("row_settings"), len(layout["rows"]))
+    row_settings = _normalize_row_settings(
+        layout.get("row_settings"), len(layout["rows"])
+    )
+    row_ids = {setting["id"] for setting in row_settings}
 
     if "key_map" in layout:
         key_map = layout["key_map"]
@@ -559,7 +713,7 @@ def validate_keyboard_layout(layout, path):
                     )
             shape = attributes.get("shape")
             if shape is not None:
-                _validate_key_shapes(shape, f"keys shape for {key}")
+                _validate_key_shapes(shape, f"keys shape for {key}", key, row_ids)
 
             alternatives = attributes.get("alternatives")
             if alternatives is not None:
@@ -573,12 +727,22 @@ def validate_keyboard_layout(layout, path):
                             f"keys alternatives for {key} must be non-empty strings"
                         )
 
+            if "visible_when" in attributes:
+                _normalize_visible_when(
+                    attributes["visible_when"], key, row_ids
+                )
+
     hidden_alternatives = layout.get("hidden_alternatives")
     if hidden_alternatives is not None:
         if not isinstance(hidden_alternatives, dict):
             raise ValueError("hidden_alternatives must be an object")
         visible_keys = {
             key for row in layout["rows"] for key in row
+        }
+        conditional_keys = {
+            key
+            for key, attributes in (keys or {}).items()
+            if "visible_when" in attributes
         }
         known_keys = (
             set(keys or {})
@@ -604,7 +768,7 @@ def validate_keyboard_layout(layout, path):
                         f"hidden_alternatives for {host} must contain "
                         "non-empty strings"
                     )
-                if hidden_key in visible_keys:
+                if hidden_key in visible_keys and hidden_key not in conditional_keys:
                     raise ValueError(
                         f"hidden_alternatives key is visible: {hidden_key}"
                     )

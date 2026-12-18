@@ -1,0 +1,265 @@
+# Configuration and settings
+
+This page is part of the Viboard documentation. See the [README](../README.md) for overview, installation and usage.
+
+## Settings
+
+The Settings dialog is organized into six tabs:
+
+- **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
+- **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
+- **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
+- **Appearance** – per-mode background theme, opacity, Alt Gr values and shifted values, with Floating and Docked pages
+- **Header** – per-mode minimum height and the floating/docked header item editor
+- **System** – KDE window rules
+
+The header opacity slider and theme selector edit the active mode's appearance; the corresponding controls on the **Appearance** tab stay in sync. **Lock Layout** is also available in **Settings → Layout**.
+
+The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is stored per layout in `settings.json`, under the language's `layout_states` entry.
+
+The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.json`.
+
+**Start Minimized** is independent of the tray icon. A minimized start hides the window; without a tray icon, relaunching Viboard or `viboard --toggle` shows it again.
+
+### Application lifecycle
+
+- Closing the normal window only hides it; viboard keeps running in the background.
+- The process exits only through an explicit **Quit** action (header menu or tray menu) or a termination signal (`SIGINT`, `SIGTERM`, `SIGHUP`).
+- The lock-screen ✕ is an explicit exception: it closes viboard completely so KWin can launch it again from the lock screen.
+- Closing the window and toggling the tray icon are independent: hiding the tray icon does not make window close quit the application.
+- `viboard --toggle` shows or hides a running instance.
+- `viboard --enable-tray` re-enables the tray icon as a failsafe if it was disabled. Run `viboard --help` for the command-line summary.
+
+The **Show Alt Gr values** option displays the plain Alt Gr character in the lower right corner of each key. The **Shifted values** option displays the Shift character in the upper right corner and can be set to **All**, **Only non-letters** or **Off**. Without a character modifier held down the keys show these secondary hints; while Shift or Alt Gr is held, only the character that will actually be emitted is shown.
+
+## Configuration
+viboard saves its settings to `~/.config/viboard/settings.json`. The file has three top-level keys:
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "language": "hu",
+    "auto_layout": true,
+    "window_mode": "floating"
+  },
+  "languages": {
+    "hu": {
+      "layout_preferences": {
+        "portrait": "hu",
+        "landscape": "hu-full"
+      },
+      "layout_states": {
+        "hu-full": {
+          "rows": {
+            "function_keys": {
+              "hidden": true
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, start minimized, language and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-mode appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display and the header layout for both floating and docked modes.
+- **`languages`** groups everything tied to a language.
+  - **`layout_preferences`** stores the portrait and landscape layout choices.
+  - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
+
+The file is written atomically. You can manually edit it or use the built-in interface controls to customize viboard.
+
+### Docked panel mode
+
+On KDE Plasma Wayland, **Settings → System → Window placement** can dock viboard to the top or bottom edge. Docked mode uses the Wayland layer-shell protocol and an exclusive zone, so maximized windows do not cover the keyboard and the workspace shrinks by the keyboard height, similarly to a Plasma panel. Hiding the window through the tray icon or `viboard --toggle` releases the reserved space again.
+
+In floating mode the installed KWin window rule remembers the window position, so hiding and showing the keyboard does not move it back to the centre. KWin 6.1–6.6 only keeps the remembered value for the running session; Plasma 6.7 persists it across restarts. Existing installations need the **Install / Repair Window Rule** button in **Settings → System → Window Rules** once to add the new rule attribute.
+
+- **Docked height** is always editable, including while the window is floating. It sets the panel height in pixels. While docked, the height can also be dragged with the thin handle on the panel's inner edge: a large numeric preview and a full-width horizontal guide line mark the projected panel edge, the new height is applied on release in 10 px steps and saved to the settings, and double-clicking the handle resets it to the default height. **Resize handle height** sets how thick the draggable strip is in pixels, making it easier to grab on touch screens.
+- **Docked monitor** supports three policies:
+  - **Built-in display** keeps the keyboard on the internal panel (connector names starting with `eDP-`, `LVDS-` or `DSI-`). It falls back to the other policies when no internal panel is available.
+  - **Active display** follows the monitor of the focused window. On touch screens, tapping a text field activates that window and moves the keyboard there.
+  - **Last used display** restores the monitor where the panel was last placed.
+
+The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell. GNOME has only partial support (layout detection and XKB configuration); docked mode, focus reporting, lock-screen overlay and window rules are not implemented for GNOME yet.
+
+### Appearance
+
+Floating and docked modes have separate appearance settings. Each mode stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, and its header configuration under `settings.appearance.<mode>`:
+
+```json
+"appearance": {
+  "floating": {
+    "style_variant": "onboard",
+    "bg_color": "0,0,0",
+    "opacity": "0.90",
+    "show_altgr_values": false,
+    "show_shifted_values": "off",
+    "header": {
+      "enabled": true,
+      "show_close": true,
+      "height": 48,
+      "left": ["layout_lock", "key_repeat", "auto_visibility", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    }
+  },
+  "docked": {
+    "style_variant": "enhanced",
+    "bg_color": "51,65,85",
+    "opacity": "0.95",
+    "show_altgr_values": true,
+    "show_shifted_values": "non_letters",
+    "header": {
+      "enabled": true,
+      "show_close": true,
+      "height": 52,
+      "left": ["layout_lock", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    }
+  }
+}
+```
+
+**Settings → Appearance** has **Floating** and **Docked** pages, and the page matching the active window mode opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox and Shifted values combo for that mode. Changes to the active mode's page apply immediately to the live keyboard; changes to the other mode are saved and take effect when switching modes. The lock-screen overlay follows the active mode's theme and key-label settings, while its opacity remains forced to `1.00`.
+
+### Header layout
+
+Each mode's header configuration lives under `settings.appearance.<mode>.header`. The example above shows the default header for both modes. `height` is a minimum height in pixels. It accepts values between 16 and 400, defaults to 48, and is stored separately for the two modes. The bar is never shorter than the configured value; GTK grows it further when its controls need more room. Removing header items lowers the natural content height, which lets the configured minimum take effect. The header height setting does not use `0`; set `enabled` to `false` to hide the header for a mode.
+
+The menu button follows the header bar's actual height, so it stays a square, touch-friendly target in both modes even when the content makes the bar taller than the configured minimum.
+
+**Settings → Header** has two pages, **Floating** and **Docked**, each with its own minimum height. The page matching the active window mode opens first. Both values are always editable, including while the other mode is active, and are applied when that mode is shown. Each page also has a **Show header** checkbox that enables or disables the header for that mode; disabling the active mode's header removes it immediately, and re-enabling it restores it without rebuilding the window. Keep in mind that hiding the header also hides its menu, so the tray icon or an already open settings dialog is needed to bring it back.
+
+Each page also has a **Show title** checkbox and a **Title text** field for the title in the centre of the header. The text is stored per mode as the `title` item's `options` under `center` (`{"id": "title", "options": {"text": "..."}}`); leaving it empty uses the application name. The title text accepts Pango markup, for example `<b>bold</b>`, `<i>italic</i>`, `<u>underlined</u>` or `<span foreground="#34c5c7" size="large">coloured</span>`; plain emoji and Unicode characters work as before. If the markup is invalid, the field falls back to showing the text literally instead of failing to render. Hiding the title keeps the custom text stored, so it returns when the title is shown again. The title can also be hidden by removing the `title` item from `center`; toggling **Show title** back on restores it.
+
+The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, close, opacity slider, menu, **Key**, separator and spacer. Stateful controls can appear only once per mode; **Key**, **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
+
+**Dock to bottom** and **Dock to top** are optional toggle buttons and are not part of the default header. Adding one and clicking it docks the keyboard to that screen edge; clicking the active toggle again returns to floating mode. Clicking the other toggle moves the panel to the opposite edge. The active dock toggle is shown in the checked header-button style.
+
+The optional **Theme selector** shows the current theme's short name (for example **Onboard** for **Onboard Droid Theme**, or **Black**) and opens a radio menu with every available theme preset; the **Settings → Appearance** theme combo shows the full preset name. It is not part of the default header. Selecting a theme applies it immediately to the active mode, updates the matching Floating or Docked theme combo on the **Settings → Appearance** tab and is stored under `settings.appearance.<mode>`. The opacity slider in the header likewise changes the active mode's opacity only.
+
+The built-in window close button is a `Gtk.HeaderBar` window control: it cannot be moved into the left/right item lists, but it can be hidden per mode with the **Show close button** checkbox above the editors. Hiding it also frees the theme-dependent window-control slot in the header. The registry also provides an optional **Close** widget, which is not part of the default header: it can be placed on either side, reordered like any other item, and calls the same window-close behaviour. Use it together with the checkbox if you want to move the close action into the editable header layout.
+
+Selecting an item in either list opens its configurable values in the **Options** panel below the two lists. Options are stored per item in the `options` object, and only values different from the default are written:
+
+```json
+"right": [
+  {"id": "opacity", "options": {"width": 160, "show_icon": false}},
+  {"id": "menu"}
+],
+"left": [
+  {"id": "spacer", "options": {"width": 40}},
+  "layout_lock"
+]
+```
+
+The **opacity slider** has a `width` option in pixels (0–400, step 10). `0` or a missing value keeps the automatic behaviour and fills the available space; a positive value gives the slider a fixed width. Its `show_icon` option is a boolean (default `true`); set it to `false` to hide the opacity symbol next to the slider. The **spacer** has the same `width` option: `0` expands to fill the available space, a positive value creates an invisible fixed-width spacer. The **separator** is a visible vertical divider and offers a `style` choice (`subtle`, `strong`, `accent`, `dashed`, `dotted`, default `subtle`) and a `thickness` option in pixels (1–8, default 2). Its colours follow the active theme.
+
+The optional **Key** widget is a keyboard key placed in the header. Tapping it sends the configured key through the same input backend and active modifiers as a regular keyboard key. Its options are:
+
+- `key` – the key to send (default `Esc`). It can be a named key from the key map (`Tab`, `Esc`, `Enter`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `F1`–`F12`, arrows, ...) or a single character (`é`, `!`, `a`), which is resolved through the active layout including Shift/Alt Gr. A configured modifier key behaves like the corresponding keyboard modifier and its header button follows the same visual states as the on-screen modifier key: one key (outlined tint), locked (filled with inset ring) and emit locked (dashed border with diagonal hatching). It returns to the normal state when the modifier is consumed or switched off. In the settings dialog the key fields show a filtered completion list while typing, containing common key names plus the active layout's keys and characters; clicking an entry inserts it.
+- `label` – optional text shown on the button. When empty, the active layout's label for the key (or the key name) is shown.
+- `width` – same as above: `0` uses the automatic width, a positive value sets a fixed width in pixels.
+- `alternatives` – a list of `{"key": ..., "label": ...}` entries. Holding the key shows them in the same in-window alternatives popup used by keyboard keys; releasing without selecting sends the primary key. The global alternatives and key-repeat settings apply as they do for regular keys. The popup is rendered inside the keyboard window (no additional window or popup surface), so the widget is also suitable for the lock-screen overlay.
+
+### Migrating from vboard
+
+Viboard uses a separate configuration directory and the current JSON schema. The old `vboard` INI configuration is not imported; recreate the settings through the settings dialog. Layout packages can still be copied into `~/.config/viboard/languages/`.
+
+### Locking the Layout
+
+The header has a pin button next to the layout selector. When it is enabled the layout is locked and no longer follows screen orientation changes, so rotating the device keeps the current layout. While the lock is active the button is filled with the same colour as the keyboard keys, so it follows the selected theme; clicking it again unlocks the layout and returns to the layout for the current orientation.
+
+The header also has an **Automatic visibility** button next to the pin and repeat buttons. It is the master switch for following text input focus: when checked, Viboard can show and hide itself automatically; when unchecked, all focus reports are ignored and the two options in **Settings → General → Automatic visibility** are disabled. The setting is stored as `auto_visibility_enabled`.
+
+The same toggle is available in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.json`:
+
+```json
+"settings": {
+  "layout_lock": true
+}
+```
+
+### Key Repeat
+
+The header repeat button next to the layout lock and the **Enable Key Repeat** checkbox in **Settings** are the master switch for holding a key to repeat it. The repeat interval defaults to 100 ms and can be changed in **Settings** with the **Repeat Interval** field (20–500 ms). The interval field stays editable even when key repeat is switched off.
+
+The **Hold priority** selector in **Settings** controls what a long press does while key repeat is enabled:
+
+- **Alternatives first** – keys with alternatives open the alternatives popup; other keys repeat.
+- **Repeat first** – every repeatable key repeats, and alternatives are not shown.
+
+When key repeat is switched off the priority is kept but has no effect: keys with alternatives still open the popup if alternatives are enabled, and other keys have no long-press action. Switching repeat back on restores the selected priority. The **Show alternatives on long press** checkbox disables character-alternative handling independently of the repeat state. Modifier gestures are configured separately.
+
+When the alternatives popup opens, keep holding and drag onto a character to select it; releasing emits the selected character. If no character is selected, the key's normal character is emitted. Moving the pointer past the gesture threshold before the hold delay starts gesture typing instead of opening the popup. Once key repeat has started, movement no longer switches to gesture typing, which avoids emitting the same word twice.
+
+The repeat state is configured in **Settings → Typing** as **Enable Key Repeat**, and the values are stored in `~/.config/viboard/settings.json`:
+
+```json
+"settings": {
+  "key_repeat_enabled": true,
+  "key_repeat_interval_ms": 100,
+  "hold_priority": "alternatives",
+  "alternatives_enabled": true,
+  "modifier_single_action": "oneshot",
+  "modifier_double_action": "panel",
+  "modifier_long_action": "locked",
+  "modifier_long_press_delay_ms": 400
+}
+```
+
+### Modifier Keys
+
+Modifier keys (Shift, Ctrl, Alt and Super, on both sides) use the same state model:
+
+- **One key** – the modifier applies to the next key event.
+- **Locked** – the modifier stays active until it is turned off.
+- **Direct** – the modifier key itself is emitted. **Emit once** sends it once and returns to off; **Emit locked** sends it on every tap and stays active.
+
+Active modifier states are styled from the current theme with contrast-checked accent colors. **One key** uses an accent outline with a tinted background, **Locked** uses a filled accent background with an inset ring, and **Emit locked** uses a dashed accent border with diagonal hatching and no filled background. This keeps the states distinguishable by shape as well as color on every theme, including red ones. Caps Lock uses the locked style, and header modifier keys use the same three states.
+
+Three gestures are configurable in **Settings → Typing → Modifier keys**:
+
+| Gesture | Default | What it does |
+|---|---|---|
+| Single click | One key | Applies one key, lock, off or the options panel |
+| Double click | Options panel | Restores the state before the first click, then applies its action |
+| Long press | Locked | Applies one key, lock, off or the options panel |
+
+The **Long-press delay** spin button under **Settings → Typing → Modifier keys** sets how long a modifier key must be held before its long-press action is triggered. The default is 400 ms and the value is stored as `modifier_long_press_delay_ms`. This threshold is independent of the character-alternatives and key-repeat delay used by regular keys.
+
+The options panel is a pinned panel rendered inside the keyboard window. For a long press it opens as soon as the hold threshold is reached, while the key is still held. For a single or double click it opens on release. It stays open until you click an option or click elsewhere. It contains:
+
+- **Off**
+- **1 key**
+- **Locked**
+- **Emit once**
+- **Emit locked**
+
+The Off, 1 key and Locked entries use icons; the direct entries use a send icon plus a label. On a theme without those icons, the panel falls back to text. Dismissing the panel without selecting an entry leaves the modifier unchanged.
+
+Applying **Locked** while the modifier is already locked turns it off. Applying **One key** while it is already one-shot also turns it off. A single click on a locked modifier turns it off as well, even when the single-click action is configured to One key (with the options-panel action it still opens the panel). This gives a direct way out without opening the panel; a quick double click still triggers the double-click action and restores the pre-click state first.
+
+Direct states are only available from the panel, so a normal click never emits the modifier key by accident. In the **Emit locked** state a single click keeps sending the modifier key itself. To leave it, set **Double click** or **Long press** to Off, Locked or Options panel, set **Single click** to Off, or choose Off in the options panel.
+
+The double-click options panel works even when **Show alternatives on long press** is disabled: that setting only controls the character alternatives for regular keys. A double click restores the state from before the first click, so it does not leave a stray one-key or locked state behind. The panel opens after the second release.
+
+The character-alternative popup for regular keys still uses hold-and-drag; the modifier options panel is click-based and remains open after release.
+
+Key repeat treats the entire hold as one logical event: one-key modifiers stay active across every repeat and are only consumed when the key is released. Locked and direct-locked modifiers stay active after release.
+
+The direct modifier states provide the direct-modifier behavior for every modifier, so no dedicated helper key is needed.
+
+### Automatic Layout Detection
+viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog under **Settings → Layout → Language**. The app will:
+- Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources` via GSettings) for the active layout.
+- Match it to the corresponding language package.
+- Switch the on-screen layout accordingly.
+- If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a one-time warning banner. The full, full + numpad and mini variants can be generated from Settings. If XKB import is unavailable, fall back to **English**.
+
+To add a new language without modifying source code, follow the instructions
+in [layouts.md](layouts.md#a-completely-new-language).
+

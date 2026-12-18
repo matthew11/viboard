@@ -710,7 +710,7 @@ def test_hamburger_menu_items_have_icons(keyboard):
 
 
 def test_layout_menu_item_switches_layout(keyboard):
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
 
     menu = keyboard.header_ui.layout_selector_menu

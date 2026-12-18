@@ -164,7 +164,7 @@ def test_header_key_label_falls_back_to_layout_and_refreshes(keyboard):
     widget, item, key = get_header_key_widget(keyboard)
     assert widget.get_child().get_text() == "Tab"
 
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
     assert widget.get_child().get_text() == "⇤\n⇥"
 
@@ -527,7 +527,7 @@ def test_header_key_suggestions_include_named_and_layout_keys(keyboard):
     assert suggestions["F1"] == "F1"
     assert "←" in suggestions
 
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
     suggestions = dict(keyboard.settings_ui.get_header_key_suggestions())
     assert suggestions["Tab"] == "Tab — ⇤ ⇥"
@@ -600,7 +600,7 @@ def test_header_key_completion_refreshes_for_layout_changes(keyboard):
     model = completion.get_model()
     assert find_completion_row(model, "Ő") is None
 
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
     settings_ui.on_header_key_entry_focus_in(key_entry, None)
     tab_iter = find_completion_row(model, "Tab")
