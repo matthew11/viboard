@@ -9,7 +9,7 @@ Viboard started as a fork of vboard and has since grown its own feature set and 
 - **New identity:** Viboard uses its own application ID (`io.github.matthew11.viboard`), separate configuration directory (`~/.config/viboard`), JSON-based settings format, new application icon and a monochrome symbolic tray icon.
 - **Language packages and layouts:** layouts are organized into per-language packages with portrait and landscape defaults, symbolic `key_map` definitions, configurable row metadata with hideable rows and key takeover, and a layout lock that ignores screen rotation.
 - **Arbitrary uinput keys:** any key supported by the Linux `uinput` backend can be placed on the keyboard through a layout file using symbolic evdev names in `key_map` (for example `KEY_F13`, media keys or `BTN_*` buttons). The original vboard only supported a fixed, hardcoded set of keys.
-- **Automatic XKB layouts:** languages without a packaged layout can be imported from the system XKB configuration, with Compact, Full, Full + Numpad and Mini variants generated from Settings.
+- **Automatic XKB layouts:** only an English ANSI 104 compact fallback is bundled; other languages are imported from the system XKB configuration, with Compact, Full, Full + Numpad and Mini variants generated from Settings and ANSI 104 / ISO 105 arrangement support.
 - **Typing and modifiers:** configurable key-repeat interval and hold priority, a long-press character alternatives popup, configurable single-click/double-click/long-press modifier gestures with a pinned options panel, and Alt Gr/shifted secondary key hints.
 - **KDE Plasma integration:** dockable panel mode with top/bottom placement, workspace reservation, drag resizing and monitor policies; lock-screen overlay above the Plasma lock screen; automatic show/hide driven by KWin text-input focus; `zwp_input_panel_v1` support for Plasma's On-Screen Keyboard applet; KWin window-rule management and a development launcher.
 - **Configurable header and appearance:** separate floating and docked appearance settings; an editable header bar with reorderable widgets on both sides, custom key buttons with alternatives, separators, spacers, opacity-slider options, a theme selector and a configurable title with Pango markup; controls to hide the header, title or close button.
@@ -31,6 +31,34 @@ The development entry has its own desktop ID and Wayland application ID, so it c
 Use `--no-set-default` to install the entry without changing the input method, or `--uninstall` to remove the development entry, launcher, icon, and KWin rule.
 
 Requires a C compiler and the Python development headers (`python3-dev` on Debian/Ubuntu). Re-run the script after moving the checkout or upgrading Python. Set `VIBOARD_DEV_CC` or `VIBOARD_DEV_PYTHON_CONFIG` to override the compiler or the `python3-config` executable.
+
+## Building the Debian package in a container
+
+To build the `.deb` locally without installing packaging tools or build
+dependencies on the host, use the containerized build script:
+
+```bash
+bash scripts/build-deb-container.sh
+```
+
+It builds a local builder image (`viboard-deb-builder:local`) based on
+`debian:trixie-slim`, installs the `Build-Depends` from `debian/control` with
+`mk-build-deps`, and runs `dpkg-buildpackage -us -uc -b` inside a disposable
+container. The source tree is mounted read-only at `/src` and copied to a
+temporary directory inside the container, so no build files are created in the
+checkout. Only the resulting `.deb`, `.changes` and `.buildinfo` files are
+written to `build-deb/` on the host.
+
+Docker or Podman is required; the script auto-detects either one, or you can
+set `CONTAINER_RUNTIME=docker` / `CONTAINER_RUNTIME=podman`. Use `--output DIR`
+to change the artifact directory, and `--base-image` or `--image` to override
+the base image or builder tag. Use `--help` for the full option list.
+
+The package ships the uinput udev rule in `/usr/lib/udev/rules.d/` and the
+module autoload configuration in `/usr/lib/modules-load.d/`. Its `postinst`
+loads the `uinput` module, reloads the udev rules and triggers the device so
+the rule takes effect immediately; `postrm` reloads udev again when the package
+is removed.
 
 ## Testing
 

@@ -6,6 +6,12 @@ SCOPE="$DEFAULT_SCOPE"
 SYSTEM_PREFIX="${VIBOARD_PREFIX:-/usr/local}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UDEV_RULE_SOURCE="$SCRIPT_DIR/../udev/70-viboard-uinput.rules"
+if [[ ! -f "$UDEV_RULE_SOURCE" ]]; then
+  installed_rule="$SCRIPT_DIR/../../../lib/udev/rules.d/70-viboard-uinput.rules"
+  if [[ -f "$installed_rule" ]]; then
+    UDEV_RULE_SOURCE="$installed_rule"
+  fi
+fi
 UDEV_RULE_DEST="/etc/udev/rules.d/70-viboard-uinput.rules"
 
 for arg in "$@"; do
@@ -44,6 +50,14 @@ install_udev_rule() {
     echo "viboard: missing udev rule source: $UDEV_RULE_SOURCE" >&2
     exit 1
   fi
+
+  case "$UDEV_RULE_SOURCE" in
+    /usr/lib/udev/rules.d/*|/lib/udev/rules.d/*)
+      echo "viboard: using packaged udev rule at $UDEV_RULE_SOURCE"
+      reload_udev_rules
+      return 0
+      ;;
+  esac
 
   install -Dm644 "$UDEV_RULE_SOURCE" "$UDEV_RULE_DEST"
   echo "viboard: installed udev rule at $UDEV_RULE_DEST"

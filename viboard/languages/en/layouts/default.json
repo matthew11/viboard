@@ -4,85 +4,68 @@
   "id": "en",
   "label": "English (US)",
   "order": 10,
+  "generated": {
+    "source": "xkb",
+    "layout": "us",
+    "variant": "",
+    "options": [],
+    "model": "pc105",
+    "arrangement": "ansi104",
+    "style": "compact",
+    "bundled": true
+  },
+  "hidden_alternatives": {
+    "BackspaceAlt": ["\\", "Del"],
+    "1": ["F1"],
+    "2": ["F2"],
+    "3": ["F3"],
+    "4": ["F4"],
+    "5": ["F5"],
+    "6": ["F6"],
+    "7": ["F7"],
+    "8": ["F8"],
+    "9": ["F9"],
+    "0": ["F10"],
+    "-": ["F11"],
+    "=": ["F12"],
+    "Tab": ["Esc"],
+    "PageUp": ["Home"],
+    "PageDown": ["End"],
+    "Backspace": ["Del"]
+  },
+  "alternative_include": [
+    "all_accents",
+    "altgr",
+    "altgr_shift",
+    "rare_letters",
+    "hidden"
+  ],
+  "row_settings": {
+    "0": {
+      "id": "number_row",
+      "label": "Number row",
+      "hideable": true
+    },
+    "1": {
+      "takeover_rows": [
+        {
+          "id": "number_row",
+          "offset": 0
+        }
+      ]
+    }
+  },
   "rows": [
-    [
-      "`",
-      "1",
-      "2",
-      "3",
-      "4",
-      "5",
-      "6",
-      "7",
-      "8",
-      "9",
-      "0",
-      "-",
-      "=",
-      "Backspace"
-    ],
-    [
-      "Tab",
-      "Q",
-      "W",
-      "E",
-      "R",
-      "T",
-      "Y",
-      "U",
-      "I",
-      "O",
-      "P",
-      "[",
-      "]",
-      "\\"
-    ],
-    [
-      "CapsLock",
-      "A",
-      "S",
-      "D",
-      "F",
-      "G",
-      "H",
-      "J",
-      "K",
-      "L",
-      ";",
-      "'",
-      "Enter"
-    ],
-    [
-      "Shift_L",
-      "Z",
-      "X",
-      "C",
-      "V",
-      "B",
-      "N",
-      "M",
-      ",",
-      ".",
-      "/",
-      "Shift_R",
-      "↑"
-    ],
-    [
-      "Ctrl_L",
-      "Super_L",
-      "Alt_L",
-      "Space",
-      "Alt_R",
-      "Super_R",
-      "Ctrl_R",
-      "←",
-      "↓",
-      "→"
-    ]
+    ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace"],
+    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\", "BackspaceAlt"],
+    ["CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "Enter"],
+    ["Shift_L", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "PageUp", "↑", "PageDown"],
+    ["Ctrl_L", "Super_L", "Alt_L", "Space", "Alt_R", "Super_R", "Ctrl_R", "←", "↓", "→"]
   ],
   "keys": {
     "`": {
-      "shifted": "~"
+      "shifted": "~",
+      "width": 2
     },
     "1": {
       "shifted": "!"
@@ -120,6 +103,53 @@
     "=": {
       "shifted": "+"
     },
+    "Backspace": {
+      "label": "⭠"
+    },
+    "Tab": {
+      "label": "⇤\n⇥",
+      "width": 3
+    },
+    "Q": {
+      "label": "q",
+      "shifted": "Q"
+    },
+    "W": {
+      "label": "w",
+      "shifted": "W"
+    },
+    "E": {
+      "label": "e",
+      "shifted": "E"
+    },
+    "R": {
+      "label": "r",
+      "shifted": "R"
+    },
+    "T": {
+      "label": "t",
+      "shifted": "T"
+    },
+    "Y": {
+      "label": "y",
+      "shifted": "Y"
+    },
+    "U": {
+      "label": "u",
+      "shifted": "U"
+    },
+    "I": {
+      "label": "i",
+      "shifted": "I"
+    },
+    "O": {
+      "label": "o",
+      "shifted": "O"
+    },
+    "P": {
+      "label": "p",
+      "shifted": "P"
+    },
     "[": {
       "shifted": "{"
     },
@@ -127,13 +157,110 @@
       "shifted": "}"
     },
     "\\": {
-      "shifted": "|"
+      "shifted": "|",
+      "width": 2,
+      "visible_when": {
+        "row": "number_row",
+        "hidden": false
+      }
+    },
+    "CapsLock": {
+      "label": "Caps\nLock",
+      "width": 4
+    },
+    "A": {
+      "label": "a",
+      "shifted": "A"
+    },
+    "S": {
+      "label": "s",
+      "shifted": "S"
+    },
+    "D": {
+      "label": "d",
+      "shifted": "D"
+    },
+    "F": {
+      "label": "f",
+      "shifted": "F"
+    },
+    "G": {
+      "label": "g",
+      "shifted": "G"
+    },
+    "H": {
+      "label": "h",
+      "shifted": "H"
+    },
+    "J": {
+      "label": "j",
+      "shifted": "J"
+    },
+    "K": {
+      "label": "k",
+      "shifted": "K"
+    },
+    "L": {
+      "label": "l",
+      "shifted": "L"
     },
     ";": {
       "shifted": ":"
     },
     "'": {
       "shifted": "\""
+    },
+    "Enter": {
+      "shape": [
+        {
+          "dx": 3,
+          "dy": -1,
+          "width": 2,
+          "height": 1,
+          "visible_when": {
+            "row": "number_row",
+            "hidden": false
+          }
+        },
+        {
+          "dx": 0,
+          "dy": 0,
+          "width": 5,
+          "height": 1
+        }
+      ]
+    },
+    "Shift_L": {
+      "label": "⇧",
+      "width": 5
+    },
+    "Z": {
+      "label": "z",
+      "shifted": "Z"
+    },
+    "X": {
+      "label": "x",
+      "shifted": "X"
+    },
+    "C": {
+      "label": "c",
+      "shifted": "C"
+    },
+    "V": {
+      "label": "v",
+      "shifted": "V"
+    },
+    "B": {
+      "label": "b",
+      "shifted": "B"
+    },
+    "N": {
+      "label": "n",
+      "shifted": "N"
+    },
+    "M": {
+      "label": "m",
+      "shifted": "M"
     },
     ",": {
       "shifted": "<"
@@ -143,6 +270,44 @@
     },
     "/": {
       "shifted": "?"
+    },
+    "PageUp": {
+      "label": "PgUp"
+    },
+    "PageDown": {
+      "label": "PgDn"
+    },
+    "Ctrl_L": {
+      "label": "Ctrl"
+    },
+    "Super_L": {
+      "label": "⊞"
+    },
+    "Alt_L": {
+      "label": "Alt"
+    },
+    "Space": {
+      "width": 13
+    },
+    "Alt_R": {
+      "label": "Alt Gr"
+    },
+    "Super_R": {
+      "label": "⊞"
+    },
+    "Ctrl_R": {
+      "label": "Ctrl"
+    },
+    "BackspaceAlt": {
+      "label": "⭠",
+      "width": 4,
+      "visible_when": {
+        "row": "number_row",
+        "hidden": true
+      }
+    },
+    " ": {
+      "width": 1
     }
   }
 }

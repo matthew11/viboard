@@ -1032,52 +1032,60 @@ class ThemeController(ControllerBase):
             }}
         """
 
-        grid_margin_px = (
-            1 if self.host.style_variant == "onboard" else 2
-        )
-        css += f"""
+        css += """
             #viboard-main #grid button.join-top,
             #viboard-main #grid button.join-bottom,
             #viboard-main #grid button.join-left,
-            #viboard-main #grid button.join-right {{
+            #viboard-main #grid button.join-right {
                 background-image: none;
                 box-shadow: none;
-            }}
+            }
 
-            #viboard-main #grid button.join-top {{
+            #viboard-main #grid button.join-top {
                 border-top-width: 0px;
-            }}
+            }
 
-            #viboard-main #grid button.join-bottom {{
+            #viboard-main #grid button.join-bottom {
                 border-bottom-width: 0px;
-                margin-bottom: -{grid_margin_px}px;
-            }}
+            }
 
-            #viboard-main #grid button.join-left {{
+            #viboard-main #grid button.join-left {
                 border-left-width: 0px;
                 margin-left: 0px;
-            }}
+            }
 
-            #viboard-main #grid button.join-right {{
+            #viboard-main #grid button.join-right {
                 border-right-width: 0px;
                 margin-right: 0px;
-            }}
+            }
 
-            #viboard-main #grid button.join-top-left {{
+            #viboard-main #grid button.join-gap {
+                min-width: 0px;
+                min-height: 0px;
+                margin: 0px;
+                padding: 0px;
+                border-top-width: 0px;
+                border-bottom-width: 0px;
+                border-radius: 0px;
+                background-image: none;
+                box-shadow: none;
+            }
+
+            #viboard-main #grid button.join-top-left {
                 border-top-left-radius: 0px;
-            }}
+            }
 
-            #viboard-main #grid button.join-top-right {{
+            #viboard-main #grid button.join-top-right {
                 border-top-right-radius: 0px;
-            }}
+            }
 
-            #viboard-main #grid button.join-bottom-left {{
+            #viboard-main #grid button.join-bottom-left {
                 border-bottom-left-radius: 0px;
-            }}
+            }
 
-            #viboard-main #grid button.join-bottom-right {{
+            #viboard-main #grid button.join-bottom-right {
                 border-bottom-right-radius: 0px;
-            }}
+            }
 
         """
 
@@ -1243,6 +1251,10 @@ class ThemeController(ControllerBase):
         except GLib.GError as exc:
             print(f"CSS Error: {exc.message}")
             return
+
+        grid_ui = getattr(self.host, "grid_ui", None)
+        if grid_ui is not None and getattr(grid_ui, "join_layer", None) is not None:
+            grid_ui.schedule_join_gap_layout()
 
         screen = self.host.get_screen()
         if screen is not None and not self._css_provider_registered:

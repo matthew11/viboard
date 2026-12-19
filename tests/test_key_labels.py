@@ -48,6 +48,7 @@ def test_shifted_hint_is_hidden_when_it_matches_the_primary(keyboard):
 
 
 def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     keyboard.layouts.altgr_map = {"Q": "\\", "W": "|"}
     keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
@@ -120,6 +121,53 @@ def test_secondary_font_stays_proportional_to_the_primary(keyboard):
 
     assert primary._fit_font.get_size() < primary_size
     assert secondary._fit_font.get_size() <= primary._fit_font.get_size() * 0.75
+
+
+def test_key_labels_follow_configured_font_family(keyboard):
+    keyboard.layouts.altgr_map = {"Q": "\\"}
+    keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
+    keyboard.show_altgr_values = True
+    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_all()
+    pump()
+    keyboard.grid_ui.update_key_labels()
+    pump()
+    keyboard.grid_ui.fit_label_sizes()
+    pump()
+
+    def q_labels():
+        child = keyboard.grid_ui.key_buttons["Q"].get_child()
+        return [
+            label
+            for label in child.get_children()
+            if isinstance(label, window_module.ShrinkableLabel)
+        ]
+
+    labels = q_labels()
+    assert len(labels) == 3
+    initial_family = labels[0]._fit_font.get_family()
+    custom_family = (
+        "DejaVu Sans Mono"
+        if initial_family != "DejaVu Sans Mono"
+        else "DejaVu Serif"
+    )
+    mode = keyboard.appearance_ui.active_mode()
+
+    assert keyboard.appearance_ui.set_key_font_family(mode, custom_family)
+    pump()
+    keyboard.grid_ui.fit_label_sizes()
+    pump()
+    assert {
+        label._fit_font.get_family() for label in q_labels()
+    } == {custom_family}
+
+    assert keyboard.appearance_ui.set_key_font_family(mode, "")
+    pump()
+    keyboard.grid_ui.fit_label_sizes()
+    pump()
+    assert {
+        label._fit_font.get_family() for label in q_labels()
+    } == {initial_family}
 
 
 def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
@@ -213,6 +261,7 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
 
 
 def test_caps_lock_updates_key_labels_in_place(keyboard):
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True

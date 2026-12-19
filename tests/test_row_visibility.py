@@ -10,6 +10,7 @@ from helpers import pump
 
 def install_hideable_row(keyboard, row_index=0, row_id="number_row"):
     """Mark one row of the active layout as hideable for the test."""
+    keyboard.layouts.set_keyboard_layout("qq-compact")
     config = dict(keyboard.layouts.get_layout_config())
     settings = [
         {
@@ -68,10 +69,17 @@ def test_layout_change_clears_hidden_rows(keyboard):
     install_hideable_row(keyboard)
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
 
-    keyboard.layouts.set_keyboard_layout("qq-compact")
+    keyboard.layouts.set_keyboard_layout("qq-full")
 
     assert keyboard.layouts.hidden_row_ids == set()
-    assert keyboard.layouts.get_row_visibility_options()[0]["hidden"] is False
+    assert all(
+        option["hidden"] is False
+        for option in keyboard.layouts.get_row_visibility_options()
+    )
+
+    keyboard.layouts.set_keyboard_layout("qq-compact")
+    assert keyboard.layouts.hidden_row_ids == {"number_row"}
+    assert keyboard.layouts.get_row_visibility_options()[0]["hidden"] is True
 
 
 def test_hidden_row_state_is_saved_under_the_language(keyboard, isolated_home):
@@ -182,6 +190,10 @@ def test_settings_dialog_lists_and_toggles_hideable_rows(keyboard):
 
 
 def test_settings_dialog_shows_disabled_hint_without_hideable_rows(keyboard):
+    keyboard.layouts.set_keyboard_layout("qq-full")
+    config = dict(keyboard.layouts.get_layout_config())
+    config["row_settings"] = ()
+    keyboard.layouts._active_layout_config = config
     keyboard.settings_ui.open_settings_dialog()
     pump()
 

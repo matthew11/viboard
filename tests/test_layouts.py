@@ -415,22 +415,6 @@ INVALID_LAYOUTS = [
         id="include-unknown",
     ),
     pytest.param(
-        lambda: valid_layout(auto_alternatives="altgr"),
-        id="auto-alternatives-as-string",
-    ),
-    pytest.param(
-        lambda: valid_layout(auto_alternatives=[]),
-        id="auto-alternatives-empty",
-    ),
-    pytest.param(
-        lambda: valid_layout(auto_alternatives=["altgr", 3]),
-        id="auto-alternatives-non-string",
-    ),
-    pytest.param(
-        lambda: valid_layout(auto_alternatives=["does-not-exist"]),
-        id="auto-alternatives-unknown",
-    ),
-    pytest.param(
         lambda: valid_layout(keys={"a": {"altgr": ""}}), id="empty-altgr"
     ),
     pytest.param(
@@ -483,11 +467,17 @@ def test_invalid_json_raises(tmp_path):
 
 def test_discover_packaged_layouts(tmp_path):
     found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "none"))
-    for expected in ("en", "de", "fr", "ru", "sv"):
-        assert expected in found
+    assert set(found) == {"en"}
     assert found["en"]["language"] == "en"
     assert found["en"]["variant"] == "default"
     assert found["en"]["path"].endswith(".json")
+    assert found["en"]["generated"]["arrangement"] == "ansi104"
+    assert found["en"]["generated"]["bundled"] is True
+    config = layouts.load_keyboard_layout(found["en"]["path"])
+    assert "LSGT" not in config["labels"]
+    assert "LSGT" not in config["key_map"]
+    assert config["labels"]["Q"] == "q"
+    assert config["shifted"]["Q"] == "Q"
 
 
 def test_discover_uses_system_dir_and_reports_invalid_files(tmp_path, monkeypatch):
@@ -506,6 +496,36 @@ def test_discover_uses_system_dir_and_reports_invalid_files(tmp_path, monkeypatc
     found = layouts.discover_layouts(user_layout_dir=str(tmp_path / "missing"))
     assert "xx" in found
     assert "xx-bad" in found  # invalid file is still listed for error reporting
+
+
+def test_discover_only_reads_direct_json_files_in_layouts_dirs(
+    tmp_path, monkeypatch
+):
+    system_dir = tmp_path / "languages"
+    layouts_dir = system_dir / "xx" / "layouts"
+    nested_dir = layouts_dir / "nested"
+    nested_dir.mkdir(parents=True)
+    (layouts_dir / "real.json").write_text(
+        json.dumps(valid_layout(id="xx-real", language="xx")), encoding="utf-8"
+    )
+    (nested_dir / "nested.json").write_text(
+        json.dumps(valid_layout(id="xx-nested", language="xx")), encoding="utf-8"
+    )
+    (system_dir / "xx" / "notes.json").write_text(
+        json.dumps(valid_layout(id="xx-notes", language="xx")), encoding="utf-8"
+    )
+    (system_dir / "stray.json").write_text(
+        json.dumps(valid_layout(id="stray", language="xx")), encoding="utf-8"
+    )
+    (system_dir / "xx" / "metadata.json").write_text(
+        json.dumps({"id": "xx", "label": "XX"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(layouts, "SYSTEM_LAYOUT_DIR", str(system_dir))
+
+    discovered = layouts.discover_layouts(
+        user_layout_dir=str(tmp_path / "missing")
+    )
+    assert set(discovered) == {"xx-real"}
 
 
 def test_discover_language_metadata(tmp_path, monkeypatch):

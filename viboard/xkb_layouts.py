@@ -20,7 +20,16 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from .constants import KEY_WIDTHS
-from .key_templates import get_template, render_template
+from .key_templates import (
+    ARRANGEMENTS,
+    ARRANGEMENT_ANSI104,
+    ARRANGEMENT_ISO105,
+    DEFAULT_ARRANGEMENT,
+    get_template,
+    normalize_arrangement,
+    render_template,
+    validate_arrangement,
+)
 from .keymaps import DEFAULT_KEY_MAP
 from .layouts import validate_keyboard_layout
 
@@ -672,10 +681,6 @@ def _display_text(text):
     return text
 
 
-def _has_lsgt(keymap):
-    return any(text is not None for text in _key_levels(keymap, 86))
-
-
 def _character_attributes(key, keymap, force_label=False):
     codes = _evdev_codes()
     code = codes.get(key)
@@ -814,17 +819,19 @@ def generate_layouts(
     options=(),
     model="pc105",
     styles=(DEFAULT_STYLE,),
+    arrangement=DEFAULT_ARRANGEMENT,
 ):
     """Generate the requested layout styles for one XKB source.
 
     The returned mapping is ``style -> layout dict``.  No files are written.
     By default only the compact style is generated; pass an explicit
     ``styles`` tuple to produce the full or mini variants as well.
+    ``arrangement`` selects the ANSI 104 or ISO 105 physical key layout.
     """
     styles = normalize_styles(styles)
+    arrangement = validate_arrangement(arrangement)
     options = tuple(option for option in (options or ()) if option)
     keymap = _compile_keymap(layout, variant, options, model)
-    include_lsgt = _has_lsgt(keymap)
     description = description_for(layout, variant, language)
 
     generated = {
@@ -833,19 +840,29 @@ def generate_layouts(
         "variant": variant or "",
         "options": list(options),
         "model": model or "pc105",
+        "arrangement": arrangement,
     }
 
     result = {}
     for index, (style, style_label) in enumerate(STYLES):
         if style not in styles:
             continue
-        template = get_template(style, include_lsgt=include_lsgt)
+        template = get_template(style, arrangement=arrangement)
         rows, geometry = render_template(template)
         keys = {}
 
         for key, (width, height) in geometry.items():
             if key in CHARACTER_KEYS:
                 attributes = _character_attributes(key, keymap)
+                if key == "LSGT" and attributes.get("label") == "LSGT":
+                    # Generic pc symbols for the ISO extra key when the
+                    # selected XKB layout defines no printable level there.
+                    attributes = {
+                        "label": "<",
+                        "shifted": ">",
+                        "altgr": "|",
+                        "altgr_shift": "¦",
+                    }
             else:
                 attributes = _control_attributes(key)
             default_width = KEY_WIDTHS.get(key, 2)

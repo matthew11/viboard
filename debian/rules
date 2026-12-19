@@ -5,3 +5,11 @@
 
 override_dh_auto_configure:
 	dh_auto_configure --buildsystem=meson --builddirectory=builddir -- --prefix=/usr
+
+# The Debian package ships the udev rule in /usr/lib/udev/rules.d (see
+# debian/viboard.install) and loads the module via /usr/lib/modules-load.d.
+# Drop the helper copy that Meson installs for source/local installations.
+override_dh_auto_install:
+	dh_auto_install --buildsystem=meson --builddirectory=builddir
+	rm -f debian/viboard/usr/share/viboard/udev/70-viboard-uinput.rules
+	rmdir --ignore-fail-on-non-empty debian/viboard/usr/share/viboard/udev

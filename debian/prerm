@@ -1,20 +1,16 @@
 #!/bin/sh
 set -e
 
-RULE=/etc/udev/rules.d/70-viboard-uinput.rules
+LEGACY_RULE=/etc/udev/rules.d/70-viboard-uinput.rules
 
 case "$1" in
   remove|deconfigure)
-    if [ -e "$RULE" ]; then
-      rm -f "$RULE"
-      if command -v udevadm >/dev/null 2>&1; then
-        udevadm control --reload-rules >/dev/null 2>&1 || true
-        if [ -e /dev/uinput ]; then
-          udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
-        fi
-      fi
+    if [ -e "$LEGACY_RULE" ]; then
+      rm -f "$LEGACY_RULE"
     fi
     ;;
 esac
+
+#DEBHELPER#
 
 exit 0

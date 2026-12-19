@@ -6,3 +6,9 @@ AUR/viboard/
 AUR/*.tar.zst
 .pytest_cache/
 /.idea
+/build-deb/
+/debian/.debhelper/
+/debian/files
+/debian/viboard/
+/debian/*.substvars
+/debian/*.debhelper.log

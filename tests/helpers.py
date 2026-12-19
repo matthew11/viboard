@@ -135,3 +135,17 @@ def pump_until(predicate, timeout_ms=1000):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.001)
+
+
+def visible_border_box(widget, reference):
+    """Return a widget's CSS border box in ``reference`` coordinates."""
+    allocation = widget.get_allocation()
+    x, y = widget.translate_coordinates(reference, 0, 0)
+    style = widget.get_style_context()
+    margin = style.get_margin(style.get_state())
+    return (
+        x + margin.left,
+        y + margin.top,
+        x + allocation.width - margin.right,
+        y + allocation.height - margin.bottom,
+    )

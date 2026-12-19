@@ -298,6 +298,7 @@ def test_language_switch_cancels_a_pending_load_start(keyboard, monkeypatch):
 
 def test_missing_dictionary_hides_the_strip_and_shows_a_warning(keyboard):
     service = install_fake_service(keyboard)
+    keyboard.layouts.language_metadata["fr"] = {"label": "French"}
     keyboard.suggestions_ui.text_prediction_enabled = True
     install_engine(service, "fr", loaded=True, load_error="missing")
 

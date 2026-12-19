@@ -37,7 +37,6 @@ ALTERNATIVE_INCLUDE_GROUPS = (
     "shift",
     "hidden",
 )
-AUTO_ALTERNATIVE_SOURCES = ("altgr", "shifted")
 
 
 def get_layout_directories(user_layout_dir=USER_LAYOUT_DIR):
@@ -110,16 +109,25 @@ def discover_layouts(user_layout_dir=USER_LAYOUT_DIR):
     Invalid files are still listed so their loading error can be shown to the user.
     """
     layouts = {}
-    for layout_dir in get_layout_directories(user_layout_dir):
-        if not os.path.isdir(layout_dir):
+    for languages_dir in get_layout_directories(user_layout_dir):
+        if not os.path.isdir(languages_dir):
             continue
 
-        for root, dirs, files in os.walk(layout_dir):
-            for filename in files:
-                if not filename.endswith(".json") or filename == "metadata.json":
+        for language_name in sorted(os.listdir(languages_dir)):
+            layouts_dir = os.path.join(
+                languages_dir, language_name, "layouts"
+            )
+            if not os.path.isdir(layouts_dir):
+                continue
+
+            for filename in sorted(os.listdir(layouts_dir)):
+                if not filename.endswith(".json"):
                     continue
 
-                path = os.path.join(root, filename)
+                path = os.path.join(layouts_dir, filename)
+                if not os.path.isfile(path):
+                    continue
+
                 try:
                     metadata = _extract_layout_metadata(path)
                 except (OSError, ValueError) as exc:
@@ -587,7 +595,6 @@ def load_keyboard_layout(path):
             ).items()
         },
         "alternative_include": tuple(layout.get("alternative_include", ())),
-        "auto_alternatives": tuple(layout.get("auto_alternatives", ())),
         "generated": layout.get("generated"),
     }
 
@@ -648,26 +655,23 @@ def validate_keyboard_layout(layout, path):
         if not isinstance(layout["variant"], str) or not layout["variant"]:
             raise ValueError("variant must be a non-empty string")
 
-    for field in ("alternative_include", "auto_alternatives"):
-        values = layout.get(field)
-        if values is None:
-            continue
+    alternative_include = layout.get("alternative_include")
+    if alternative_include is not None:
         if (
-            not isinstance(values, list)
-            or not values
-            or not all(isinstance(value, str) and value for value in values)
+            not isinstance(alternative_include, list)
+            or not alternative_include
+            or not all(
+                isinstance(value, str) and value
+                for value in alternative_include
+            )
         ):
             raise ValueError(
-                f"{field} must be a non-empty list of non-empty strings"
+                "alternative_include must be a non-empty list of non-empty strings"
             )
-        if field == "alternative_include":
-            allowed = ALTERNATIVE_INCLUDE_GROUPS
-        else:
-            allowed = AUTO_ALTERNATIVE_SOURCES
-        for value in values:
-            if value not in allowed:
+        for value in alternative_include:
+            if value not in ALTERNATIVE_INCLUDE_GROUPS:
                 raise ValueError(
-                    f"unknown {field} value: {value}"
+                    f"unknown alternative_include value: {value}"
                 )
 
     keys = layout.get("keys")

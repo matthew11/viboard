@@ -36,11 +36,13 @@ APPEARANCE_VISUAL_KEYS = (
     "opacity",
     "show_altgr_values",
     "show_shifted_values",
+    "key_font_family",
 )
 
 DEFAULT_STYLE_VARIANT = "onboard"
 DEFAULT_BG_COLOR = "0,0,0"
 DEFAULT_OPACITY = "0.90"
+DEFAULT_KEY_FONT_FAMILY = ""
 
 
 def appearance_mode(window_mode):
@@ -89,6 +91,12 @@ def normalize_shifted_values(value):
     return SHIFTED_VALUES_OFF
 
 
+def normalize_font_family(value):
+    if not isinstance(value, str):
+        return DEFAULT_KEY_FONT_FAMILY
+    return value.strip()
+
+
 def default_mode_appearance():
     return {
         "style_variant": DEFAULT_STYLE_VARIANT,
@@ -96,6 +104,7 @@ def default_mode_appearance():
         "opacity": DEFAULT_OPACITY,
         "show_altgr_values": False,
         "show_shifted_values": SHIFTED_VALUES_OFF,
+        "key_font_family": DEFAULT_KEY_FONT_FAMILY,
         "header": default_header_mode_layout(),
     }
 
@@ -124,6 +133,9 @@ def normalize_mode_appearance(raw):
         ),
         "show_shifted_values": normalize_shifted_values(
             raw.get("show_shifted_values", SHIFTED_VALUES_OFF)
+        ),
+        "key_font_family": normalize_font_family(
+            raw.get("key_font_family", DEFAULT_KEY_FONT_FAMILY)
         ),
         "header": normalize_header_mode(raw.get("header")),
     }
@@ -193,6 +205,7 @@ class AppearanceController(ControllerBase):
         self.host.bg_color = visual["bg_color"]
         self.host.show_altgr_values = visual["show_altgr_values"]
         self.host.show_shifted_values = visual["show_shifted_values"]
+        self.host.key_font_family = visual["key_font_family"]
         self.host.theme.opacity = visual["opacity"]
 
     def _sync_controls(self):
@@ -283,6 +296,24 @@ class AppearanceController(ControllerBase):
         if mode == self.active_mode():
             self.host.show_shifted_values = normalized
             self.host.grid_ui.update_key_labels()
+        if sync_controls:
+            self.host.settings_ui.sync_appearance_controls()
+        return True
+
+    def set_key_font_family(self, mode, family, sync_controls=True):
+        if mode not in APPEARANCE_MODES:
+            return False
+        normalized = normalize_font_family(family)
+        appearance = self._copy_appearance()
+        if appearance[mode]["key_font_family"] == normalized:
+            return False
+        appearance[mode]["key_font_family"] = normalized
+        self._store_appearance(appearance)
+        if mode == self.active_mode():
+            self.host.key_font_family = normalized
+            self.host.grid_ui.refresh_key_font()
+            if self.host.input.alternatives_popup is not None:
+                self.host.input.alternatives_popup.refresh()
         if sync_controls:
             self.host.settings_ui.sync_appearance_controls()
         return True

@@ -26,6 +26,7 @@ def test_default_appearance_contains_visual_and_header_defaults():
         assert data["opacity"] == "0.90"
         assert data["show_altgr_values"] is False
         assert data["show_shifted_values"] == SHIFTED_VALUES_OFF
+        assert data["key_font_family"] == ""
         header = data["header"]
         assert header["enabled"] is True
         assert header["show_close"] is True
@@ -51,6 +52,7 @@ def test_parse_appearance_normalizes_visuals_and_header():
             "opacity": 3,
             "show_altgr_values": "yes",
             "show_shifted_values": "non-letters",
+            "key_font_family": "  Noto Sans  ",
             "header": {
                 "height": 9999,
                 "show_close": False,
@@ -72,6 +74,7 @@ def test_parse_appearance_normalizes_visuals_and_header():
     assert floating["opacity"] == "1.00"
     assert floating["show_altgr_values"] is True
     assert floating["show_shifted_values"] == "non_letters"
+    assert floating["key_font_family"] == "Noto Sans"
 
     header = floating["header"]
     assert header["height"] == 400
@@ -94,6 +97,7 @@ def test_parse_dump_roundtrip_preserves_appearance_and_header():
     appearance[APPEARANCE_FLOATING]["opacity"] = "0.55"
     appearance[APPEARANCE_FLOATING]["show_altgr_values"] = True
     appearance[APPEARANCE_FLOATING]["show_shifted_values"] = "all"
+    appearance[APPEARANCE_FLOATING]["key_font_family"] = "Noto Sans"
     appearance[APPEARANCE_DOCKED]["header"]["show_close"] = False
     appearance[APPEARANCE_DOCKED]["header"]["height"] = 96
 
@@ -137,6 +141,11 @@ def test_inactive_mode_changes_do_not_touch_the_live_window(keyboard):
     assert keyboard.appearance[APPEARANCE_DOCKED]["show_shifted_values"] == (
         "all"
     )
+    assert appearance_ui.set_key_font_family(APPEARANCE_DOCKED, "Noto Sans")
+    assert keyboard.key_font_family == ""
+    assert keyboard.appearance[APPEARANCE_DOCKED]["key_font_family"] == (
+        "Noto Sans"
+    )
     assert (
         keyboard.config["settings"]["appearance"][APPEARANCE_DOCKED][
             "show_shifted_values"
@@ -166,6 +175,11 @@ def test_active_mode_changes_update_live_window_and_controls(keyboard):
     )
     assert keyboard.show_shifted_values == "all"
 
+    assert appearance_ui.set_key_font_family(
+        APPEARANCE_FLOATING, "Noto Sans"
+    )
+    assert keyboard.key_font_family == "Noto Sans"
+
 
 def test_sync_live_from_store_applies_the_new_active_mode(keyboard):
     appearance_ui = keyboard.appearance_ui
@@ -175,6 +189,7 @@ def test_sync_live_from_store_applies_the_new_active_mode(keyboard):
     appearance_ui.set_opacity(APPEARANCE_DOCKED, 0.45)
     appearance_ui.set_show_altgr_values(APPEARANCE_DOCKED, True)
     appearance_ui.set_show_shifted_values(APPEARANCE_DOCKED, "non_letters")
+    appearance_ui.set_key_font_family(APPEARANCE_DOCKED, "Noto Sans")
 
     keyboard.window_mode = "dock_bottom"
     appearance_ui.sync_live_from_store()
@@ -184,6 +199,7 @@ def test_sync_live_from_store_applies_the_new_active_mode(keyboard):
     assert keyboard.theme.opacity == "0.45"
     assert keyboard.show_altgr_values is True
     assert keyboard.show_shifted_values == "non_letters"
+    assert keyboard.key_font_family == "Noto Sans"
 
 
 def test_lockscreen_uses_active_appearance_but_forces_opacity(make_keyboard):
@@ -196,6 +212,9 @@ def test_lockscreen_uses_active_appearance_but_forces_opacity(make_keyboard):
     normal.appearance_ui.set_show_shifted_values(
         APPEARANCE_DOCKED, "all"
     )
+    normal.appearance_ui.set_key_font_family(
+        APPEARANCE_DOCKED, "Noto Sans"
+    )
     normal.window_mode = "dock_bottom"
 
     lockscreen = make_keyboard(
@@ -207,6 +226,7 @@ def test_lockscreen_uses_active_appearance_but_forces_opacity(make_keyboard):
     assert lockscreen.style_variant == "enhanced"
     assert lockscreen.show_altgr_values is True
     assert lockscreen.show_shifted_values == "all"
+    assert lockscreen.key_font_family == "Noto Sans"
     assert normal.theme.opacity == "0.90"
 
 

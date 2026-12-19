@@ -291,24 +291,44 @@ class KeyboardInputController(ControllerBase):
         if update_labels:
             self.host.grid_ui.update_key_labels()
 
-    def _update_modifier_button(self, key_event):
-        state = self.modifier_states[key_event]
-        button = self.host.grid_ui.modifier_buttons.get(key_event)
-        if button is not None:
+    def _key_part_buttons(self, key_event):
+        grid_ui = self.host.grid_ui
+        buttons = list(getattr(grid_ui, "key_parts", {}).get(key_event, ()))
+        for button in getattr(grid_ui, "key_join_gaps", {}).get(key_event, ()):
+            if button not in buttons:
+                buttons.append(button)
+        if not buttons:
+            primary = grid_ui.modifier_buttons.get(
+                key_event
+            ) or grid_ui.key_buttons.get(key_event)
+            if primary is not None:
+                buttons.append(primary)
+        return buttons
+
+    def _apply_modifier_classes(self, key_event, state_class):
+        for button in self._key_part_buttons(key_event):
             style_context = button.get_style_context()
             for css_class in (
                 *LEGACY_MODIFIER_CLASSES,
                 *MODIFIER_STATE_CLASSES,
             ):
                 style_context.remove_class(css_class)
+            if state_class is not None:
+                style_context.add_class(state_class)
 
+    def _update_modifier_button(self, key_event):
+        state = self.modifier_states[key_event]
+        button = self.host.grid_ui.modifier_buttons.get(key_event)
+        if button is not None:
             if state == MODIFIER_ONESHOT:
-                style_context.add_class("modifier-oneshot")
+                state_class = "modifier-oneshot"
             elif state == MODIFIER_LOCKED:
-                style_context.add_class("modifier-locked")
+                state_class = "modifier-locked"
             elif state == MODIFIER_DIRECT_LOCKED:
-                style_context.add_class("modifier-direct-locked")
-
+                state_class = "modifier-direct-locked"
+            else:
+                state_class = None
+            self._apply_modifier_classes(key_event, state_class)
             button.set_tooltip_text(self.get_modifier_tooltip(key_event))
 
         header_ui = getattr(self.host, "header_ui", None)
@@ -381,14 +401,9 @@ class KeyboardInputController(ControllerBase):
         self.caps_lock_active = active
         button = self.host.grid_ui.key_buttons.get("CapsLock")
         if button is not None:
-            style_context = button.get_style_context()
-            for css_class in (
-                *LEGACY_MODIFIER_CLASSES,
-                *MODIFIER_STATE_CLASSES,
-            ):
-                style_context.remove_class(css_class)
-            if active:
-                style_context.add_class("modifier-locked")
+            self._apply_modifier_classes(
+                "CapsLock", "modifier-locked" if active else None
+            )
         self.host.grid_ui.update_key_labels()
 
     def toggle_caps_lock(self):

@@ -188,6 +188,7 @@ class LayoutController(ControllerBase):
         options=(),
         model="pc105",
         styles=("compact",),
+        arrangement=None,
     ):
         """Generate the requested XKB styles for a language when missing.
 
@@ -197,6 +198,7 @@ class LayoutController(ControllerBase):
         from . import xkb_layouts
 
         styles = xkb_layouts.normalize_styles(styles)
+        arrangement = self.resolve_xkb_arrangement(arrangement)
         all_ids = xkb_layouts.generated_layout_ids(xkb_layout, xkb_variant)
         ids = {style: all_ids[style] for style in styles}
         if all(layout_id in self.keyboard_layouts for layout_id in ids.values()):
@@ -209,6 +211,7 @@ class LayoutController(ControllerBase):
             options=options,
             model=model,
             styles=styles,
+            arrangement=arrangement,
         )
         description = xkb_layouts.description_for(
             xkb_layout, xkb_variant, language
@@ -241,23 +244,50 @@ class LayoutController(ControllerBase):
         self._active_layout_config = None
         self.invalidate_effective_layout()
 
-    def reload_layouts(self):
-        """Reload discovered layouts and rebuild the active keyboard."""
-        self.refresh_layout_discovery()
+    def reload_current_layout(self, rediscover=False):
+        """Reload the active layout file from disk.
+
+        When ``rediscover`` is true, the language layout directories are
+        rescanned first so new or removed layout files are picked up as well.
+        """
+        if rediscover:
+            self.refresh_layout_discovery()
         target = self.normalize_keyboard_layout(self.keyboard_layout)
         self._apply_layout(target)
         self.host.settings_ui.refresh_settings_comboboxes()
 
+    def reload_layouts(self):
+        """Reload discovered layouts and rebuild the active keyboard."""
+        self.reload_current_layout(rediscover=True)
+
+    def resolve_xkb_arrangement(self, arrangement=None):
+        from . import xkb_layouts
+
+        if arrangement is None:
+            return xkb_layouts.normalize_arrangement(
+                getattr(
+                    self.host,
+                    "xkb_arrangement",
+                    xkb_layouts.DEFAULT_ARRANGEMENT,
+                )
+            )
+        return xkb_layouts.validate_arrangement(arrangement)
+
     def regenerate_current_language(
-        self, styles=("compact",), options=(), model="pc105"
+        self,
+        styles=("compact",),
+        options=(),
+        model="pc105",
+        arrangement=None,
     ):
         """Regenerate selected XKB layouts for the active language only."""
         from . import xkb_layouts
 
         try:
             styles = xkb_layouts.normalize_styles(styles)
-        except ValueError:
-            return "Select at least one layout variant to regenerate."
+            arrangement = self.resolve_xkb_arrangement(arrangement)
+        except ValueError as exc:
+            return str(exc)
 
         language = self.host.language
         sources = set()
@@ -309,6 +339,7 @@ class LayoutController(ControllerBase):
                 options=options,
                 model=model,
                 styles=styles,
+                arrangement=arrangement,
             )
             description = xkb_layouts.description_for(
                 xkb_layout, xkb_variant, language
@@ -327,9 +358,13 @@ class LayoutController(ControllerBase):
 
         self.reload_layouts()
         noun = "layout" if generated_count == 1 else "layouts"
+        arrangement_label = dict(xkb_layouts.ARRANGEMENTS).get(
+            arrangement, arrangement
+        )
         return (
             f"Regenerated {generated_count} {noun} for "
-            f"{self.language_label(language)} ({new_count} new)."
+            f"{self.language_label(language)} ({arrangement_label}, "
+            f"{new_count} new)."
         )
 
 
@@ -1005,14 +1040,6 @@ class LayoutController(ControllerBase):
                         add(key_event, char)
             else:
                 print(f"Warning: Unknown alternative_include group: {group}")
-
-        auto_sources = (config or {}).get("auto_alternatives", ())
-        if "altgr" in auto_sources:
-            for key_event, char in (config or {}).get("altgr", {}).items():
-                add(key_event, char)
-        if "shifted" in auto_sources:
-            for key_event, char in (config or {}).get("shifted", {}).items():
-                add(key_event, char)
 
         return alternatives
 

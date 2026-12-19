@@ -67,6 +67,7 @@ class SettingsHost:
         self.pos_y = 0
         self.config_pos_x = 0
         self.config_pos_y = 0
+        self.key_font_family = ""
 
     def normalize_shifted_values_mode(self, mode):
         value = str(mode).strip().lower().replace("-", "_")
@@ -100,7 +101,7 @@ def read_settings(settings=None, languages=None):
 
 FULL_CONFIG = """\
 [DEFAULT]
-appearance = {"floating":{"style_variant":"enhanced","bg_color":"10, 20, 30","opacity":"0.75","show_altgr_values":true,"show_shifted_values":"non_letters"}}
+appearance = {"floating":{"style_variant":"enhanced","bg_color":"10, 20, 30","opacity":"0.75","show_altgr_values":true,"show_shifted_values":"non_letters","key_font_family":"Noto Sans"}}
 text_prediction_enabled = False
 start_minimized = True
 tray_icon_enabled = False
@@ -108,6 +109,7 @@ gesture_enabled = False
 gesture_visual_feedback_enabled = False
 language = en
 auto_layout = False
+xkb_arrangement = ansi104
 auto_show_on_focus = False
 auto_hide_enabled = False
 auto_visibility_enabled = False
@@ -138,6 +140,7 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.suggestions_ui.text_prediction_enabled is False
     assert keyboard.language == "en"
     assert keyboard.auto_layout is False
+    assert keyboard.xkb_arrangement == "ansi104"
     assert keyboard.auto_show_on_focus is False
     assert keyboard.auto_hide_enabled is False
     assert keyboard.auto_visibility_enabled is False
@@ -149,6 +152,7 @@ def test_reads_all_settings(make_keyboard):
     assert keyboard.alternatives_enabled is False
     assert keyboard.show_altgr_values is True
     assert keyboard.show_shifted_values == "non_letters"
+    assert keyboard.key_font_family == "Noto Sans"
     assert keyboard.modifier_single_action == "locked"
     assert keyboard.modifier_double_action == "off"
     assert keyboard.modifier_long_action == "panel"
@@ -241,11 +245,16 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
         settings["appearance"]["floating"]["show_shifted_values"]
         == "non_letters"
     )
+    assert (
+        settings["appearance"]["floating"]["key_font_family"]
+        == "Noto Sans"
+    )
     assert settings["modifier_single_action"] == "locked"
     assert settings["modifier_double_action"] == "off"
     assert settings["modifier_long_action"] == "panel"
     assert settings["modifier_long_press_delay_ms"] == 650
     assert settings["language"] == "qq"
+    assert settings["xkb_arrangement"] == "ansi104"
     assert settings["auto_show_on_focus"] is True
     assert settings["auto_hide_enabled"] is False
     assert settings["auto_visibility_enabled"] is False
@@ -267,6 +276,9 @@ def test_defaults_are_loaded_without_a_config_file():
     for mode in (APPEARANCE_FLOATING, APPEARANCE_DOCKED):
         assert host.appearance[mode]["show_altgr_values"] is False
         assert host.appearance[mode]["show_shifted_values"] == "off"
+        assert host.appearance[mode]["key_font_family"] == ""
+    assert host.key_font_family == ""
+    assert host.xkb_arrangement == "iso105"
     assert host.modifier_single_action == "oneshot"
     assert host.modifier_double_action == "panel"
     assert host.modifier_long_action == "locked"
@@ -275,6 +287,25 @@ def test_defaults_are_loaded_without_a_config_file():
     assert host.auto_hide_enabled is True
     assert host.auto_visibility_enabled is True
     assert host.sandbox_kwin_rule_notice_seen is False
+
+
+def test_xkb_arrangement_normalization():
+    assert read_settings().xkb_arrangement == "iso105"
+    assert (
+        read_settings({"xkb_arrangement": "ANSI 104"}).xkb_arrangement
+        == "ansi104"
+    )
+    assert (
+        read_settings({"xkb_arrangement": "iso-105"}).xkb_arrangement
+        == "iso105"
+    )
+    assert (
+        read_settings({"xkb_arrangement": "unknown"}).xkb_arrangement
+        == "iso105"
+    )
+    assert (
+        read_settings({"xkb_arrangement": 3}).xkb_arrangement == "iso105"
+    )
 
 
 def test_lockscreen_height_defaults_and_clamps():
@@ -406,6 +437,9 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal.appearance_ui.set_show_shifted_values(
         APPEARANCE_FLOATING, "all"
     )
+    normal.appearance_ui.set_key_font_family(
+        APPEARANCE_FLOATING, "DejaVu Serif"
+    )
     normal.key_repeat_enabled = False
     normal.key_repeat_interval_ms = 250
     normal.lockscreen_height = 420
@@ -414,6 +448,7 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal.modifier_single_action = "locked"
     normal.modifier_long_press_delay_ms = 700
     normal.language = "qq"
+    normal.xkb_arrangement = "ansi104"
     normal.layout_preferences = {
         "qq": {"portrait": "qq-compact", "landscape": "qq-full"}
     }
@@ -427,6 +462,7 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     assert lockscreen.bg_color == target_color[1]
     assert lockscreen.style_variant == "enhanced"
     assert lockscreen.show_shifted_values == "all"
+    assert lockscreen.key_font_family == "DejaVu Serif"
     assert lockscreen.key_repeat_enabled is False
     assert lockscreen.key_repeat_interval_ms == 250
     assert lockscreen.lockscreen_height == 420
@@ -435,6 +471,7 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     assert lockscreen.modifier_single_action == "locked"
     assert lockscreen.modifier_long_press_delay_ms == 700
     assert lockscreen.language == "qq"
+    assert lockscreen.xkb_arrangement == "ansi104"
 
 
 def test_lockscreen_overrides_do_not_touch_shared_settings(make_keyboard):

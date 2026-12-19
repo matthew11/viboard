@@ -22,6 +22,39 @@ MINI_WIDTH = 26
 FULL_WIDTH = 37
 FULL_NUMPAD_WIDTH = 46
 
+ARRANGEMENT_ANSI104 = "ansi104"
+ARRANGEMENT_ISO105 = "iso105"
+ARRANGEMENTS = (
+    (ARRANGEMENT_ANSI104, "ANSI 104"),
+    (ARRANGEMENT_ISO105, "ISO 105"),
+)
+DEFAULT_ARRANGEMENT = ARRANGEMENT_ISO105
+
+
+def canonical_arrangement(value):
+    if not isinstance(value, str):
+        return None
+    token = "".join(
+        character for character in value.strip().lower()
+        if character.isalnum()
+    )
+    if token == ARRANGEMENT_ANSI104:
+        return ARRANGEMENT_ANSI104
+    if token == ARRANGEMENT_ISO105:
+        return ARRANGEMENT_ISO105
+    return None
+
+
+def normalize_arrangement(value):
+    return canonical_arrangement(value) or DEFAULT_ARRANGEMENT
+
+
+def validate_arrangement(value):
+    arrangement = canonical_arrangement(value)
+    if arrangement is None:
+        raise ValueError(f"unknown keyboard arrangement: {value!r}")
+    return arrangement
+
 
 @dataclass(frozen=True)
 class Placement:
@@ -88,9 +121,15 @@ def _add(placements, key, row, col, width=2, height=1):
 
 
 def _main_placements(
-    include_lsgt=True, row_offset=0, nav_arrows=False, wide_bottom=False
+    arrangement=DEFAULT_ARRANGEMENT,
+    row_offset=0,
+    nav_arrows=False,
+    wide_bottom=False,
 ):
     """Build the five-row main block used by every template."""
+    arrangement = validate_arrangement(arrangement)
+    iso = arrangement == ARRANGEMENT_ISO105
+    iso_full = iso and nav_arrows
     placements = []
 
     # Number row.  The key ids are physical positions; the labels come from
@@ -109,19 +148,25 @@ def _main_placements(
         4 if nav_arrows else 5,
     )
 
-    # Tab row.
+    # Tab row.  ISO 105 moves backslash to the home row and gives Enter a
+    # tall L shape spanning the two rows.  The compact five-row template has
+    # no room for that split, so it keeps its existing Enter/backslash
+    # compromise and only follows the bottom-row arrangement.
     _add(placements, "Tab", row_offset + 1, 0, 3)
     for index, key in enumerate(TAB_LETTERS):
         _add(placements, key, row_offset + 1, 3 + index * 2, 2)
     _add(placements, "[", row_offset + 1, 23, 2)
     _add(placements, "]", row_offset + 1, 25, 2)
-    _add(
-        placements,
-        "\\",
-        row_offset + 1,
-        27,
-        3 if nav_arrows else 2,
-    )
+    if iso_full:
+        _add(placements, "Enter", row_offset + 1, 27, 3)
+    else:
+        _add(
+            placements,
+            "\\",
+            row_offset + 1,
+            27,
+            3 if nav_arrows else 2,
+        )
 
     # Home row.
     _add(placements, "CapsLock", row_offset + 2, 0, 4)
@@ -129,19 +174,20 @@ def _main_placements(
         _add(placements, key, row_offset + 2, 4 + index * 2, 2)
     _add(placements, ";", row_offset + 2, 22, 2)
     _add(placements, "'", row_offset + 2, 24, 2)
-    _add(
-        placements,
-        "Enter",
-        row_offset + 2,
-        26,
-        4 if nav_arrows else 5,
-    )
+    if iso_full:
+        _add(placements, "\\", row_offset + 2, 26, 2)
+    else:
+        _add(
+            placements,
+            "Enter",
+            row_offset + 2,
+            26,
+            4 if nav_arrows else 5,
+        )
 
-    # Bottom letter row.  The ISO extra key is optional: on layouts without a
-    # useful symbol there the wider Shift key keeps the row aligned.  The
-    # compact row widens the left Shift by one unit and the right cluster
-    # moves with it.
-    if include_lsgt:
+    # Bottom letter row.  ISO 105 inserts the extra LSGT key between a
+    # shorter left Shift and Z.  Without it, a wider Shift fills the row.
+    if iso:
         shift_left_width = 3
         _add(placements, "Shift_L", row_offset + 3, 0, shift_left_width)
         _add(placements, "LSGT", row_offset + 3, shift_left_width, 2)
@@ -158,11 +204,12 @@ def _main_placements(
     _add(placements, ".", row_offset + 3, punctuation_start + 2, 2)
     _add(placements, "/", row_offset + 3, punctuation_start + 4, 2)
     if nav_arrows:
-        shift_r_col = 25 if include_lsgt else 24
-        if wide_bottom:
-            shift_r_width = 5 if include_lsgt else 6
+        if iso:
+            shift_r_col = 25
+            shift_r_width = 5 if wide_bottom else 3
         else:
-            shift_r_width = 3 if include_lsgt else 4
+            shift_r_col = 24
+            shift_r_width = 6 if wide_bottom else 4
         _add(placements, "Shift_R", row_offset + 3, shift_r_col, shift_r_width)
         _add(placements, "↑", row_offset + 3, 33, 2)
     else:
@@ -202,17 +249,23 @@ def _main_placements(
     return placements
 
 
-def compact_template(include_lsgt=True):
+def compact_template(arrangement=DEFAULT_ARRANGEMENT):
     """The five-row main block without the function/navigation/numpad area.
 
     The number row can be hidden; the QWERTY row below takes over its keys
     and their alternatives as long-press options.
     """
+    arrangement = validate_arrangement(arrangement)
     return Template(
         name="compact",
         rows=5,
         width=MAIN_WIDTH,
-        placements=tuple(_main_placements(include_lsgt=include_lsgt)),
+        placements=tuple(
+            _main_placements(
+                arrangement=arrangement,
+                nav_arrows=False,
+            )
+        ),
         shapes={
             "Enter": (
                 (
@@ -240,20 +293,29 @@ def compact_template(include_lsgt=True):
     )
 
 
-def full_template(include_lsgt=True, include_numpad=False):
+def full_template(
+    arrangement=DEFAULT_ARRANGEMENT, include_numpad=False
+):
     """A six-row PC-style keyboard.
 
     The default full style omits the numpad; ``include_numpad`` adds the
     five-column numeric block and widens the template accordingly.
     """
+    arrangement = validate_arrangement(arrangement)
     placements = list(
         _main_placements(
-            include_lsgt=include_lsgt,
+            arrangement=arrangement,
             row_offset=1,
             nav_arrows=True,
             wide_bottom=True,
         )
     )
+    shapes = {}
+    if arrangement == ARRANGEMENT_ISO105:
+        shapes["Enter"] = (
+            (0, 0, 3, 1),
+            (1, 1, 2, 1),
+        )
 
     # Function row.  The one-unit gaps keep the four-key groups close while
     # the larger gap before Print Screen separates the system keys.  Print
@@ -303,6 +365,7 @@ def full_template(include_lsgt=True, include_numpad=False):
         rows=6,
         width=FULL_NUMPAD_WIDTH if include_numpad else FULL_WIDTH,
         placements=tuple(placements),
+        shapes=shapes,
         row_settings={
             0: {
                 "id": "function_row",
@@ -314,9 +377,9 @@ def full_template(include_lsgt=True, include_numpad=False):
     )
 
 
-def full_numpad_template(include_lsgt=True):
+def full_numpad_template(arrangement=DEFAULT_ARRANGEMENT):
     """The full style with a numeric keypad."""
-    return full_template(include_lsgt=include_lsgt, include_numpad=True)
+    return full_template(arrangement=arrangement, include_numpad=True)
 
 
 MINI_HIDDEN = (
@@ -358,13 +421,16 @@ MINI_HIDDEN_ALTERNATIVES = {
 }
 
 
-def mini_template(include_lsgt=False):
+def mini_template(arrangement=DEFAULT_ARRANGEMENT):
     """A four-row layout with hidden numbers and rare punctuation.
 
     The hidden number row and punctuation keys are emitted into the layout's
     ``keys`` map (so their characters stay reachable) but not into ``rows``.
-    The visible top-row letters get them as long-press alternatives.
+    The visible top-row letters get them as long-press alternatives.  The
+    physical arrangement does not change the visible mini rows, so LSGT stays
+    available as a hidden key even in ANSI 104 mode.
     """
+    validate_arrangement(arrangement)
     placements = []
 
     # Row 0: Tab + letters + Backspace.
@@ -411,15 +477,16 @@ def mini_template(include_lsgt=False):
     )
 
 
-def get_template(name, include_lsgt=True):
+def get_template(name, arrangement=DEFAULT_ARRANGEMENT):
+    arrangement = validate_arrangement(arrangement)
     if name == "full":
-        return full_template(include_lsgt=include_lsgt)
+        return full_template(arrangement=arrangement)
     if name == "full-numpad":
-        return full_numpad_template(include_lsgt=include_lsgt)
+        return full_numpad_template(arrangement=arrangement)
     if name == "compact":
-        return compact_template(include_lsgt=include_lsgt)
+        return compact_template(arrangement=arrangement)
     if name == "mini":
-        return mini_template(include_lsgt=include_lsgt)
+        return mini_template(arrangement=arrangement)
     raise ValueError(f"Unknown keyboard template: {name}")
 
 

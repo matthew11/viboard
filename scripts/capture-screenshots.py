@@ -48,6 +48,8 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
 
 from viboard import window as window_module  # noqa: E402
+from viboard import xkb_layouts  # noqa: E402
+from viboard.appearance import default_appearance  # noqa: E402
 from viboard.dictionaries import HunspellDictionary  # noqa: E402
 from viboard.keyboard_input import KeyboardInputController  # noqa: E402
 from viboard.language_detection import LanguageDetectionController  # noqa: E402
@@ -104,10 +106,28 @@ def pump(limit=800):
 
 def _settings(**overrides):
     """Return a complete settings dict with sensible screenshot defaults."""
+    header_layout = overrides.pop("header_layout", None)
+    appearance_keys = (
+        "style_variant",
+        "bg_color",
+        "opacity",
+        "show_altgr_values",
+        "show_shifted_values",
+        "key_font_family",
+    )
+    appearance_values = {
+        key: overrides.pop(key)
+        for key in appearance_keys
+        if key in overrides
+    }
+    appearance = default_appearance()
+    for mode in ("floating", "docked"):
+        appearance[mode].update(appearance_values)
+        if header_layout is not None:
+            appearance[mode]["header"] = header_layout[mode]
+
     settings = {
-        "bg_color": "0,0,0",
-        "opacity": "1.00",
-        "style_variant": "onboard",
+        "appearance": appearance,
         "text_prediction_enabled": False,
         "start_minimized": False,
         "tray_icon_enabled": False,
@@ -116,13 +136,12 @@ def _settings(**overrides):
         "key_repeat_interval_ms": 100,
         "lockscreen_height": 370,
         "window_mode": "floating",
+        "xkb_arrangement": "iso105",
         "dock_height": 320,
         "dock_monitor": "built_in",
         "dock_last_output": "",
         "hold_priority": "alternatives",
         "alternatives_enabled": True,
-        "show_altgr_values": False,
-        "show_shifted_values": "non_letters",
         "modifier_single_action": "oneshot",
         "modifier_double_action": "panel",
         "modifier_long_action": "locked",
@@ -137,39 +156,81 @@ def _settings(**overrides):
     return {"version": 1, "settings": settings, "languages": {}}
 
 
+def _header_item(item_id):
+    return {"id": item_id, "options": {}}
+
+
 def _header_layout(show_close=True, height=46, theme_selector=False):
-    right = ["theme_selector", "opacity", "menu"] if theme_selector else ["opacity", "menu"]
+    left = [
+        _header_item("layout_lock"),
+        _header_item("key_repeat"),
+        _header_item("auto_visibility"),
+        _header_item("layout_selector"),
+    ]
+    floating_right = ([_header_item("theme_selector")] if theme_selector else []) + [
+        _header_item("opacity"),
+        _header_item("menu"),
+    ]
     return {
-        "version": 1,
-        "modes": {
-            "floating": {
-                "enabled": True,
-                "show_close": show_close,
-                "height": height,
-                "left": [
-                    "layout_lock",
-                    "key_repeat",
-                    "auto_visibility",
-                    "layout_selector",
-                ],
-                "center": ["title"],
-                "right": right,
-            },
-            "docked": {
-                "enabled": True,
-                "show_close": False,
-                "height": 40,
-                "left": [
-                    "layout_lock",
-                    "key_repeat",
-                    "auto_visibility",
-                    "layout_selector",
-                ],
-                "center": ["title"],
-                "right": ["theme_selector", "opacity", "menu"],
-            },
+        "floating": {
+            "enabled": True,
+            "show_close": show_close,
+            "height": height,
+            "left": list(left),
+            "center": [_header_item("title")],
+            "right": floating_right,
+        },
+        "docked": {
+            "enabled": True,
+            "show_close": False,
+            "height": 40,
+            "left": list(left),
+            "center": [_header_item("title")],
+            "right": [
+                _header_item("theme_selector"),
+                _header_item("opacity"),
+                _header_item("menu"),
+            ],
         },
     }
+
+
+def _prepare_generated_language(
+    language,
+    xkb_layout,
+    styles=("compact",),
+    arrangement="iso105",
+):
+    """Write generated XKB layouts into the isolated capture config."""
+    generated = xkb_layouts.generate_layouts(
+        language,
+        xkb_layout,
+        styles=styles,
+        arrangement=arrangement,
+    )
+    description = xkb_layouts.description_for(xkb_layout, None, language)
+    languages_dir = Path(CAPTURE_HOME) / ".config" / "viboard" / "languages"
+    xkb_layouts.write_generated_layouts(
+        str(languages_dir),
+        language,
+        xkb_layout,
+        "",
+        generated,
+        description=description,
+        write_metadata=True,
+    )
+
+
+def _language_config(language, layout_key, layout_states=None):
+    entry = {
+        "layout_preferences": {
+            "portrait": layout_key,
+            "landscape": layout_key,
+        }
+    }
+    if layout_states:
+        entry["layout_states"] = layout_states
+    return {language: entry}
 
 
 def _write_config(config):
@@ -385,6 +446,7 @@ def main_onboard():
 
 
 def main_lavender():
+    _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
         style_variant="enhanced",
@@ -394,9 +456,10 @@ def main_lavender():
         gesture_visual_feedback_enabled=True,
         header_layout=_header_layout(show_close=True, theme_selector=True),
     )
+    config["languages"] = _language_config("hu", "xkb-hu-compact")
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (960, 420)
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("xkb-hu-compact")
     pump()
     _apply_suggestions(keyboard, "hu", ["hu_HU"], "kösz")
     keyboard.header_ui.use_content_header(True)
@@ -414,12 +477,15 @@ def main_lavender():
 
 
 def alternatives():
+    _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(language="hu", style_variant="onboard")
+    config["languages"] = _language_config("hu", "xkb-hu-compact")
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (960, 420)
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("xkb-hu-compact")
     keyboard.header_ui.use_content_header(True)
     pump()
+    popup = keyboard.input.ensure_alternatives_popup()
 
     content = keyboard.get_child()
     _detach(content)
@@ -428,28 +494,29 @@ def alternatives():
     out = SCREENSHOTS_DIR / "viboard-alternatives.png"
     _capture_pixbuf(offscreen, out)
 
-    popup = keyboard.input.ensure_alternatives_popup()
     button = keyboard.grid_ui.key_buttons.get("O")
     options = keyboard.layouts.get_alternatives_for_press("O")
-    if button is not None and options:
-        popup.show_options(button, "O", options, char_mode=True)
-        pump()
-        overlay_offset = popup.overlay.translate_coordinates(content, 0, 0) or (0, 0)
-        popup_x, popup_y = popup.popup_position
-        popup_width = popup.grid.get_allocated_width()
-        popup_height = popup.grid.get_allocated_height()
-        overlay_image = _render_transparent_widget(
-            popup.grid, popup_width, popup_height
-        )
-        base = Image.open(out).convert("RGBA")
-        base.alpha_composite(
-            overlay_image,
-            (
-                int(overlay_offset[0] + popup_x),
-                int(overlay_offset[1] + popup_y),
-            ),
-        )
-        base.save(out, optimize=True)
+    if button is None or not options:
+        _destroy_offscreen(offscreen, keyboard)
+        raise RuntimeError("Hungarian generated layout has no O alternatives")
+    popup.show_options(button, "O", options, char_mode=True)
+    pump()
+    overlay_offset = popup.overlay.translate_coordinates(content, 0, 0) or (0, 0)
+    popup_x, popup_y = popup.popup_position
+    popup_width = popup.grid.get_allocated_width()
+    popup_height = popup.grid.get_allocated_height()
+    overlay_image = _render_transparent_widget(
+        popup.grid, popup_width, popup_height
+    )
+    base = Image.open(out).convert("RGBA")
+    base.alpha_composite(
+        overlay_image,
+        (
+            int(overlay_offset[0] + popup_x),
+            int(overlay_offset[1] + popup_y),
+        ),
+    )
+    base.save(out, optimize=True)
 
     _destroy_offscreen(offscreen, keyboard)
     _decorate(out, out, dark=True)
@@ -508,21 +575,20 @@ def modifier_options():
 
 
 def compact_rows():
+    _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
         text_prediction_enabled=False,
         header_layout=_header_layout(show_close=True),
     )
-    config["languages"] = {
-        "hu": {
-            "layout_states": {
-                "hu-compact": {"rows": {"number_row": {"hidden": True}}}
-            }
-        }
-    }
+    config["languages"] = _language_config(
+        "hu",
+        "xkb-hu-compact",
+        {"xkb-hu-compact": {"rows": {"number_row": {"hidden": True}}}},
+    )
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (900, 340)
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("xkb-hu-compact")
     pump()
     keyboard.header_ui.use_content_header(True)
     pump()
@@ -538,15 +604,17 @@ def compact_rows():
 
 
 def lockscreen():
+    _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
         lockscreen_height=370,
         text_prediction_enabled=False,
         header_layout=_header_layout(show_close=True),
     )
+    config["languages"] = _language_config("hu", "xkb-hu-compact")
     keyboard = _make_keyboard(config, role="lockscreen")
     keyboard.get_size = lambda: (1240, 370)
-    keyboard.layouts.set_keyboard_layout("hu")
+    keyboard.layouts.set_keyboard_layout("xkb-hu-compact")
     pump()
 
     content = keyboard.get_child()
@@ -560,6 +628,7 @@ def lockscreen():
 
 
 def docked():
+    _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
         window_mode="dock_bottom",
@@ -567,9 +636,10 @@ def docked():
         bg_color="51,65,85",
         header_layout=_header_layout(show_close=False),
     )
+    config["languages"] = _language_config("hu", "xkb-hu-compact")
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (1440, 360)
-    keyboard.layouts.set_keyboard_layout("hu-compact")
+    keyboard.layouts.set_keyboard_layout("xkb-hu-compact")
     keyboard.header_ui.use_content_header(True)
     pump()
 
@@ -591,18 +661,160 @@ def docked():
     return out
 
 
+def _capture_generated_layout(name, style, layout_key, width, height):
+    _prepare_generated_language("hu", "hu", styles=(style,))
+    config = _settings(
+        language="hu",
+        header_layout=_header_layout(show_close=True),
+    )
+    config["languages"] = _language_config("hu", layout_key)
+    keyboard = _make_keyboard(config)
+    keyboard.get_size = lambda: (width, height)
+    keyboard.layouts.set_keyboard_layout(layout_key)
+    keyboard.header_ui.use_content_header(True)
+    pump()
+
+    content = keyboard.get_child()
+    _detach(content)
+    offscreen = _offscreen(content, "viboard-main", width, height)
+    out = SCREENSHOTS_DIR / f"viboard-layout-{name}.png"
+    _capture_pixbuf(offscreen, out)
+    _destroy_offscreen(offscreen, keyboard)
+    _decorate(out, out, dark=True)
+    return out
+
+
+def layout_mini():
+    return _capture_generated_layout(
+        "mini", "mini", "xkb-hu-mini", 820, 350
+    )
+
+
+def layout_compact():
+    return _capture_generated_layout(
+        "compact", "compact", "xkb-hu-compact", 960, 400
+    )
+
+
+def layout_full():
+    return _capture_generated_layout(
+        "full", "full", "xkb-hu-full", 1120, 430
+    )
+
+
+def layout_full_numpad():
+    return _capture_generated_layout(
+        "full-numpad",
+        "full-numpad",
+        "xkb-hu-full-numpad",
+        1360,
+        430,
+    )
+
+
+def _render_generated_preview(layout_key, width, height):
+    """Render one Hungarian XKB-generated layout into an RGBA image."""
+    config = _settings(
+        language="hu",
+        header_layout=_header_layout(show_close=True),
+    )
+    config["languages"] = _language_config("hu", layout_key)
+    keyboard = _make_keyboard(config)
+    keyboard.get_size = lambda: (width, height)
+    keyboard.layouts.set_keyboard_layout(layout_key)
+    pump()
+    keyboard.header_ui.use_content_header(True)
+    pump()
+
+    content = keyboard.get_child()
+    _detach(content)
+    offscreen = _offscreen(content, "viboard-main", width, height)
+    path = Path(CAPTURE_HOME) / f"generated-preview-{layout_key}.png"
+    _capture_pixbuf(offscreen, path)
+    _destroy_offscreen(offscreen, keyboard)
+    image = Image.open(path).convert("RGBA")
+    path.unlink(missing_ok=True)
+    return image
+
+
+def generated_layouts():
+    """Gallery of the four generated Hungarian layout styles."""
+    _prepare_generated_language(
+        "hu",
+        "hu",
+        styles=("compact", "full", "full-numpad", "mini"),
+    )
+    specs = (
+        ("Hungarian compact · ISO 105", "xkb-hu-compact", 900, 330),
+        ("Hungarian full · ISO 105", "xkb-hu-full", 1000, 380),
+        ("Hungarian full + numpad · ISO 105", "xkb-hu-full-numpad", 1240, 380),
+        ("Hungarian mini · ISO 105", "xkb-hu-mini", 760, 310),
+    )
+    frames = [
+        (
+            label,
+            _render_generated_preview(layout_key, width, height),
+        )
+        for label, layout_key, width, height in specs
+    ]
+
+    cell_width = 860
+    cell_height = 400
+    columns = 2
+    rows = 2
+    gap = 24
+    width = columns * cell_width + (columns + 1) * gap
+    height = rows * cell_height + (rows + 1) * gap
+    canvas = _gradient(width, height, (32, 37, 49), (15, 18, 26)).convert("RGBA")
+    draw = ImageDraw.Draw(canvas)
+    label_font = _font(22)
+    for index, (label, frame) in enumerate(frames):
+        column = index % columns
+        row = index // columns
+        x = gap + column * (cell_width + gap)
+        y = gap + row * (cell_height + gap)
+        draw.rounded_rectangle(
+            (x, y, x + cell_width, y + cell_height),
+            radius=16,
+            fill=(42, 48, 63, 255),
+        )
+        draw.text(
+            (x + 24, y + 18),
+            label,
+            font=label_font,
+            fill=(230, 234, 242),
+        )
+        scaled = frame.copy()
+        scaled.thumbnail(
+            (cell_width - 48, cell_height - 76), Image.LANCZOS
+        )
+        canvas.alpha_composite(
+            scaled,
+            (
+                x + (cell_width - scaled.width) // 2,
+                y + 60 + (cell_height - 76 - scaled.height) // 2,
+            ),
+        )
+
+    out = SCREENSHOTS_DIR / "viboard-generated-layouts.png"
+    canvas.convert("RGB").save(out, optimize=True)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Settings dialog
 # ---------------------------------------------------------------------------
 
 
 def _capture_settings(name, page_index, size=(700, 620)):
+    _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
         text_prediction_enabled=True,
         gesture_enabled=True,
         gesture_visual_feedback_enabled=True,
     )
+    config["languages"] = _language_config("hu", "xkb-hu-compact")
     keyboard = _make_keyboard(config)
 
     # The settings dialog uses the desktop GTK theme, so switch to the light
@@ -737,7 +949,7 @@ def themes_gallery():
         background = background.convert("RGBA")
         background.alpha_composite(frame, (0, 0))
         gif_frames.append(
-            background.convert("P", palette=Image.ADAPTIVE, colors=192)
+            background.convert("P", palette=Image.ADAPTIVE, colors=256)
         )
     gif_frames[0].save(
         gif_path,
@@ -745,7 +957,8 @@ def themes_gallery():
         append_images=gif_frames[1:],
         duration=1400,
         loop=0,
-        optimize=True,
+        optimize=False,
+        disposal=2,
     )
     return out, gif_path
 
@@ -763,6 +976,11 @@ SCENARIOS = {
     "compact-rows": compact_rows,
     "lockscreen": lockscreen,
     "docked": docked,
+    "layout-mini": layout_mini,
+    "layout-compact": layout_compact,
+    "layout-full": layout_full,
+    "layout-full-numpad": layout_full_numpad,
+    "generated-layouts": generated_layouts,
     "settings-general": settings_general,
     "settings-typing": settings_typing,
     "settings-layout": settings_layout,

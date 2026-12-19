@@ -1,9 +1,0 @@
-{
-  "id": "fr",
-  "label": "French",
-  "system_codes": ["fr", "fr_FR", "French"],
-  "xkb_layout": "fr",
-  "xkb_variant": "",
-  "default_portrait": "default",
-  "default_landscape": "default"
-}

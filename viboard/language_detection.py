@@ -104,6 +104,18 @@ class LanguageDetectionController(ControllerBase):
             if target != self.host.language:
                 self.host.layouts.apply_language(target)
             self.host.settings_ui.refresh_settings_comboboxes()
+            self._show_layout_import_error(
+                "Could not detect the system keyboard layout",
+                (
+                    f"Viboard is using the "
+                    f"{self.host.layouts.language_label(target)} fallback "
+                    "layout. Select a language and layout in "
+                    "Settings → Layout, or add a layout package under "
+                    "~/.config/viboard/languages/<language>/layouts/. "
+                    "Check that your desktop reports the active keyboard "
+                    "layout."
+                ),
+            )
             return
 
         language = self.resolve_xkb_language(layout, variant)
@@ -138,12 +150,31 @@ class LanguageDetectionController(ControllerBase):
                 f"{layout}/{variant} ({exc})."
             )
             target = None
+            generation_error = exc
+        else:
+            generation_error = None
 
         if target is None:
             target = self.normalize_language(self.host.language)
             if target != self.host.language:
                 self.host.layouts.apply_language(target)
             self.host.settings_ui.refresh_settings_comboboxes()
+            source = layout + (f"/{variant}" if variant else "")
+            fallback = self.host.layouts.language_label(target)
+            reason = (
+                f" ({generation_error})" if generation_error else ""
+            )
+            self._show_layout_import_error(
+                f"Could not generate layout for {source}{reason}",
+                (
+                    f"Viboard is using the {fallback} fallback layout. "
+                    "Install libxkbcommon, xkeyboard-config (xkb-data) and "
+                    "python3-uinput, make sure /usr/share/X11/xkb is "
+                    "readable, or add a manual layout package under "
+                    "~/.config/viboard/languages/<language>/layouts/. "
+                    "See docs/layouts.md for the layout format."
+                ),
+            )
             return
 
         self.host.language = language
@@ -159,10 +190,24 @@ class LanguageDetectionController(ControllerBase):
             target_metadata = self.host.layouts.keyboard_layouts.get(
                 target, {}
             )
-            if not isinstance(
-                target_metadata.get("generated"), dict
+            generated_marker = target_metadata.get("generated")
+            if (
+                not isinstance(generated_marker, dict)
+                or generated_marker.get("bundled")
             ):
                 self._hide_generated_layout_warning()
+
+    def _show_layout_import_error(self, message, detail):
+        if getattr(self.host, "lockscreen_mode", False):
+            return
+        banner = getattr(self.host, "generated_layout_warning", None)
+        if banner is None:
+            return
+        banner.show_warning(
+            message,
+            detail=detail,
+            dismissible=True,
+        )
 
     def _hide_generated_layout_warning(self):
         if getattr(self.host, "lockscreen_mode", False):
@@ -182,7 +227,7 @@ class LanguageDetectionController(ControllerBase):
         banner.show_warning(
             f"Generated layout for {label}",
             detail=(
-                f"No built-in layout matches the system keyboard layout "
+                f"No bundled layout matches the system keyboard layout "
                 f"'{source}', so viboard generated a compact layout from "
                 "XKB. You can generate the full and mini variants in "
                 "Settings → Layout."

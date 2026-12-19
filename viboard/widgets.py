@@ -55,6 +55,13 @@ class ShrinkableLabel(Gtk.Label):
         self._fit_scale = 1.0
         self._fit_key = None
         self._fit_font = None
+        self._base_font = None
+
+    def reset_font_override(self):
+        self.override_font(None)
+        self._fit_scale = 1.0
+        self._fit_key = None
+        self._fit_font = None
 
     def do_get_preferred_width(self):
         _minimum, natural = Gtk.Label.do_get_preferred_width(self)
@@ -90,7 +97,7 @@ class ShrinkableLabel(Gtk.Label):
         self._fit_key = None
         self._fit_font = None
 
-    def fit_text(self, font_size):
+    def fit_text(self, font_size, font_family=None):
         allocation = self.get_allocation()
         if allocation.width <= 1 or allocation.height <= 1:
             return
@@ -99,6 +106,8 @@ class ShrinkableLabel(Gtk.Label):
         current_font = context.get_font_description()
         if current_font is None:
             return
+        if self._base_font is None:
+            self._base_font = current_font.copy()
 
         attrs = self.get_attributes()
         attrs_string = attrs.to_string() if attrs is not None else ""
@@ -112,15 +121,14 @@ class ShrinkableLabel(Gtk.Label):
             allocation.height,
             text,
             attrs_string,
+            font_family or "",
         )
-        if (
-            self._fit_key == key
-            and self._fit_font is not None
-            and current_font.equal(self._fit_font)
-        ):
+        if self._fit_key == key and self._fit_font is not None:
             return
 
-        full_font = current_font.copy()
+        full_font = self._base_font.copy()
+        if font_family:
+            full_font.set_family(font_family)
         full_font.set_absolute_size(effective_font_size * Pango.SCALE)
         layout = Pango.Layout.new(context)
         layout.set_font_description(full_font)

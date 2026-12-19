@@ -46,7 +46,13 @@ from .panel import (
 
 
 from .context import ControllerBase
-from .xkb_layouts import DEFAULT_STYLE, STYLES
+from .xkb_layouts import (
+    ARRANGEMENTS,
+    DEFAULT_ARRANGEMENT,
+    DEFAULT_STYLE,
+    STYLES,
+    normalize_arrangement,
+)
 
 
 def header_key_suggestion_display(value, label=None):
@@ -121,6 +127,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_generated_layout_frame = None
         self.settings_generated_layout_checks = {}
         self.settings_generated_layout_status = None
+        self.settings_generated_arrangement_combo = None
         self.settings_regenerate_xkb_button = None
         self.settings_opacity_scale = None
         self.window_rule_button = None
@@ -134,6 +141,8 @@ class SettingsDialogController(ControllerBase):
         self.appearance_opacity_scales = {}
         self.appearance_altgr_checks = {}
         self.appearance_shifted_combos = {}
+        self.appearance_font_buttons = {}
+        self.appearance_font_reset_buttons = {}
         self.settings_appearance_mode_stack = None
         self.settings_appearance_mode_switcher = None
         self._placement_snapshot = None
@@ -235,7 +244,51 @@ class SettingsDialogController(ControllerBase):
         self.appearance_shifted_combos[mode] = shifted_values_combo
         if mode == active_mode:
             self.settings_shifted_values_combo = shifted_values_combo
+
+        font_label = Gtk.Label(label="Keyboard font", xalign=0)
+        font_button = Gtk.FontButton()
+        font_button.set_title("Select keyboard font")
+        font_button.set_tooltip_text(
+            "Font used for key labels and long-press alternatives. "
+            "Leave at the system default to follow the GTK theme."
+        )
+        default_family = self._widget_default_font_family(font_button)
+        display_family = visual["key_font_family"] or default_family
+        if display_family:
+            font_button.set_font(display_family)
+        font_button.connect(
+            "font-set", self.on_settings_appearance_font_set, mode
+        )
+        reset_font_button = Gtk.Button(label="Default")
+        reset_font_button.set_tooltip_text("Use the system default font.")
+        reset_font_button.connect(
+            "clicked", self.on_settings_appearance_font_reset_clicked, mode
+        )
+        font_row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6
+        )
+        font_row.pack_start(font_button, True, True, 0)
+        font_row.pack_start(reset_font_button, False, False, 0)
+        page.attach(font_label, 0, 4, 1, 1)
+        page.attach(font_row, 1, 4, 1, 1)
+        self.appearance_font_buttons[mode] = font_button
+        self.appearance_font_reset_buttons[mode] = reset_font_button
         return page
+
+    @staticmethod
+    def _font_family_from_button(font_button):
+        font = font_button.get_font()
+        if not font:
+            return ""
+        return Pango.FontDescription.from_string(font).get_family() or ""
+
+    @staticmethod
+    def _widget_default_font_family(widget):
+        context = widget.get_pango_context()
+        description = (
+            context.get_font_description() if context is not None else None
+        )
+        return description.get_family() if description is not None else ""
 
     def create_header_mode_page(self, mode):
         page = self.create_settings_page()
@@ -779,6 +832,38 @@ class SettingsDialogController(ControllerBase):
         )
         generated_hint.set_line_wrap(True)
         generated_box.pack_start(generated_hint, False, False, 0)
+        arrangement_row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
+        )
+        arrangement_label = Gtk.Label(label="Arrangement", xalign=0)
+        arrangement_combo = Gtk.ComboBoxText()
+        for arrangement_id, arrangement_label_text in ARRANGEMENTS:
+            arrangement_combo.append(
+                arrangement_id, arrangement_label_text
+            )
+        arrangement_combo.set_active_id(
+            normalize_arrangement(
+                getattr(
+                    self.host,
+                    "xkb_arrangement",
+                    DEFAULT_ARRANGEMENT,
+                )
+            )
+        )
+        arrangement_combo.set_tooltip_text(
+            "Physical keyboard arrangement used by generated layouts. "
+            "ANSI 104 omits the extra key next to the left Shift; ISO 105 "
+            "includes it and uses an L-shaped Enter. Half-key-width "
+            "approximations apply."
+        )
+        arrangement_combo.connect(
+            "changed",
+            self.on_settings_generated_arrangement_changed,
+        )
+        arrangement_row.pack_start(arrangement_label, False, False, 0)
+        arrangement_row.pack_start(arrangement_combo, False, False, 0)
+        generated_box.pack_start(arrangement_row, False, False, 0)
+        self.settings_generated_arrangement_combo = arrangement_combo
         generated_variants = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=12
         )
@@ -791,7 +876,8 @@ class SettingsDialogController(ControllerBase):
         regenerate_button = Gtk.Button(label="Regenerate selected layouts")
         regenerate_button.set_tooltip_text(
             "Rebuild the selected full, compact and/or mini layouts generated "
-            "from the system XKB layout for the current language."
+            "from the system XKB layout for the current language using the "
+            "selected arrangement."
         )
         regenerate_button.connect(
             "clicked", self.on_settings_regenerate_xkb_clicked
@@ -1159,6 +1245,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_generated_layout_frame = None
         self.settings_generated_layout_checks = {}
         self.settings_generated_layout_status = None
+        self.settings_generated_arrangement_combo = None
         self.settings_regenerate_xkb_button = None
         self._syncing_row_visibility = False
         self._syncing_header_controls = False
@@ -1175,6 +1262,8 @@ class SettingsDialogController(ControllerBase):
         self.appearance_opacity_scales = {}
         self.appearance_altgr_checks = {}
         self.appearance_shifted_combos = {}
+        self.appearance_font_buttons = {}
+        self.appearance_font_reset_buttons = {}
         self.settings_appearance_mode_stack = None
         self.settings_appearance_mode_switcher = None
         if snapshot is not None:
@@ -1379,6 +1468,18 @@ class SettingsDialogController(ControllerBase):
         value = widget.get_active_id()
         if value is not None:
             self.host.appearance_ui.set_show_shifted_values(mode, value)
+
+    def on_settings_appearance_font_set(self, widget, mode):
+        if self._syncing_display_controls:
+            return
+        self.host.appearance_ui.set_key_font_family(
+            mode, self._font_family_from_button(widget)
+        )
+
+    def on_settings_appearance_font_reset_clicked(self, widget, mode):
+        if self._syncing_display_controls:
+            return
+        self.host.appearance_ui.set_key_font_family(mode, "")
 
     def on_settings_key_repeat_interval_changed(self, widget):
         self.host.input.set_key_repeat_interval(widget.get_value())
@@ -2103,6 +2204,21 @@ class SettingsDialogController(ControllerBase):
         self.populate_orientation_layout_combo(
             self.landscape_layout_combo, ORIENTATION_LANDSCAPE
         )
+        if self.settings_generated_arrangement_combo is not None:
+            arrangement = normalize_arrangement(
+                getattr(
+                    self.host,
+                    "xkb_arrangement",
+                    DEFAULT_ARRANGEMENT,
+                )
+            )
+            if (
+                self.settings_generated_arrangement_combo.get_active_id()
+                != arrangement
+            ):
+                self.settings_generated_arrangement_combo.set_active_id(
+                    arrangement
+                )
         self.refresh_row_visibility_controls()
 
     def populate_language_combo(self, combo):
@@ -2140,6 +2256,16 @@ class SettingsDialogController(ControllerBase):
         finally:
             self._syncing_layout_items = False
 
+    def on_settings_generated_arrangement_changed(self, widget):
+        arrangement_id = widget.get_active_id()
+        if arrangement_id is None:
+            return
+        arrangement = normalize_arrangement(arrangement_id)
+        if arrangement == self.host.xkb_arrangement:
+            return
+        self.host.xkb_arrangement = arrangement
+        self.host.settings_io.save_settings()
+
     def on_settings_regenerate_xkb_clicked(self, widget):
         status = self.settings_generated_layout_status
         styles = tuple(
@@ -2153,14 +2279,25 @@ class SettingsDialogController(ControllerBase):
                     "Select at least one layout variant to regenerate."
                 )
             return
-        if not self.confirm_regenerate_xkb_layouts(styles):
+        combo = self.settings_generated_arrangement_combo
+        arrangement = normalize_arrangement(
+            combo.get_active_id()
+            if combo is not None
+            else getattr(
+                self.host, "xkb_arrangement", DEFAULT_ARRANGEMENT
+            )
+        )
+        if not self.confirm_regenerate_xkb_layouts(styles, arrangement):
             if status is not None:
                 status.set_text("Layout regeneration cancelled.")
             return
         try:
             options, model = self.host.language_detector.read_xkb_config()
             message = self.host.layouts.regenerate_current_language(
-                styles=styles, options=options, model=model
+                styles=styles,
+                options=options,
+                model=model,
+                arrangement=arrangement,
             )
         except Exception as exc:
             message = f"Could not regenerate layouts: {exc}"
@@ -2168,9 +2305,19 @@ class SettingsDialogController(ControllerBase):
             status.set_text(message)
         self.refresh_settings_comboboxes()
 
-    def confirm_regenerate_xkb_layouts(self, styles):
+    def confirm_regenerate_xkb_layouts(self, styles, arrangement=None):
         labels = dict(STYLES)
         selected = ", ".join(labels.get(style, style) for style in styles)
+        arrangement = normalize_arrangement(
+            arrangement
+            if arrangement is not None
+            else getattr(
+                self.host, "xkb_arrangement", DEFAULT_ARRANGEMENT
+            )
+        )
+        arrangement_label = dict(ARRANGEMENTS).get(
+            arrangement, arrangement
+        )
         language = self.host.layouts.language_label()
         dialog = Gtk.MessageDialog(
             transient_for=(
@@ -2192,8 +2339,9 @@ class SettingsDialogController(ControllerBase):
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         dialog.format_secondary_text(
             f"The selected generated layouts for {language} will be "
-            f"overwritten: {selected}. Any manual changes made to those "
-            "files will be lost. Built-in layouts are not affected."
+            f"overwritten with {arrangement_label} geometry: {selected}. "
+            "Any manual changes made to those files will be lost. Built-in "
+            "layouts are not affected."
         )
         response = dialog.run()
         dialog.destroy()
@@ -2299,6 +2447,17 @@ class SettingsDialogController(ControllerBase):
                         shifted_combo.set_active_id(
                             visual["show_shifted_values"]
                         )
+                font_button = self.appearance_font_buttons.get(mode)
+                if font_button is not None:
+                    expected = visual["key_font_family"] or (
+                        self._widget_default_font_family(font_button)
+                    )
+                    if (
+                        expected
+                        and self._font_family_from_button(font_button)
+                        != expected
+                    ):
+                        font_button.set_font(expected)
         finally:
             self._syncing_display_controls = False
 

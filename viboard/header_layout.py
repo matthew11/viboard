@@ -86,6 +86,23 @@ HEADER_ITEM_REGISTRY = {
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
     },
+    "reload_layout": {
+        "label": "Reload layout",
+        "description": "Reload the active keyboard layout from disk",
+        "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
+        "allow_multiple": False,
+        "options": {
+            "rediscover_layouts": {
+                "type": "bool",
+                "label": "Rediscover layouts",
+                "default": False,
+                "hint": (
+                    "Also rescan the language layout directories for new "
+                    "or removed layout files"
+                ),
+            },
+        },
+    },
     "close": {
         "label": "Close",
         "description": "Hide the keyboard window",

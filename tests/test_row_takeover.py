@@ -87,7 +87,6 @@ def install_takeover_layout(
     config["labels"] = {key: key.upper() for key in "abcdefghi"}
     config["alternatives"] = {}
     config["alternative_include"] = ()
-    config["auto_alternatives"] = ()
     config["altgr"] = {}
     config["key_map"] = {}
     config["row_settings"] = (

@@ -46,9 +46,13 @@ class KeyboardGridController(ControllerBase):
         super().__init__(host)
         self.grid = None
         self.grid_overlay = None
+        self.join_layer = None
         self.key_buttons = {}
         self.key_parts = {}
+        self.key_join_gaps = {}
         self.key_button_placements = []
+        self._join_gap_entries = []
+        self._join_gap_idle_source_id = None
         self.key_label_cache = {}
         self.modifier_buttons = {}
         self._simple_labels = {}
@@ -80,13 +84,16 @@ class KeyboardGridController(ControllerBase):
 
         self.key_buttons = {}
         self.key_parts = {}
+        self.key_join_gaps = {}
         self.key_button_placements = []
+        self._join_gap_entries = []
         self.key_label_cache = {}
         self.modifier_buttons = {}
         self._simple_labels = {}
         self._overlay_labels = {}
         self._gap_placements = []
         self._cancel_fit_sources()
+        self._clear_join_gaps()
         self._dirty_fit_keys = set()
         self._row_gap_settings = ()
         self._row_gap_boundaries = frozenset()
@@ -114,6 +121,7 @@ class KeyboardGridController(ControllerBase):
         self.create_keys(self.grid)
 
         self.grid.show_all()
+        self.schedule_join_gap_layout()
         self.host.suggestions_ui.update_suggestion_bar_visibility()
         return True
 
@@ -131,6 +139,7 @@ class KeyboardGridController(ControllerBase):
             and self.host.input.alternatives_popup.grid.get_visible()
         ):
             self.host.input.alternatives_popup.refresh()
+        self.schedule_join_gap_layout()
 
     def get_layout_scale(self):
         if getattr(self.host.layouts, "current_layout_error", None) is not None:
@@ -285,9 +294,10 @@ class KeyboardGridController(ControllerBase):
         child = button.get_child()
         if child is None:
             return
+        font_family = getattr(self.host, "key_font_family", "")
         if isinstance(child, ShrinkableLabel):
             if child.get_visible():
-                child.fit_text(self.key_font_size)
+                child.fit_text(self.key_font_size, font_family)
             return
         if not isinstance(child, Gtk.Container):
             return
@@ -299,14 +309,34 @@ class KeyboardGridController(ControllerBase):
         )
         primary_font_size = self.key_font_size
         if primary is not None:
-            primary.fit_text(primary_font_size)
+            primary.fit_text(primary_font_size, font_family)
             primary_font_size *= primary._fit_scale
         for label in labels:
             if label is primary:
                 continue
-            label.fit_text(primary_font_size)
+            label.fit_text(primary_font_size, font_family)
 
         self.shrink_key_labels_to_fit(child, labels)
+
+    def _reset_key_label_fonts(self, widget):
+        if isinstance(widget, ShrinkableLabel):
+            widget.reset_font_override()
+            return
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                self._reset_key_label_fonts(child)
+
+    def refresh_key_font(self):
+        if self.grid is not None:
+            self._reset_key_label_fonts(self.grid)
+        for label in self._simple_labels.values():
+            label.reset_font_override()
+        for entry in self._overlay_labels.values():
+            for role in ("primary", "shifted", "altgr"):
+                label = entry.get(role)
+                if label is not None:
+                    label.reset_font_override()
+        self.schedule_fit_labels()
 
     def shrink_key_labels_to_fit(self, container, labels):
         """Shrink all key labels until their visible boxes do not overlap."""
@@ -725,12 +755,186 @@ class KeyboardGridController(ControllerBase):
             )
             spacer.show()
 
+        self._create_join_gaps()
+
         self._row_gap_settings = self.host.layouts.get_visible_row_settings()
         self._row_gap_boundaries = frozenset(
             self._suppressed_row_boundaries()
         )
         self._row_gap_last_height = None
         self.apply_row_gaps()
+
+    def _clear_join_gaps(self):
+        if self._join_gap_idle_source_id is not None:
+            GLib.source_remove(self._join_gap_idle_source_id)
+            self._join_gap_idle_source_id = None
+        self.key_join_gaps = {}
+        self._join_gap_entries = []
+        if self.join_layer is not None:
+            for child in self.join_layer.get_children():
+                self.join_layer.remove(child)
+
+    def _create_join_gaps(self):
+        self._clear_join_gaps()
+        if self.join_layer is None:
+            return
+        parts_by_key = {}
+        for button, placement in self.key_button_placements:
+            parts_by_key.setdefault(placement["key"], []).append(
+                (button, placement)
+            )
+
+        connected = set()
+        for key_event, parts in parts_by_key.items():
+            if len(parts) < 2:
+                continue
+            primary_style = None
+            primary_button = self.key_buttons.get(key_event)
+            if primary_button is not None:
+                primary_style = primary_button.get_style_context()
+            modifier_classes = ()
+            if primary_style is not None:
+                modifier_classes = tuple(
+                    css_class
+                    for css_class in primary_style.list_classes()
+                    if css_class.startswith("modifier-")
+                )
+            for upper_button, upper in parts:
+                for lower_button, lower in parts:
+                    if upper is lower:
+                        continue
+                    if upper["row"] + upper["height"] != lower["row"]:
+                        continue
+                    overlap_start = max(upper["col"], lower["col"])
+                    overlap_end = min(
+                        upper["col"] + upper["width"],
+                        lower["col"] + lower["width"],
+                    )
+                    if overlap_start >= overlap_end:
+                        continue
+                    gap_button = Gtk.Button()
+                    gap_button.set_can_focus(False)
+                    gap_button.set_relief(Gtk.ReliefStyle.NONE)
+                    gap_button.set_size_request(1, 1)
+                    gap_style = gap_button.get_style_context()
+                    gap_style.add_class("join-gap")
+                    for css_class in modifier_classes:
+                        gap_style.add_class(css_class)
+                    self.join_layer.put(gap_button, 0, 0)
+                    gap_button.show()
+                    self.key_join_gaps.setdefault(key_event, []).append(
+                        gap_button
+                    )
+                    self._join_gap_entries.append(
+                        {
+                            "button": gap_button,
+                            "upper": upper_button,
+                            "lower": lower_button,
+                        }
+                    )
+                    connected.add(upper_button)
+                    connected.add(lower_button)
+
+        for button in connected:
+            button.connect(
+                "size-allocate", self._on_join_part_size_allocate
+            )
+        if self._join_gap_entries:
+            self.schedule_join_gap_layout()
+
+    def _on_join_part_size_allocate(self, _widget, _allocation):
+        self.schedule_join_gap_layout()
+
+    def schedule_join_gap_layout(self):
+        if self.join_layer is None or not self._join_gap_entries:
+            return
+        if self._join_gap_idle_source_id is not None:
+            return
+        self._join_gap_idle_source_id = GLib.idle_add(
+            self._apply_join_gap_layout
+        )
+
+    def _apply_join_gap_layout(self):
+        self._join_gap_idle_source_id = None
+        self.layout_join_gaps()
+        return False
+
+    @staticmethod
+    def _style_margins(button):
+        style = button.get_style_context()
+        margin = style.get_margin(style.get_state())
+        return (
+            margin.left,
+            margin.top,
+            margin.right,
+            margin.bottom,
+        )
+
+    def layout_join_gaps(self):
+        if self.join_layer is None:
+            return False
+        changed = False
+        for entry in self._join_gap_entries:
+            gap_button = entry["button"]
+            upper = entry["upper"]
+            lower = entry["lower"]
+            upper_alloc = upper.get_allocation()
+            lower_alloc = lower.get_allocation()
+            if (
+                upper_alloc.width <= 1
+                or upper_alloc.height <= 1
+                or lower_alloc.width <= 1
+                or lower_alloc.height <= 1
+            ):
+                if gap_button.get_visible():
+                    gap_button.hide()
+                    changed = True
+                continue
+            upper_position = upper.translate_coordinates(
+                self.join_layer, 0, 0
+            )
+            lower_position = lower.translate_coordinates(
+                self.join_layer, 0, 0
+            )
+            if upper_position is None or lower_position is None:
+                if gap_button.get_visible():
+                    gap_button.hide()
+                    changed = True
+                continue
+            upper_x, upper_y = upper_position
+            lower_x, lower_y = lower_position
+            u_left, _u_top, u_right, u_bottom = self._style_margins(upper)
+            l_left, l_top, l_right, _l_bottom = self._style_margins(lower)
+            x0 = max(
+                upper_x + u_left,
+                lower_x + l_left,
+            )
+            x1 = min(
+                upper_x + upper_alloc.width - u_right,
+                lower_x + lower_alloc.width - l_right,
+            )
+            y0 = upper_y + upper_alloc.height - u_bottom
+            y1 = lower_y + l_top
+            width = int(x1 - x0)
+            height = int(y1 - y0)
+            if width < 1 or height < 1:
+                if gap_button.get_visible():
+                    gap_button.hide()
+                    changed = True
+                continue
+            x = int(x0)
+            y = int(y0)
+            if gap_button.get_size_request() != (width, height):
+                gap_button.set_size_request(width, height)
+                changed = True
+            allocation = gap_button.get_allocation()
+            if allocation.x != x or allocation.y != y:
+                self.join_layer.move(gap_button, x, y)
+                changed = True
+            if not gap_button.get_visible():
+                gap_button.show()
+                changed = True
+        return changed
 
     def _gap_percent(self, setting, field):
         value = setting.get(field, 0)

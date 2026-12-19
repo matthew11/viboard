@@ -463,6 +463,14 @@ def test_settings_appearance_tab_has_mode_stack(keyboard):
         "floating",
         "docked",
     }
+    assert set(settings_ui.appearance_font_buttons) == {
+        "floating",
+        "docked",
+    }
+    assert set(settings_ui.appearance_font_reset_buttons) == {
+        "floating",
+        "docked",
+    }
 
     settings_ui.settings_dialog.destroy()
     pump()
@@ -471,6 +479,8 @@ def test_settings_appearance_tab_has_mode_stack(keyboard):
     assert settings_ui.appearance_opacity_scales == {}
     assert settings_ui.appearance_altgr_checks == {}
     assert settings_ui.appearance_shifted_combos == {}
+    assert settings_ui.appearance_font_buttons == {}
+    assert settings_ui.appearance_font_reset_buttons == {}
     assert settings_ui.settings_appearance_mode_stack is None
     assert settings_ui.settings_appearance_mode_switcher is None
 
@@ -565,6 +575,49 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
     settings_ui.appearance_shifted_combos["floating"].set_active_id("all")
     pump()
     assert keyboard.show_shifted_values == "all"
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_appearance_font_controls_edit_modes_independently(keyboard):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    floating_button = settings_ui.appearance_font_buttons["floating"]
+    docked_button = settings_ui.appearance_font_buttons["docked"]
+    floating_reset = settings_ui.appearance_font_reset_buttons["floating"]
+    default_family = settings_ui._font_family_from_button(floating_button)
+
+    floating_button.set_font("DejaVu Serif")
+    floating_button.emit("font-set")
+    pump()
+    assert keyboard.key_font_family == "DejaVu Serif"
+    assert keyboard.appearance["floating"]["key_font_family"] == "DejaVu Serif"
+    assert keyboard.appearance["docked"]["key_font_family"] == ""
+    assert (
+        settings_ui._font_family_from_button(floating_button)
+        == "DejaVu Serif"
+    )
+
+    docked_button.set_font("DejaVu Sans Mono")
+    docked_button.emit("font-set")
+    pump()
+    assert keyboard.key_font_family == "DejaVu Serif"
+    assert keyboard.appearance["docked"]["key_font_family"] == (
+        "DejaVu Sans Mono"
+    )
+    assert keyboard.appearance["floating"]["key_font_family"] == "DejaVu Serif"
+
+    floating_reset.clicked()
+    pump()
+    assert keyboard.key_font_family == ""
+    assert keyboard.appearance["floating"]["key_font_family"] == ""
+    assert (
+        settings_ui._font_family_from_button(floating_button)
+        == default_family
+    )
 
     settings_ui.settings_dialog.destroy()
     pump()

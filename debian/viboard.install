@@ -1,0 +1,2 @@
+udev/70-viboard-uinput.rules usr/lib/udev/rules.d
+packaging/deb/viboard-uinput.conf usr/lib/modules-load.d

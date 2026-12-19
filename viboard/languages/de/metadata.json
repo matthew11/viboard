@@ -1,9 +1,0 @@
-{
-  "id": "de",
-  "label": "Német",
-  "system_codes": ["de", "de_DE", "German"],
-  "xkb_layout": "de",
-  "xkb_variant": "",
-  "default_portrait": "default",
-  "default_landscape": "default"
-}

@@ -52,6 +52,7 @@ def test_generate_layouts_returns_requested_styles():
         assert data["language"] == "de"
         assert data["generated"]["source"] == "xkb"
         assert data["generated"]["style"] == style
+        assert data["generated"]["arrangement"] == "iso105"
         assert data["label"].endswith(", generated)")
         layouts.validate_keyboard_layout(data, "<generated>")
         assert list(data).index("generated") < list(data).index("rows")
@@ -75,8 +76,13 @@ def test_generate_layouts_returns_requested_styles():
     assert "PageDown" in mini["keys"]
     assert "KP_Plus" not in full["keys"]
     assert "KP_Plus" in full_numpad["keys"]
-    assert full["keys"]["\\"]["width"] == 3
-    assert full_numpad["keys"]["\\"]["width"] == 3
+    assert full["keys"]["\\"]["width"] == 2
+    assert full_numpad["keys"]["\\"]["width"] == 2
+    assert full["keys"]["Enter"]["width"] == 3
+    assert full["keys"]["Enter"]["shape"] == [
+        {"dx": 0, "dy": 0, "width": 3, "height": 1},
+        {"dx": 1, "dy": 1, "width": 2, "height": 1},
+    ]
     assert "F1" not in {key for row in compact["rows"] for key in row}
     assert "F1" not in compact["keys"]
     assert compact["hidden_alternatives"]["1"] == ["F1"]
@@ -237,13 +243,45 @@ def test_layout_json_keeps_one_row_per_line():
     assert json.loads(text) == generated
 
 
-def test_generate_layouts_uses_lsgt_when_the_keymap_defines_it():
+def test_generate_layouts_supports_ansi104_and_iso105_arrangements():
     _require_xkb()
-    generated = xkb_layouts.generate_layouts(
-        "hu", "hu", styles=("full",)
-    )
-    assert "LSGT" in generated["full"]["keys"]
-    assert generated["full"]["keys"]["LSGT"]["label"] == "í"
+    iso = xkb_layouts.generate_layouts(
+        "hu", "hu", styles=("full",), arrangement="iso105"
+    )["full"]
+    assert iso["generated"]["arrangement"] == "iso105"
+    assert iso["keys"]["LSGT"]["label"] == "í"
+    assert "LSGT" in iso["rows"][4]
+    assert iso["keys"]["\\"]["width"] == 2
+    assert "\\" in iso["rows"][3]
+    assert iso["keys"]["Enter"]["width"] == 3
+    assert "shape" in iso["keys"]["Enter"]
+    assert iso["keys"]["Shift_L"]["width"] == 3
+    assert iso["keys"]["Shift_R"]["width"] == 5
+
+    ansi = xkb_layouts.generate_layouts(
+        "hu", "hu", styles=("full",), arrangement="ansi104"
+    )["full"]
+    assert ansi["generated"]["arrangement"] == "ansi104"
+    assert "LSGT" not in ansi["keys"]
+    assert all("LSGT" not in row for row in ansi["rows"])
+    assert "í" not in {
+        attributes.get("label")
+        for attributes in ansi["keys"].values()
+    }
+    assert ansi["keys"]["\\"]["width"] == 3
+    assert "\\" in ansi["rows"][2]
+    assert "\\" not in ansi["rows"][3]
+    assert ansi["keys"]["Enter"]["width"] == 4
+    assert "shape" not in ansi["keys"]["Enter"]
+    assert ansi["keys"]["Shift_L"]["width"] == 4
+    assert ansi["keys"]["Shift_R"]["width"] == 6
+
+    assert iso["id"] == ansi["id"] == "xkb-hu-full"
+    assert iso["variant"] == ansi["variant"] == "xkb-full"
+    with pytest.raises(ValueError):
+        xkb_layouts.generate_layouts(
+            "hu", "hu", arrangement="unknown"
+        )
 
 
 def test_write_generated_layouts_and_discover(tmp_path):

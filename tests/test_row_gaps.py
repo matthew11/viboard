@@ -1,6 +1,6 @@
 """Tests for per-row vertical gaps."""
 
-from helpers import pump
+from helpers import pump, pump_until, visible_border_box
 
 
 def install_gaps(keyboard, gaps):
@@ -151,3 +151,132 @@ def test_rapid_resize_keeps_row_heights_consistent(keyboard):
     for button, placement in gui.key_button_placements:
         if placement["height"] == 1:
             assert button.get_allocation().height == button.get_row_height()
+
+
+def _install_shaped_enter(keyboard, rows, shape):
+    keyboard.show_all()
+    pump()
+
+    config = dict(keyboard.layouts.get_layout_config())
+    config["rows"] = rows
+    config["labels"] = {
+        "a": "A",
+        "b": "B",
+        "e": "E",
+        "Enter": "Enter",
+    }
+    config["key_shapes"] = {"Enter": list(shape)}
+    config["key_map"] = {}
+    config["row_settings"] = tuple(
+        {
+            "id": f"r{index}",
+            "label": f"R{index}",
+            "hideable": False,
+            "takeover_rows": (),
+            "gap_top": 0,
+            "gap_bottom": 0,
+        }
+        for index in range(len(rows))
+    )
+    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.hidden_row_ids = set()
+    keyboard.grid_ui.rebuild_keyboard_grid()
+    pump()
+    gui = keyboard.grid_ui
+    pump_until(
+        lambda: all(
+            button.get_mapped()
+            and button.get_allocation().width > 1
+            and button.get_allocation().height > 1
+            for button in gui.key_join_gaps.get("Enter", [])
+        )
+    )
+    return gui
+
+
+def test_shape_join_gap_fills_vertical_seam_for_both_l_orientations(keyboard):
+    for shape, expected_top_col in (
+        (
+            [
+                {"dx": 0, "dy": -1, "width": 1, "height": 1},
+                {"dx": 0, "dy": 0, "width": 2, "height": 1},
+            ],
+            "left",
+        ),
+        (
+            [
+                {"dx": 1, "dy": -1, "width": 1, "height": 1},
+                {"dx": 0, "dy": 0, "width": 2, "height": 1},
+            ],
+            "right",
+        ),
+    ):
+        gui = _install_shaped_enter(
+            keyboard, [["a"], ["e", "Enter"]], shape
+        )
+        enter_buttons = {
+            placement["row"]: button
+            for button, placement in gui.key_button_placements
+            if placement["key"] == "Enter"
+        }
+        upper = enter_buttons[0]
+        lower = enter_buttons[1]
+        neighbor_above = gui.key_buttons["a"]
+        neighbor_below = gui.key_buttons["e"]
+        gap_buttons = gui.key_join_gaps["Enter"]
+        assert len(gap_buttons) == 1
+        reference = gui.join_layer
+        upper_box = visible_border_box(upper, reference)
+        lower_box = visible_border_box(lower, reference)
+        gap_box = visible_border_box(gap_buttons[0], reference)
+        above_box = visible_border_box(neighbor_above, reference)
+        below_box = visible_border_box(neighbor_below, reference)
+
+        # Outer edges stay aligned with the neighboring keys in each row;
+        # only the intersection of the two parts is bridged.
+        assert upper_box[3] == above_box[3]
+        assert lower_box[1] == below_box[1]
+        assert gap_box[0] == max(upper_box[0], lower_box[0])
+        assert gap_box[2] == min(upper_box[2], lower_box[2])
+        assert gap_box[1] == upper_box[3]
+        assert gap_box[3] == lower_box[1]
+        assert gap_box[3] - gap_box[1] == 2
+        if expected_top_col == "left":
+            assert gap_box[0] == lower_box[0]
+            assert gap_box[2] < lower_box[2]
+        else:
+            assert gap_box[2] == lower_box[2]
+            assert gap_box[0] > lower_box[0]
+
+
+def test_shape_join_gap_supports_wide_top_with_narrow_bottom_part(keyboard):
+    gui = _install_shaped_enter(
+        keyboard,
+        [["Enter"], []],
+        [
+            {"dx": 0, "dy": 0, "width": 2, "height": 1},
+            {"dx": 1, "dy": 1, "width": 1, "height": 1},
+        ],
+    )
+    enter_buttons = {
+        placement["row"]: button
+        for button, placement in gui.key_button_placements
+        if placement["key"] == "Enter"
+    }
+    upper = enter_buttons[0]
+    lower = enter_buttons[1]
+    gap_buttons = gui.key_join_gaps["Enter"]
+    assert len(gap_buttons) == 1
+    reference = gui.join_layer
+    upper_box = visible_border_box(upper, reference)
+    lower_box = visible_border_box(lower, reference)
+    gap_box = visible_border_box(gap_buttons[0], reference)
+
+    assert gap_box[0] == max(upper_box[0], lower_box[0])
+    assert gap_box[2] == min(upper_box[2], lower_box[2])
+    assert gap_box[1] == upper_box[3]
+    assert gap_box[3] == lower_box[1]
+    assert gap_box[0] == lower_box[0]
+    assert gap_box[2] == lower_box[2]
+    assert gap_box[2] == upper_box[2]
+    assert gap_box[0] > upper_box[0]

@@ -1,9 +1,0 @@
-{
-  "id": "ru",
-  "label": "Russian",
-  "system_codes": ["ru", "ru_RU", "Russian"],
-  "xkb_layout": "ru",
-  "xkb_variant": "",
-  "default_portrait": "default",
-  "default_landscape": "default"
-}

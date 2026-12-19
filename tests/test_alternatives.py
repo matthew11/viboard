@@ -6,6 +6,8 @@ from viboard import window as window_module
 
 from helpers import pump
 
+from viboard.gtk import Gtk
+
 
 class FakeEvent:
     def __init__(self, button=1, x=5, y=5):
@@ -232,18 +234,50 @@ def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
     assert "ł" in keyboard.layouts.get_key_alternatives("K")
 
 
-def test_auto_alternatives_can_use_layout_altgr_fields(keyboard, monkeypatch):
+def test_groups_can_use_layout_altgr_fields(keyboard):
     keyboard.layouts.set_keyboard_layout("qq-compact")
-    install_fake_altgr_maps(keyboard, monkeypatch, altgr={"W": "~"})
 
     config = dict(keyboard.layouts.get_layout_config())
-    config["alternative_include"] = ("accents",)
-    config["auto_alternatives"] = ("altgr",)
+    config["alternative_include"] = ("altgr", "rare_letters")
     config["altgr"] = {"W": "~"}
+    config["altgr_shift"] = {"E": "Ä"}
     keyboard.layouts._active_layout_config = config
+    keyboard.layouts.refresh_layout_character_lookup()
     keyboard.layouts.refresh_key_alternatives()
 
     assert "~" in keyboard.layouts.get_key_alternatives("W")
+    assert "Ä" in keyboard.layouts.get_key_alternatives("E")
+
+
+def test_alternatives_popup_uses_configured_keyboard_font(keyboard, monkeypatch):
+    patch_timers(monkeypatch)
+    keyboard.show_all()
+    pump()
+    keyboard.layouts.set_keyboard_layout("qq-compact")
+    pump()
+    mode = keyboard.appearance_ui.active_mode()
+    keyboard.appearance_ui.set_key_font_family(mode, "DejaVu Serif")
+    pump()
+
+    press(keyboard, "O")
+    keyboard.input.show_alternatives_for_press("O")
+    popup = keyboard.input.alternatives_popup
+    assert popup.cell_labels
+    for label in popup.cell_labels:
+        description = label.get_style_context().get_font(
+            Gtk.StateFlags.NORMAL
+        )
+        assert description.get_family() == "DejaVu Serif"
+
+    keyboard.appearance_ui.set_key_font_family(mode, "DejaVu Sans Mono")
+    pump()
+    for label in popup.cell_labels:
+        description = label.get_style_context().get_font(
+            Gtk.StateFlags.NORMAL
+        )
+        assert description.get_family() == "DejaVu Sans Mono"
+
+    keyboard.input.cancel_press_session()
 
 
 def test_alternative_popup_layout_follows_key_size(keyboard, monkeypatch):

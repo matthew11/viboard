@@ -15,7 +15,8 @@ This directory contains helper scripts used by viboard installation and integrat
   - Must run as root.
   - Loads `uinput` module if needed.
   - For system scope, writes `/etc/modules-load.d/uinput.conf` for boot persistence.
-  - For system scope, installs `/etc/udev/rules.d/70-viboard-uinput.rules` so desktop users can access `/dev/uinput`.
+  - For source/local system installs, installs `/etc/udev/rules.d/70-viboard-uinput.rules` so desktop users can access `/dev/uinput`.
+  - The Debian package instead ships the rule in `/usr/lib/udev/rules.d/` and a modules-load configuration in `/usr/lib/modules-load.d/`, activated by its `postinst`.
   - Verifies `/dev/uinput` accessibility.
 
 - meson-post-install.sh
@@ -36,10 +37,23 @@ This directory contains helper scripts used by viboard installation and integrat
   - Renders the images in `screenshots/` with real GTK widgets inside
     `Gtk.OffscreenWindow`s, so it never captures the user's desktop.
   - Requires GTK 3, PyGObject, Pillow (`python3-pil`) and a display where GTK
-    can initialise; the windows themselves are never mapped.
+    can initialise; the windows themselves are never mapped. The Hungarian
+    sample layouts are generated from the system XKB data, so `xkb-data` /
+    `xkeyboard-config` and `python3-uinput` are needed as well.
   - `--list` shows the scenarios; repeat `--only NAME` to render a subset.
   - Hardware integration (uinput, tray, focus detection) is stubbed like in the
     GUI test suite.
+
+- build-deb-container.sh
+  - Builds the `.deb` package locally inside a disposable Docker or Podman
+    container, without installing build dependencies on the host.
+  - The source checkout is mounted read-only and copied into a temporary
+    directory inside the container; only `.deb`, `.changes` and `.buildinfo`
+    artifacts are written to `build-deb/` on the host.
+  - The builder image installs the `Build-Depends` from `debian/control` via
+    `mk-build-deps`, so it stays aligned with the packaging metadata.
+  - Requires Docker or Podman (`CONTAINER_RUNTIME` overrides auto-detection);
+    `--output`, `--base-image` and `--image` customize the build.
 
 - install-dev-desktop.sh
   - Registers a **Viboard (Development)** desktop entry that runs the source tree directly.

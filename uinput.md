@@ -55,7 +55,7 @@ sudo modprobe uinput
 ls -l /dev/uinput
 ```
 
-4. For system installs of viboard, the package now installs `/etc/udev/rules.d/70-viboard-uinput.rules` automatically. If permissions are still restrictive, reload the rule or log out/in:
+4. The Debian package ships `/usr/lib/udev/rules.d/70-viboard-uinput.rules` and `/usr/lib/modules-load.d/viboard-uinput.conf`; its post-install script loads the `uinput` module and reloads/triggers udev automatically. Source/local installs use `scripts/setup-uinput.sh`, which installs the rule to `/etc/udev/rules.d/70-viboard-uinput.rules`. If permissions are still restrictive, reload the rule manually or log out/in:
 
 ```bash
 sudo udevadm control --reload-rules

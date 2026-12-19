@@ -1,0 +1,8 @@
+# The Debian builder image only needs the packaging metadata and helper script.
+*
+!debian
+!debian/control
+!packaging
+!packaging/deb
+!packaging/deb/Dockerfile
+!packaging/deb/build-in-container.sh

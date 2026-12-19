@@ -9,13 +9,15 @@ The Settings dialog is organized into six tabs:
 - **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
-- **Appearance** – per-mode background theme, opacity, Alt Gr values and shifted values, with Floating and Docked pages
+- **Appearance** – per-mode background theme, opacity, Alt Gr values, shifted values and keyboard font, with Floating and Docked pages
 - **Header** – per-mode minimum height and the floating/docked header item editor
 - **System** – KDE window rules
 
 The header opacity slider and theme selector edit the active mode's appearance; the corresponding controls on the **Appearance** tab stay in sync. **Lock Layout** is also available in **Settings → Layout**.
 
 The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is stored per layout in `settings.json`, under the language's `layout_states` entry.
+
+The **Generated layouts** section on the Layout tab contains the **Arrangement** selector (**ANSI 104** / **ISO 105**, default **ISO 105**), the Full / Full + Numpad / Compact / Mini checkboxes and the regeneration button. Changing Arrangement saves `settings.xkb_arrangement` immediately and affects the next automatic or manual generation. ISO 105 includes the extra `LSGT` key and an L-shaped Enter; ANSI 104 omits `LSGT` and uses a wider Shift and single-row Enter. Widths use the existing half-key-unit grid, so both formats are close approximations rather than exact quarter-key geometry.
 
 The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.json`.
 
@@ -41,6 +43,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
   "settings": {
     "language": "hu",
     "auto_layout": true,
+    "xkb_arrangement": "iso105",
     "window_mode": "floating"
   },
   "languages": {
@@ -63,7 +66,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
 }
 ```
 
-- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, start minimized, language and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-mode appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display and the header layout for both floating and docked modes.
+- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, start minimized, language, generated-layout arrangement (`xkb_arrangement`, `iso105` by default or `ansi104`) and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-mode appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display, keyboard font family and the header layout for both floating and docked modes.
 - **`languages`** groups everything tied to a language.
   - **`layout_preferences`** stores the portrait and landscape layout choices.
   - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
@@ -86,7 +89,7 @@ The monitor lookup uses KWin's D-Bus information; it does not run external helpe
 
 ### Appearance
 
-Floating and docked modes have separate appearance settings. Each mode stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, and its header configuration under `settings.appearance.<mode>`:
+Floating and docked modes have separate appearance settings. Each mode stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, keyboard font (`key_font_family`), and its header configuration under `settings.appearance.<mode>`:
 
 ```json
 "appearance": {
@@ -96,6 +99,7 @@ Floating and docked modes have separate appearance settings. Each mode stores it
     "opacity": "0.90",
     "show_altgr_values": false,
     "show_shifted_values": "off",
+    "key_font_family": "",
     "header": {
       "enabled": true,
       "show_close": true,
@@ -111,6 +115,7 @@ Floating and docked modes have separate appearance settings. Each mode stores it
     "opacity": "0.95",
     "show_altgr_values": true,
     "show_shifted_values": "non_letters",
+    "key_font_family": "Noto Sans",
     "header": {
       "enabled": true,
       "show_close": true,
@@ -123,7 +128,9 @@ Floating and docked modes have separate appearance settings. Each mode stores it
 }
 ```
 
-**Settings → Appearance** has **Floating** and **Docked** pages, and the page matching the active window mode opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox and Shifted values combo for that mode. Changes to the active mode's page apply immediately to the live keyboard; changes to the other mode are saved and take effect when switching modes. The lock-screen overlay follows the active mode's theme and key-label settings, while its opacity remains forced to `1.00`.
+**Settings → Appearance** has **Floating** and **Docked** pages, and the page matching the active window mode opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox, Shifted values combo and Keyboard font control for that mode. Changes to the active mode's page apply immediately to the live keyboard; changes to the other mode are saved and take effect when switching modes. The lock-screen overlay follows the active mode's theme and key-label settings, while its opacity remains forced to `1.00`.
+
+The **Keyboard font** control applies to key labels (primary, Shift and Alt Gr) and to the long-press alternatives popup. It stores only the font family; key sizes keep using the existing dynamic scaling and fit-to-key behavior. An empty `key_font_family` uses the system/GTK theme default font. Choose a font with the picker or press **Default** to return to the system font. If a selected font does not contain a character used by the active layout, Pango falls back to another installed font for that glyph. The header, suggestions and settings dialog keep the system UI font.
 
 ### Header layout
 
@@ -135,11 +142,13 @@ The menu button follows the header bar's actual height, so it stays a square, to
 
 Each page also has a **Show title** checkbox and a **Title text** field for the title in the centre of the header. The text is stored per mode as the `title` item's `options` under `center` (`{"id": "title", "options": {"text": "..."}}`); leaving it empty uses the application name. The title text accepts Pango markup, for example `<b>bold</b>`, `<i>italic</i>`, `<u>underlined</u>` or `<span foreground="#34c5c7" size="large">coloured</span>`; plain emoji and Unicode characters work as before. If the markup is invalid, the field falls back to showing the text literally instead of failing to render. Hiding the title keeps the custom text stored, so it returns when the title is shown again. The title can also be hidden by removing the `title` item from `center`; toggling **Show title** back on restores it.
 
-The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, close, opacity slider, menu, **Key**, separator and spacer. Stateful controls can appear only once per mode; **Key**, **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
+The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, reload layout, close, opacity slider, menu, **Key**, separator and spacer. Stateful controls can appear only once per mode; **Key**, **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
 
 **Dock to bottom** and **Dock to top** are optional toggle buttons and are not part of the default header. Adding one and clicking it docks the keyboard to that screen edge; clicking the active toggle again returns to floating mode. Clicking the other toggle moves the panel to the opposite edge. The active dock toggle is shown in the checked header-button style.
 
 The optional **Theme selector** shows the current theme's short name (for example **Onboard** for **Onboard Droid Theme**, or **Black**) and opens a radio menu with every available theme preset; the **Settings → Appearance** theme combo shows the full preset name. It is not part of the default header. Selecting a theme applies it immediately to the active mode, updates the matching Floating or Docked theme combo on the **Settings → Appearance** tab and is stored under `settings.appearance.<mode>`. The opacity slider in the header likewise changes the active mode's opacity only.
+
+The optional **Reload layout** widget is an icon button that reloads the active layout file from disk, rebuilding the keys without restarting Viboard. Its `rediscover_layouts` boolean option (default `false`) additionally rescans the language layout directories, so newly added or removed layout files appear in the layout selector in the same action. Changes are applied and saved immediately. It is not part of the default header.
 
 The built-in window close button is a `Gtk.HeaderBar` window control: it cannot be moved into the left/right item lists, but it can be hidden per mode with the **Show close button** checkbox above the editors. Hiding it also frees the theme-dependent window-control slot in the header. The registry also provides an optional **Close** widget, which is not part of the default header: it can be placed on either side, reordered like any other item, and calls the same window-close behaviour. Use it together with the checkbox if you want to move the close action into the editable header layout.
 
@@ -258,7 +267,7 @@ viboard follows the active system keyboard layout by default. You can also choos
 - Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources` via GSettings) for the active layout.
 - Match it to the corresponding language package.
 - Switch the on-screen layout accordingly.
-- If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a one-time warning banner. The full, full + numpad and mini variants can be generated from Settings. If XKB import is unavailable, fall back to **English**.
+- If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a warning banner. The full, full + numpad and mini variants can be generated from Settings using the selected ANSI 104 or ISO 105 arrangement (ISO 105 by default). Only the English ANSI 104 compact fallback is bundled; other languages require the system XKB data. If layout detection or XKB generation fails, Viboard falls back to English and shows a dismissible warning banner with the error and suggestions (choose a language/layout in Settings, add a user layout package, or install `libxkbcommon`, xkeyboard-config/`xkb-data` and `python3-uinput` and check `/usr/share/X11/xkb` access). If XKB import is unavailable, fall back to **English**.
 
 To add a new language without modifying source code, follow the instructions
 in [layouts.md](layouts.md#a-completely-new-language).

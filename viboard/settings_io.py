@@ -12,6 +12,7 @@ from .constants import (
     ORIENTATION_PORTRAIT,
 )
 from .appearance import dump_appearance, parse_appearance
+from .key_templates import DEFAULT_ARRANGEMENT, normalize_arrangement
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
     DOCK_HEIGHT_MAX,
@@ -199,6 +200,9 @@ class SettingsIOController(ControllerBase):
             self._read_str(settings, "language", "en")
         )
         self.host.auto_layout = self._read_bool(settings, "auto_layout", True)
+        self.host.xkb_arrangement = normalize_arrangement(
+            settings.get("xkb_arrangement", DEFAULT_ARRANGEMENT)
+        )
         self.host.auto_show_on_focus = self._read_bool(
             settings, "auto_show_on_focus", True
         )
@@ -415,6 +419,7 @@ class SettingsIOController(ControllerBase):
             ),
             "language": self.host.language,
             "auto_layout": self.host.auto_layout,
+            "xkb_arrangement": self.host.xkb_arrangement,
             "auto_show_on_focus": self.host.auto_show_on_focus,
             "auto_hide_enabled": self.host.auto_hide_enabled,
             "auto_visibility_enabled": self.host.auto_visibility_enabled,

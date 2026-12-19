@@ -10,9 +10,15 @@ from viboard import key_templates
 @pytest.mark.parametrize(
     "name", ["full", "full-numpad", "compact", "mini"]
 )
-@pytest.mark.parametrize("include_lsgt", [True, False])
-def test_templates_validate_and_render(name, include_lsgt):
-    template = key_templates.get_template(name, include_lsgt=include_lsgt)
+@pytest.mark.parametrize(
+    "arrangement",
+    [
+        key_templates.ARRANGEMENT_ANSI104,
+        key_templates.ARRANGEMENT_ISO105,
+    ],
+)
+def test_templates_validate_and_render(name, arrangement):
+    template = key_templates.get_template(name, arrangement=arrangement)
     assert key_templates.validate_template(template) is True
     rows, geometry = key_templates.render_template(template)
     assert len(rows) == template.rows
@@ -21,6 +27,15 @@ def test_templates_validate_and_render(name, include_lsgt):
     assert all(
         width <= template.width for width, _height in geometry.values()
     )
+
+
+def test_template_arrangement_is_normalized_and_validated():
+    assert key_templates.normalize_arrangement(None) == "iso105"
+    assert key_templates.normalize_arrangement("ANSI 104") == "ansi104"
+    assert key_templates.normalize_arrangement("iso-105") == "iso105"
+    assert key_templates.normalize_arrangement("unknown") == "iso105"
+    with pytest.raises(ValueError):
+        key_templates.get_template("full", arrangement="unknown")
 
 
 def test_full_template_omits_numpad():
@@ -90,7 +105,21 @@ def test_full_template_omits_numpad():
     )
     assert placements["Shift_R"].col == 25
     assert placements["Shift_R"].width == 5
-    assert placements["Enter"].col == 26
+    assert placements["Shift_L"].width == 3
+    assert placements["LSGT"].col == 3
+    assert placements["LSGT"].width == 2
+    assert (placements["Enter"].row, placements["Enter"].col) == (2, 27)
+    assert placements["Enter"].width == 3
+    assert template.shapes["Enter"] == (
+        (0, 0, 3, 1),
+        (1, 1, 2, 1),
+    )
+    assert (placements["\\"].row, placements["\\"].col) == (3, 26)
+    assert placements["\\"].width == 2
+    assert "\\" not in rows[2]
+    assert "\\" in rows[3]
+    assert "Enter" in rows[2]
+    assert "LSGT" in rows[4]
     assert placements["Space"].col == 9
     assert placements["Space"].width == 12
     for key in ("Ctrl_L", "Super_L", "Alt_L", "Alt_R", "Super_R", "Ctrl_R"):
@@ -101,6 +130,28 @@ def test_full_template_omits_numpad():
         == placements["Enter"].col + placements["Enter"].width
         == 30
     )
+
+
+def test_full_template_ansi104_geometry():
+    template = key_templates.full_template(
+        arrangement=key_templates.ARRANGEMENT_ANSI104
+    )
+    placements = {placement.key: placement for placement in template.placements}
+    assert "LSGT" not in placements
+    assert placements["Shift_L"].col == 0
+    assert placements["Shift_L"].width == 4
+    assert placements["Shift_R"].col == 24
+    assert placements["Shift_R"].width == 6
+    assert (placements["\\"].row, placements["\\"].col) == (2, 27)
+    assert placements["\\"].width == 3
+    assert (placements["Enter"].row, placements["Enter"].col) == (3, 26)
+    assert placements["Enter"].width == 4
+    assert template.shapes == {}
+    rows, _geometry = key_templates.render_template(template)
+    assert "LSGT" not in rows[4]
+    assert "\\" in rows[2]
+    assert "\\" not in rows[3]
+    assert "Enter" in rows[3]
 
 
 def test_full_numpad_template_contains_numpad_shapes():
@@ -152,6 +203,11 @@ def test_full_numpad_template_contains_numpad_shapes():
         - (placements["PageUp"].col + placements["PageUp"].width)
         == 1
     )
+    assert placements["LSGT"].col == 3
+    assert template.shapes["Enter"] == (
+        (0, 0, 3, 1),
+        (1, 1, 2, 1),
+    )
     assert (
         placements["Ctrl_R"].col + placements["Ctrl_R"].width
         == placements["Shift_R"].col + placements["Shift_R"].width
@@ -181,9 +237,16 @@ def test_compact_template_has_no_function_row_or_numpad():
     }
 
 
-@pytest.mark.parametrize("include_lsgt", [True, False])
-def test_compact_template_replaces_right_shift_with_page_keys(include_lsgt):
-    template = key_templates.compact_template(include_lsgt=include_lsgt)
+@pytest.mark.parametrize(
+    "arrangement",
+    [
+        key_templates.ARRANGEMENT_ISO105,
+        key_templates.ARRANGEMENT_ANSI104,
+    ],
+)
+def test_compact_template_replaces_right_shift_with_page_keys(arrangement):
+    include_lsgt = arrangement == key_templates.ARRANGEMENT_ISO105
+    template = key_templates.compact_template(arrangement=arrangement)
     placements = {placement.key: placement for placement in template.placements}
     assert template.width == 31
     assert "Shift_R" not in placements
@@ -191,6 +254,8 @@ def test_compact_template_replaces_right_shift_with_page_keys(include_lsgt):
     assert placements["Shift_L"].width == (3 if include_lsgt else 5)
     if include_lsgt:
         assert placements["LSGT"].col == 3
+    else:
+        assert "LSGT" not in placements
     assert placements["Z"].col == 5
     assert placements[","].col == 19
     assert placements["/"].col == 23
@@ -285,33 +350,57 @@ def test_mini_template_uses_page_keys_instead_of_right_shift():
         "=",
         "`",
     )
+    ansi = key_templates.mini_template(
+        arrangement=key_templates.ARRANGEMENT_ANSI104
+    )
+    assert "LSGT" in ansi.hidden
+    assert "LSGT" in ansi.hidden_alternatives["."]
 
 
 @pytest.mark.parametrize(
-    ("name", "slash_width", "row_width"),
+    ("name", "arrangement"),
     [
-        ("compact", 2, 31),
-        ("full", 3, 30),
-        ("full-numpad", 3, 30),
+        ("compact", key_templates.ARRANGEMENT_ANSI104),
+        ("compact", key_templates.ARRANGEMENT_ISO105),
+        ("full", key_templates.ARRANGEMENT_ANSI104),
+        ("full", key_templates.ARRANGEMENT_ISO105),
+        ("full-numpad", key_templates.ARRANGEMENT_ANSI104),
+        ("full-numpad", key_templates.ARRANGEMENT_ISO105),
     ],
 )
-def test_main_block_last_key_reaches_the_enter_column(
-    name, slash_width, row_width
-):
-    template = key_templates.get_template(name)
+def test_main_block_arrangement_geometry(name, arrangement):
+    template = key_templates.get_template(name, arrangement=arrangement)
     placements = {placement.key: placement for placement in template.placements}
     last_key = placements["\\"]
-    assert last_key.width == slash_width
-    assert last_key.col == 27
-    assert placements["Enter"].col + placements["Enter"].width == row_width
     if name == "compact":
+        assert (last_key.row, last_key.col) == (1, 27)
+        assert last_key.width == 2
         assert last_key.col + last_key.width == 29
-    else:
+        assert placements["Enter"].col == 26
+        assert placements["Enter"].width == 5
+        assert placements["Enter"].col + placements["Enter"].width == 31
+    elif arrangement == key_templates.ARRANGEMENT_ANSI104:
+        assert (last_key.row, last_key.col) == (2, 27)
+        assert last_key.width == 3
         assert last_key.col + last_key.width == 30
+        assert placements["Enter"].col == 26
+        assert placements["Enter"].width == 4
+        assert placements["Enter"].col + placements["Enter"].width == 30
+    else:
+        assert (last_key.row, last_key.col) == (3, 26)
+        assert last_key.width == 2
+        assert last_key.col + last_key.width == 28
+        assert placements["Enter"].col == 27
+        assert placements["Enter"].width == 3
+        assert placements["Enter"].col + placements["Enter"].width == 30
+    assert ("LSGT" in placements) == (
+        arrangement == key_templates.ARRANGEMENT_ISO105
+    )
 
 
 def test_mini_template_hides_numbers_and_punctuation():
     template = key_templates.mini_template()
+    assert template.width == 26
     rows, _geometry = key_templates.render_template(template)
     visible = {key for row in rows for key in row if key != " "}
     assert len(rows) == 4

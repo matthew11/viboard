@@ -46,7 +46,7 @@ Viboard is a lightweight, customizable virtual keyboard designed for Linux deskt
 The keyboard supports customizable colors, opacity settings, and can be easily modified to support different layouts.
 
 ## Features
-- **Customizable appearance**: Change background color and opacity
+- **Customizable appearance**: Change background color, opacity and keyboard font
 - **Persistent settings**: Configuration is saved between sessions
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Configurable modifier gestures**: Single click, double click and long press can each apply one key, lock, turn off, or open the modifier options panel
@@ -55,7 +55,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
-- **Automatic XKB layout import**: Generates a compact layout from the system keyboard layout when no packaged language package exists; full, full + numpad and mini variants can be generated from Settings
+- **Automatic XKB layout import**: Only a compact English ANSI 104 fallback is bundled; any other language is generated compact from the system XKB layout, with full, full + numpad and mini variants available from Settings using ANSI 104 or ISO 105 physical arrangement (ISO 105 default)
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Optional tray icon**: Adds quick show/hide access while viboard keeps running in the background; the icon can be hidden in Settings without changing the window-close behavior
 - **uinput input backend**: Injects keys through Linux `uinput`; any key supported by `uinput` can be placed on the keyboard through a layout file
@@ -82,12 +82,27 @@ show only Viboard and never capture the rest of the desktop.
 | Compact layout with a hidden row | Docked panel mode |
 |:---:|:---:|
 | <img src="screenshots/viboard-compact-rows.png" width="420"> | <img src="screenshots/viboard-docked.png" width="420"> |
-| The number row is hidden from **Settings → Layout** | The keyboard docked to the bottom edge, reserving workspace like a panel |
+| The generated compact layout with its number row hidden; Backspace takes over the freed number-row key | The keyboard docked to the bottom edge, reserving workspace like a panel |
 
 | Lock-screen keyboard | Built-in themes |
 |:---:|:---:|
 | <img src="screenshots/viboard-lockscreen.png" width="420"> | <img src="screenshots/viboard-themes.png" width="420"> |
 | The borderless keyboard shown above the Plasma lock screen | Onboard Droid Theme, Black, Slate, Blue, Lavender and White, with more colour presets |
+
+Generated XKB layout styles (Hungarian, ISO 105):
+
+| Mini | Compact |
+|:---:|:---:|
+| <img src="screenshots/viboard-layout-mini.png" width="420"> | <img src="screenshots/viboard-layout-compact.png" width="420"> |
+| Generated mini layout with hidden number row and rare punctuation | Generated compact layout with the full number row |
+
+| Full | Full + Numpad |
+|:---:|:---:|
+| <img src="screenshots/viboard-layout-full.png" width="420"> | <img src="screenshots/viboard-layout-full-numpad.png" width="420"> |
+| Generated full layout with function row and navigation cluster | Generated full layout with numeric keypad |
+
+A contact sheet of all four styles is available as [`screenshots/viboard-generated-layouts.png`](screenshots/viboard-generated-layouts.png).
+
 
 ### Settings screenshots
 
@@ -253,7 +268,7 @@ The keyboard uses a GTK header bar whose contents can be rearranged in **Setting
 - **Menu (☰)** – opens Settings, About, Homepage, Report bugs and Quit.
 - **Close button (✕)** – hides the keyboard window; viboard keeps running in the background.
 
-Optional header widgets can be added or removed in **Settings → Header**: theme selector, dock to top, dock to bottom, close button, custom key buttons (with optional alternatives), separators and spacers. The header itself, its title and the close button can also be hidden.
+Optional header widgets can be added or removed in **Settings → Header**: theme selector, reload layout, dock to top, dock to bottom, close button, custom key buttons (with optional alternatives), separators and spacers. The header itself, its title and the close button can also be hidden.
 
 Keyboard and tray controls:
 
@@ -274,8 +289,10 @@ See [docs/configuration.md](docs/configuration.md) for the complete reference: s
 Viboard layouts are JSON files organized into per-language packages.
 Packaged layouts live under `<prefix>/share/viboard/viboard/languages/` (for
 example `/usr/local/share/viboard/viboard/languages/` with the global install
-above); user layouts can be added or overridden under
-`~/.config/viboard/languages/`.
+above); only the English ANSI 104 compact fallback ships there. Other
+languages are generated from the system XKB configuration into
+`~/.config/viboard/languages/`, where user layouts can also be added or
+overridden.
 
 For the complete layout format reference — including keys, shapes, row
 settings, alternatives, language metadata, XKB-generated layouts and
@@ -283,7 +300,8 @@ validation rules — see [docs/layouts.md](docs/layouts.md).
 
 In the UI, **Settings → Layout** selects the language and the portrait and
 landscape layouts, locks the layout, hides rows marked hideable by the active
-layout, and controls the generated XKB variants under **Generated layouts**.
+layout, and controls the generated XKB variants under **Generated layouts**
+(including the ANSI 104 / ISO 105 arrangement selector, ISO 105 by default).
 Orientation defaults, generated style details and regeneration behavior are
 documented in [docs/layouts.md](docs/layouts.md).
 

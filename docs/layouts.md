@@ -71,32 +71,41 @@ Viboard reads layouts from two directories, in this order:
 The recommended directory structure is:
 
 ```text
-languages/
-  hu/
+viboard/languages/            # bundled system data
+  en/
     metadata.json
     layouts/
-      default.json
-      compact.json
-      full.json
+      default.json            # ANSI 104 compact fallback
+
+~/.config/viboard/languages/  # user layouts and XKB-imported languages
   de/
     metadata.json
     layouts/
-      default.json
-  cs/
+      xkb-de-compact.json
+      xkb-de-full.json
+      xkb-de-full-numpad.json
+  hu/
     metadata.json
     layouts/
-      xkb-cz-full.json
-      xkb-cz-full-numpad.json
-      xkb-cz-compact.json
-      xkb-cz-mini.json
+      compact.json
+      xkb-hu-mini.json
 ```
+
+Only the English ANSI 104 compact fallback is bundled. Every other language
+appears either because it was generated/imported from the system XKB
+configuration into the user directory, or because the user added a layout
+package there. The language selector lists only bundled and user/generated
+languages; it does not scan the XKB registry for a static language list.
 
 ### Discovery rules
 
-- Layout files are discovered **recursively**. Every `.json` file in the
-  languages tree is considered a layout, except files named `metadata.json`.
-- The directory names are a convention, not part of the format. What matters
-  is the `id`, `language` and `variant` fields inside the file.
+- Layout files are discovered only from `languages/<language>/layouts/`:
+  every direct `.json` child of a `layouts` directory is considered a layout.
+  Subdirectories and other JSON files in the language package (such as
+  `metadata.json` or future resource files) are ignored.
+- The `layouts` directory name and location are part of the discovery rule.
+  The `<language>` directory name is a convention; the language and variant
+  of a layout come from its `language` and `variant` fields.
 - User layouts are read after system layouts. A user layout with the same
   `id` as a system layout **overrides** it.
 - User `metadata.json` is also read after system metadata. A user metadata
@@ -107,7 +116,10 @@ languages/
   it is selected.
 - A broken JSON file is still listed in the layout selector so the problem
   can be reported; the keyboard area shows the load error instead of keys.
-- After adding or editing a file, restart Viboard. The **Regenerate selected
+- After adding or editing a file, restart Viboard. The optional **Reload
+  layout** header widget reloads the active layout file from disk; enable its
+  **Rediscover layouts** option to also rescan the layout and language
+  directories for new or removed layout files. The **Regenerate selected
   layouts** button in **Settings → Layout → Generated layouts** also rescans
   the layout and language directories and reloads the active layout, but only
   after successfully regenerating the selected XKB layouts for the currently
@@ -132,7 +144,6 @@ directory automatically.
 | `keys` | no | object | Per-key attributes. See section 5. |
 | `key_map` | no | object | Friendly key ID → symbolic input event. See section 6. |
 | `alternative_include` | no | list of strings | Generate alternatives from the layout. See section 7. |
-| `auto_alternatives` | no | list of strings | Generate alternatives from the key's own values. See section 7. |
 | `hidden_alternatives` | no | object | Attach hidden keys to visible keys. See section 7. |
 | `row_settings` | no | object | Row visibility, takeover and gap settings. See section 8. |
 | `generated` | no | object | Internal marker for generated layouts. Do not hand-edit. |
@@ -409,9 +420,14 @@ to each other.
 
 - On each side of a part, the grid checks whether another cell of the same
   key touches that side anywhere. If so, the side is marked as joined: its
-  border is removed and the parts are brought flush together so that they
-  meet without a seam. The part's background gradient and shadow are
+  border is removed and the part's background gradient and shadow are
   flattened so no artificial line appears at the join.
+- A vertical join keeps the normal outer margins of both parts, so each part
+  lines up with the neighboring keys in its own row. The remaining gap between
+  them is filled with a background-and-side-border strip matching the key
+  surface, keeping the shape continuous without making either row overhang.
+  This works for both orientations of an L-shaped key (and for wider top or
+  bottom parts), as only the overlapping columns are bridged.
 - Each corner is checked separately. A corner is squared only when another
   part of the same key touches that corner's column or row; outer corners
   keep the normal rounded corner.
@@ -538,7 +554,7 @@ alternatives on long press** checkbox in **Settings → Typing**; key repeat can
 be chosen instead of alternatives by selecting **Repeat first** while key
 repeat is enabled.
 
-There are four sources, and they are merged:
+There are three sources, and they are merged:
 
 1. **Explicit per-key list**
 
@@ -584,24 +600,12 @@ There are four sources, and they are merged:
    "alternative_include": ["all_accents", "altgr", "altgr_shift", "rare_letters", "hidden"]
    ```
 
-3. **`auto_alternatives`**
+   To make a visible key's own levels available as alternatives, use the
+   corresponding groups: `altgr` and `altgr_shift` cover its Alt Gr symbols,
+   `rare_letters` covers its alphabetic Alt Gr and Shift+Alt Gr values, and
+   `shift` covers its Shift value.
 
-   ```json
-   "auto_alternatives": ["altgr"]
-   ```
-
-   Accepted sources:
-
-   - `altgr`: every key's own `altgr` value becomes an alternative on that
-     same key.
-   - `shifted`: every key's own `shifted` value becomes an alternative on
-     that same key.
-
-   `auto_alternatives` is simpler than the groups for the key's own values,
-   but it cannot move a character from another key, and there is no
-   `altgr_shift` source.
-
-4. **`hidden_alternatives`**
+3. **`hidden_alternatives`**
 
    ```json
    "hidden_alternatives": {
@@ -837,14 +841,14 @@ layout mirrors.
    }
    ```
 
-3. If the file is under `languages/de/` and the system already has a `de`
-   `metadata.json`, you do not need a new metadata file. If you want the layout
-   to be the default for an orientation, update the metadata defaults (or
-   override them in Settings).
+If your own language package already contains the matching `metadata.json`
+(for example because XKB import generated it), you do not need to add another
+metadata file. If you want the layout to be the default for an orientation,
+update the metadata defaults (or override them in Settings).
 
-4. Restart Viboard. The new layout appears in the layout selectors for German
-   and can be chosen as the portrait/landscape default. Reselecting the
-   language alone does not rescan the layout directories.
+4. Restart Viboard. The new layout appears in the layout selectors for that
+   language and can be chosen as the portrait/landscape default. Reselecting
+   the language alone does not rescan the layout directories.
 
 ### A completely new language
 
@@ -884,18 +888,41 @@ that the OS cannot produce from those physical keys.
 Viboard can import a system XKB layout when no packaged layout matches the
 detected language/variant.
 
+### Built-in English fallback and generation
+
+Only the English (US) layout is bundled as a static fallback. It is an
+ANSI 104 compact layout generated once from the `us` XKB layout; its
+`generated` marker carries `"bundled": true`, so normal regeneration never
+overwrites the system file. A detected `us` layout uses this fallback
+directly without generating or warning.
+
+Every other language/layout comes from importing the system XKB layout (or
+from a user-provided layout package), so non-English layouts need
+`libxkbcommon`, xkeyboard-config (`xkb-data`) and `python3-uinput` at
+generation time. If the desktop cannot detect a layout or XKB generation
+fails:
+
+- Viboard falls back to the English layout,
+- a dismissible warning banner explains the problem and suggests fixes:
+  select a language/layout in **Settings → Layout**, add a layout package
+  under `~/.config/viboard/languages/<language>/layouts/`, or install/check
+  `libxkbcommon`, xkeyboard-config/`xkb-data`, `python3-uinput` and read
+  access to `/usr/share/X11/xkb`.
+
 ### When generation happens
 
 - The language detector returns `(xkb_layout, xkb_variant)`.
 - If a packaged language has exactly the same `xkb_layout` and
-  `xkb_variant` (from `metadata.json`), the packaged layout is used.
+  `xkb_variant` (from `metadata.json`), the packaged layout is used (for
+  example the bundled English fallback for `us`).
 - If `metadata.json` has no `xkb_layout`, a language with layouts is treated
   as a user-provided package: it is used as the default for the base system
   layout when the detected `xkb_variant` is empty; other variants are
   generated normally.
 - Otherwise Viboard generates the **compact** layout for the source by
   default. The Full, Full + Numpad and Mini styles are available on demand
-  from Settings:
+  from Settings. Generated files use the selected **Arrangement** setting
+  (`iso105` by default, or `ansi104`; see below).
 
   | Style | Template | Contents |
   |---|---|---|
@@ -950,12 +977,29 @@ detected language/variant.
 ### Template geometry
 
 The generated layouts use the language-independent templates in
-`viboard/key_templates.py`. The **Full** and **Full + Numpad** styles share
-the same 30-unit main block: the last QWERTY-row key (the physical `\`
-position, 3 units wide) reaches the same column boundary as Backspace and
-Enter, so the main block ends at column 30 (columns 0–29).
+`viboard/key_templates.py`. The Full and Full + Numpad styles share a 30-unit
+main block (columns 0–29) and support two physical arrangements selected by
+the `xkb_arrangement` setting:
+
+- `iso105` (default): a shorter left Shift, the extra `LSGT` key between
+  Shift and Z, a long right Shift, an L-shaped Enter spanning the Tab and
+  Home rows, and `\` on the Home row before Enter.
+- `ansi104`: no `LSGT` key, a wider left Shift, a long right Shift, a
+  single-row Enter on the Home row, and `\` on the Tab row after `]`.
+
+Layout widths are measured in half-key units. The ANSI 104 and ISO 105
+proportions are therefore approximated: for example ANSI uses 2 / 3 unit
+Shifts and a 2-unit Enter instead of 2.25 / 2.75 / 2.25 units, while ISO
+uses 1.5 / 2.5 unit Shifts and a 1.5-unit-wide L-shaped Enter instead of
+1.25 / 2.75 units. Caps Lock is 2 units instead of 1.75. The schema keeps
+integer half-key widths; exact quarter-unit proportions are not used.
 
 - **Full**
+  - Main block per arrangement as described above. In ANSI 104 the Tab row
+    ends with `]`, `\` (1.5 units); the Home row contains `Enter` (2 units).
+    In ISO 105 the Tab row ends with `]` and the top part of the L-shaped
+    `Enter` (1.5 units); the Home row contains `\` (1 unit) followed by the
+    bottom part of `Enter` (1 unit).
   - F-row groups: `Esc`, F1–F4, F5–F8, F9–F12, then Print Screen / Scroll
     Lock / Pause. F1 starts above the `2` key; the Esc–F1 gap is a full key
     and the gaps inside/between the four-key groups are half a key.
@@ -966,7 +1010,9 @@ Enter, so the main block ends at column 30 (columns 0–29).
   - Arrow keys are under the navigation cluster: Up under End, Left under
     Delete, Down under End, Right under Page Down.
   - Bottom row: Ctrl/Super/Alt/Alt Gr/Super/Ctrl are 1.5 keys wide; Space is
-    6 keys; the right Shift is wide enough to align with Enter.
+    6 keys. In ANSI 104 the left and right Shift keys are 2 and 3 units
+    wide; in ISO 105 the left Shift is 1.5 units wide, followed by `LSGT`
+    (1 unit), and the right Shift is 2.5 units wide.
   - `row_settings` gives the hideable function row (`function_row`) `gap_bottom: 50`.
   - No `alternative_include` groups are added to the full style.
   - The template is 37 units wide.
@@ -977,15 +1023,18 @@ Enter, so the main block ends at column 30 (columns 0–29).
   - The template is 46 units wide.
 - **Compact**
   - Five-row, 31-unit main block (its geometry differs from the 30-unit Full
-    main block).
+    main block). It follows the arrangement for the bottom row: `iso105`
+    shows `LSGT` with a 1.5-unit left Shift, while `ansi104` omits `LSGT`
+    and widens the left Shift to 2.5 units. The compact Enter/backslash
+    compromise is unchanged.
   - Uses `alternative_include: ["all_accents", "altgr", "altgr_shift", "rare_letters", "hidden"]` to expose all accented alternatives, Alt Gr characters and hidden key alternatives on long-press.
   - Hidden `F1`–`F12` keys are offered as long-press alternatives on the number row: `1`–`0` carry F1–F10, `-` carries F11 and `=` carries F12. Tab offers `Esc`.
   - The number row (`number_row`) is hideable; the QWERTY row below declares `takeover_rows` for it, so hiding the number row moves its keys and their F-key alternatives to the QWERTY row's long-press options.
   - The QWERTY row contains both `\` and `BackspaceAlt` with opposite `visible_when` rules for `number_row`: while the number row is visible, `\` is shown; when it is hidden, `BackspaceAlt` takes its slot as the primary Backspace, and `\` remains available through long-press alternatives. In the hidden state, the 4-unit `BackspaceAlt` replaces the last slot and the conditional 2-unit top part of Enter disappears, so the larger Backspace fills that space.
   - `Backspace` is 5 units wide and `\` is 2 units wide; `Enter` is an L-shaped 5-unit key whose 2-unit top part occupies the freed QWERTY-row end while the number row is visible.
-  - The right Shift is replaced by `PageUp`, `↑`, `PageDown`; the left Shift is one unit wider. The left `Ctrl` is one unit narrower, `Space` is 13 units wide, and the arrow keys stay aligned beneath `PageUp` / `↑` / `PageDown`. `PageUp` offers `Home` and `PageDown` offers `End` as long-press alternatives, and `Backspace` offers `Del` (both the number-row Backspace and the conditional QWERTY-row Alt Backspace).
+  - The right Shift is replaced by `PageUp`, `↑`, `PageDown`; the left Shift is 1.5 units wide (followed by `LSGT`) in ISO 105 or 2.5 units wide in ANSI 104. The left `Ctrl` is one unit narrower, `Space` is 13 units wide, and the arrow keys stay aligned beneath `PageUp` / `↑` / `PageDown`. `PageUp` offers `Home` and `PageDown` offers `End` as long-press alternatives, and `Backspace` offers `Del` (both the number-row Backspace and the conditional QWERTY-row Alt Backspace).
 - **Mini**
-  - Four rows. The number row, rare punctuation and the ISO extra key are hidden keys.
+  - Four rows. The number row, rare punctuation and the ISO extra key are hidden keys (the hidden `LSGT` stays available as an alternative in ANSI 104 mode too).
   - `hidden_alternatives` attaches them to visible keys.
   - `alternative_include: ["all_accents", "hidden"]` provides all accented vowels, the hidden characters and long-press key alternatives.
   - Digits are attached to Q–P by character, not by physical position, so layouts such as Hungarian and AZERTY still put the correct digits there.
@@ -1005,9 +1054,19 @@ Generated files contain a marker:
   "variant": "",
   "options": [],
   "model": "pc105",
-  "style": "full"
+  "style": "full",
+  "arrangement": "iso105"
 }
 ```
+
+The bundled English fallback additionally carries `"bundled": true`. That
+flag marks it as a packaged fallback (it hides generation warnings and avoids
+overwriting the system file); normal user-generated files omit it.
+
+`arrangement` is `iso105` or `ansi104` and records which physical geometry
+was used to generate the file. The layout `id`, `variant` and filename do not
+change with the arrangement; regenerating after switching the setting
+overwrites the same generated file.
 
 Do not rely on this field in hand-written layouts. The regeneration action
 uses this marker, together with the metadata `xkb_layout`/`xkb_variant`, to
@@ -1015,14 +1074,19 @@ find the XKB sources to regenerate.
 
 ### Regeneration
 
-**Settings → Layout → Generated layouts** shows a checkbox for each style
+**Settings → Layout → Generated layouts** shows an **Arrangement**
+dropdown (ANSI 104 / ISO 105, default ISO 105), a checkbox for each style
 (Full, Full + Numpad, Compact, Mini) and a **Regenerate selected layouts**
-button. Regeneration works on the **currently selected language only** and:
+button. The Arrangement value is saved immediately in `settings.json` as
+`settings.xkb_arrangement`; automatic generation for missing layouts uses the
+same setting. Regeneration works on the **currently selected language only**
+and:
 
 - rebuilds only the checked styles,
 - starts with only Compact checked, matching automatic generation,
 - asks for confirmation before writing, because existing generated files and
-  any manual changes in them are overwritten,
+  any manual changes in them are overwritten (the confirmation names the
+  selected arrangement),
 - refreshes existing generated files for the selected styles,
 - creates the generated mirror for a packaged language source,
 - never overwrites packaged JSON files,
@@ -1044,7 +1108,14 @@ the latest template geometry, labels or alternative groups.
 - Physical keycap variants are not detected. For example, two Hungarian
   keyboards may print `ű` in different places, while the Linux XKB layout uses
   its own logical position. The generated layout follows XKB, not the
-  keycaps.
+  keycaps. The Arrangement choice covers generic ANSI 104 and ISO 105 PC
+  geometry only; Japanese JIS, Brazilian ABNT2, vendor-specific Apple/laptop
+  layouts and similar physical variants need dedicated templates. In ANSI
+  104 mode characters that exist only on the ISO `LSGT` key (for example `í`
+  in the Hungarian XKB layout) have no physical key.
+- If an ISO 105 template includes `LSGT` but the selected XKB layout has no
+  printable symbols on the 102ND key, the generated key falls back to the
+  generic `<`, `>`, `|`, `¦` labels.
 - Characters that require an input method (CJK conversion, Vietnamese tone
   input, etc.) are not provided by the XKB import; XKB only describes the
   base keymap.
@@ -1080,10 +1151,8 @@ the latest template geometry, labels or alternative groups.
 - `visible_when` must be an object or non-empty list of objects with a
   non-empty `row` naming a known row id (declared in `row_settings` or an
   automatic `row_<index>` id) and a boolean `hidden`.
-- `alternative_include` and `auto_alternatives`, if present, must be
-  non-empty lists of non-empty strings; `alternative_include` values must be
-  from the allowed group list and `auto_alternatives` values must be `altgr`
-  or `shifted`.
+- `alternative_include`, if present, must be a non-empty list of non-empty
+  strings; values must be from the allowed group list.
 - `hidden_alternatives` must be an object; hosts must be keys present in
   `rows`; values must be non-empty lists of non-empty hidden key IDs. Hidden
   IDs must exist in `keys`, `key_map` or the built-in key map and must not be

@@ -58,7 +58,31 @@ def test_theme_join_css_flattens_seams_and_rounds_unjoined_corners(keyboard):
     assert "border-top-right-radius" not in side_css
     bottom_rule = css.index("button.join-bottom {\n  border-bottom-width: 0")
     bottom_end = css.index("}", bottom_rule)
-    assert "margin-bottom: -1px" in css[bottom_rule:bottom_end]
+    assert "margin-bottom" not in css[bottom_rule:bottom_end]
+    gap_rule = css.index("button.join-gap {\n")
+    gap_end = css.index("}", gap_rule)
+    gap_css = css[gap_rule:gap_end]
+    for declaration in (
+        "margin-left: 0",
+        "margin-right: 0",
+        "margin-top: 0",
+        "margin-bottom: 0",
+        "padding-left: 0",
+        "padding-right: 0",
+        "padding-top: 0",
+        "padding-bottom: 0",
+        "border-top-width: 0",
+        "border-bottom-width: 0",
+        "border-top-left-radius: 0",
+        "border-top-right-radius: 0",
+        "border-bottom-left-radius: 0",
+        "border-bottom-right-radius: 0",
+        "background-image: none",
+        "box-shadow: none",
+    ):
+        assert declaration in gap_css
+    assert "border-left-width: 0" not in gap_css
+    assert "border-right-width: 0" not in gap_css
 
 
 def test_header_theme_selector_matches_theme_choices(keyboard):

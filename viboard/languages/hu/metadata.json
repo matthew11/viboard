@@ -1,9 +1,0 @@
-{
-  "id": "hu",
-  "label": "Magyar",
-  "system_codes": ["hu", "hu_HU", "Hungarian"],
-  "xkb_layout": "hu",
-  "xkb_variant": "",
-  "default_portrait": "default",
-  "default_landscape": "default"
-}

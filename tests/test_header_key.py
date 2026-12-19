@@ -160,25 +160,25 @@ def test_tapping_header_key_emits_configured_key(keyboard):
 
 
 def test_header_key_label_falls_back_to_layout_and_refreshes(keyboard):
-    add_header_key(keyboard, options={"key": "Tab"})
+    add_header_key(keyboard, options={"key": "PageUp"})
     widget, item, key = get_header_key_widget(keyboard)
-    assert widget.get_child().get_text() == "Tab"
+    assert widget.get_child().get_text() == "PgUp"
 
     keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
-    assert widget.get_child().get_text() == "⇤\n⇥"
+    assert widget.get_child().get_text() == "PageUp"
 
     # An explicit label must win over the layout label and survive switching.
     header_ui = keyboard.header_ui
     items = header_ui.get_header_items("floating", "left")
     index = [entry["id"] for entry in items].index("key")
     assert header_ui.set_header_item_option(
-        "floating", "left", index, "label", "My tab"
+        "floating", "left", index, "label", "My page"
     )
     keyboard.layouts.set_keyboard_layout("en")
     pump()
     entries = header_ui.header_key_buttons
-    assert entries[-1]["label"].get_text() == "My tab"
+    assert entries[-1]["label"].get_text() == "My page"
 
 
 def test_header_key_long_press_shows_configured_alternatives(
@@ -522,8 +522,8 @@ def find_completion_row(model, value):
 def test_header_key_suggestions_include_named_and_layout_keys(keyboard):
     suggestions = dict(keyboard.settings_ui.get_header_key_suggestions())
     assert suggestions["Esc"] == "Esc"
-    assert suggestions["Tab"] == "Tab"
-    assert suggestions["PageUp"] == "PageUp"
+    assert suggestions["Tab"] == "Tab — ⇤ ⇥"
+    assert suggestions["PageUp"] == "PageUp — PgUp"
     assert suggestions["F1"] == "F1"
     assert "←" in suggestions
 
@@ -577,7 +577,7 @@ def test_header_key_completion_filters_and_inserts_value(keyboard):
         "options"
     ]
     assert options["key"] == "PageUp"
-    assert header_ui.header_key_buttons[-1]["label"].get_text() == "PageUp"
+    assert header_ui.header_key_buttons[-1]["label"].get_text() == "PgUp"
 
     settings_ui.settings_dialog.destroy()
     pump()

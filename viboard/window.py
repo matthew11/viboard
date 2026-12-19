@@ -117,12 +117,14 @@ class VirtualKeyboard(Gtk.Window):
     alternatives_enabled = shared_setting("alternatives_enabled")
     show_altgr_values = shared_setting("show_altgr_values")
     show_shifted_values = shared_setting("show_shifted_values")
+    key_font_family = shared_setting("key_font_family")
     modifier_single_action = shared_setting("modifier_single_action")
     modifier_double_action = shared_setting("modifier_double_action")
     modifier_long_action = shared_setting("modifier_long_action")
     modifier_long_press_delay_ms = shared_setting("modifier_long_press_delay_ms")
     language = shared_setting("language")
     auto_layout = shared_setting("auto_layout")
+    xkb_arrangement = shared_setting("xkb_arrangement")
     layout_preferences = shared_setting("layout_preferences")
     layout_states = shared_setting("layout_states")
     auto_show_on_focus = shared_setting("auto_show_on_focus")
@@ -229,6 +231,7 @@ class VirtualKeyboard(Gtk.Window):
             self.auto_show_on_focus = True
             self.auto_hide_enabled = True
             self.auto_visibility_enabled = True
+            self.xkb_arrangement = "iso105"
             self.modifier_single_action = MODIFIER_GESTURE_DEFAULTS["single"]
             self.modifier_double_action = MODIFIER_GESTURE_DEFAULTS["double"]
             self.modifier_long_action = MODIFIER_GESTURE_DEFAULTS["long"]
@@ -366,6 +369,20 @@ class VirtualKeyboard(Gtk.Window):
         grid.connect("size-allocate", self.grid_ui.on_grid_size_allocate)
         self.grid_ui.grid = grid
         grid_overlay.add(grid)
+        # Transparent layer that fills the small CSS-margin gap between
+        # vertically joined shape parts.  It shares the "grid" CSS name so
+        # its filler buttons inherit the normal key button colors and states.
+        join_layer = Gtk.Fixed()
+        join_layer.set_name("grid")
+        join_layer.get_style_context().add_class("grid-join-layer")
+        join_layer.set_can_focus(False)
+        join_layer.set_halign(Gtk.Align.FILL)
+        join_layer.set_valign(Gtk.Align.FILL)
+        join_layer.show()
+        self.grid_ui.join_layer = join_layer
+        grid_overlay.add_overlay(join_layer)
+        if hasattr(grid_overlay, "set_overlay_pass_through"):
+            grid_overlay.set_overlay_pass_through(join_layer, True)
         self.dock_resize_preview = Gtk.Label()
         self.dock_resize_preview.set_name("dock-resize-preview")
         self.dock_resize_preview.set_no_show_all(True)

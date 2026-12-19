@@ -67,6 +67,7 @@ class HeaderController(ControllerBase):
         self.theme_selector_menu = None
         self.theme_menu_items = {}
         self.close_button = None
+        self.reload_layout_button = None
         self.layout_selector = None
         self.layout_selector_menu = None
         self.menu_button = None
@@ -223,6 +224,20 @@ class HeaderController(ControllerBase):
         self.close_button.set_image(self.create_close_icon())
         self.close_button.connect("clicked", self.on_close_button_clicked)
 
+        self.reload_layout_button = Gtk.Button()
+        self.reload_layout_button.set_name("reload-layout-button")
+        self.reload_layout_button.set_relief(Gtk.ReliefStyle.NONE)
+        self.reload_layout_button.set_valign(Gtk.Align.CENTER)
+        self.reload_layout_button.set_can_focus(False)
+        self.reload_layout_button.set_tooltip_text(
+            "Reload the active layout from disk"
+        )
+        self.reload_layout_button.set_image(self.create_reload_layout_icon())
+        self.reload_layout_button._rediscover_layouts = False
+        self.reload_layout_button.connect(
+            "clicked", self.on_reload_layout_button_clicked
+        )
+
         self.layout_selector = Gtk.MenuButton()
         self.layout_selector.set_tooltip_text("Layout for the current orientation")
         self.layout_selector.set_name("layout-selector")
@@ -362,8 +377,25 @@ class HeaderController(ControllerBase):
             "✕",
         )
 
+    def create_reload_layout_icon(self):
+        return self.create_icon_from_names(
+            (
+                "view-refresh-symbolic",
+                "emblem-synchronizing-symbolic",
+                "process-rotate-symbolic",
+            ),
+            "↻",
+        )
+
     def on_close_button_clicked(self, widget):
         self.host.close()
+
+    def on_reload_layout_button_clicked(self, widget):
+        self.host.layouts.reload_current_layout(
+            rediscover=bool(
+                getattr(widget, "_rediscover_layouts", False)
+            )
+        )
 
     def create_lock_icon(self):
         theme = Gtk.IconTheme.get_default()
@@ -601,6 +633,7 @@ class HeaderController(ControllerBase):
             "dock_top": self.dock_top_button,
             "layout_selector": self.layout_selector,
             "theme_selector": self.theme_selector,
+            "reload_layout": self.reload_layout_button,
             "close": self.close_button,
             "opacity": self.opacity_control,
             "menu": self.menu_button,
@@ -735,6 +768,18 @@ class HeaderController(ControllerBase):
             else:
                 widget.set_hexpand(True)
                 widget.set_size_request(-1, -1)
+        if item_id == "reload_layout":
+            rediscover = bool(
+                get_item_option(item, "rediscover_layouts")
+            )
+            widget._rediscover_layouts = rediscover
+            if not self.host.lockscreen_mode:
+                widget.set_tooltip_text(
+                    "Reload the active layout and rediscover layout files "
+                    "from disk"
+                    if rediscover
+                    else "Reload the active layout from disk"
+                )
         if item_id == "separator":
             style_descriptor = HEADER_ITEM_REGISTRY["separator"][
                 "options"

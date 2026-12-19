@@ -1,15 +1,35 @@
 #!/bin/sh
 set -e
 
+LEGACY_RULE=/etc/udev/rules.d/70-viboard-uinput.rules
+
 case "$1" in
-  configure|triggered)
-    if [ -x /usr/share/viboard/scripts/meson-post-install.sh ]; then
-      if ! /usr/share/viboard/scripts/meson-post-install.sh /usr/share/viboard/scripts /usr; then
-        printf '%s\n' 'viboard: warning: post-install integration was not completed; see /usr/share/viboard/uinput.md'
-      fi
+  configure)
+    # Older builds copied the rule to /etc with a helper script. The package
+    # now ships it in /usr/lib/udev/rules.d, so remove the stale copy.
+    if [ -e "$LEGACY_RULE" ]; then
+      rm -f "$LEGACY_RULE"
     fi
-    printf '%s\n' 'Please logout/login or reboot your computer for changes to take effect'
+
+    # Load uinput now so /dev/uinput exists in the current session; the
+    # packaged modules-load.d configuration keeps it loaded across reboots.
+    if command -v modprobe >/dev/null 2>&1; then
+      modprobe uinput >/dev/null 2>&1 || true
+    fi
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    fi
+
+    # Apply the packaged rule to the just-created (or already existing) device.
+    if command -v udevadm >/dev/null 2>&1; then
+      udevadm control --reload-rules >/dev/null 2>&1 || true
+      udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
+      udevadm settle --timeout=5 >/dev/null 2>&1 || true
+    fi
     ;;
 esac
+
+#DEBHELPER#
 
 exit 0

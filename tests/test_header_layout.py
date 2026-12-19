@@ -1,5 +1,7 @@
 """Tests for the data-driven header layout."""
 
+import json
+
 from helpers import pump, pump_until
 
 from viboard.appearance import (
@@ -73,6 +75,7 @@ def test_optional_header_items_are_available_but_not_default(keyboard):
         ("dock_bottom", "dock_bottom_button"),
         ("dock_top", "dock_top_button"),
         ("theme_selector", "theme_selector"),
+        ("reload_layout", "reload_layout_button"),
         ("close", "close_button"),
     ):
         assert item_id not in default_ids
@@ -153,6 +156,80 @@ def test_custom_close_widget_calls_window_close(keyboard, monkeypatch):
     assert called == [True]
 
 
+def test_reload_layout_button_reloads_active_layout_from_disk(
+    keyboard, isolated_home
+):
+    keyboard.layouts.set_keyboard_layout("qq-compact")
+    path = (
+        isolated_home
+        / "languages"
+        / "qq"
+        / "layouts"
+        / "qq-compact.json"
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["keys"]["Tab"]["label"] = "Reloaded"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    header_ui = keyboard.header_ui
+    assert header_ui.add_header_item("floating", "left", "reload_layout")
+    assert header_ui.reload_layout_button.get_parent() is header_ui.header
+    assert keyboard.layouts.get_active_key_labels()["Tab"] == "⇤\n⇥"
+
+    header_ui.reload_layout_button.emit("clicked")
+    pump()
+
+    assert keyboard.layouts.get_active_key_labels()["Tab"] == "Reloaded"
+    assert keyboard.grid_ui.key_label_cache["Tab"][0] == "Reloaded"
+
+
+def test_reload_layout_button_rediscovers_layouts_only_when_enabled(
+    keyboard, isolated_home
+):
+    keyboard.layouts.set_keyboard_layout("qq-compact")
+    layouts_dir = isolated_home / "languages" / "qq" / "layouts"
+    (layouts_dir / "extra.json").write_text(
+        json.dumps(
+            {
+                "id": "qq-extra",
+                "label": "Extra",
+                "language": "qq",
+                "rows": [["a"]],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    header_ui = keyboard.header_ui
+    assert header_ui.add_header_item("floating", "left", "reload_layout")
+    button = header_ui.reload_layout_button
+    assert button._rediscover_layouts is False
+    button.emit("clicked")
+    pump()
+    assert "qq-extra" not in keyboard.layouts.keyboard_layouts
+
+    left = header_ui.get_header_items("floating", "left")
+    index = next(
+        index
+        for index, item in enumerate(left)
+        if item["id"] == "reload_layout"
+    )
+    assert header_ui.set_header_item_option(
+        "floating", "left", index, "rediscover_layouts", True
+    )
+    assert button._rediscover_layouts is True
+    button.emit("clicked")
+    pump()
+
+    assert "qq-extra" in keyboard.layouts.keyboard_layouts
+    assert (
+        keyboard.config["settings"]["appearance"]["floating"]["header"][
+            "left"
+        ][index]["options"]
+        == {"rediscover_layouts": True}
+    )
+
+
 def test_header_item_registry_metadata_is_complete():
     for item_id, spec in HEADER_ITEM_REGISTRY.items():
         assert spec["label"]
@@ -165,6 +242,13 @@ def test_header_item_registry_metadata_is_complete():
     assert HEADER_ITEM_REGISTRY["dock_bottom"]["allow_multiple"] is False
     assert HEADER_ITEM_REGISTRY["dock_top"]["allow_multiple"] is False
     assert HEADER_ITEM_REGISTRY["theme_selector"]["allow_multiple"] is False
+    assert HEADER_ITEM_REGISTRY["reload_layout"]["allow_multiple"] is False
+    assert normalize_item_options(
+        "reload_layout", {"rediscover_layouts": True}
+    ) == {"rediscover_layouts": True}
+    assert normalize_item_options(
+        "reload_layout", {"rediscover_layouts": False}
+    ) == {}
     assert (
         HEADER_SECTION_LEFT
         not in HEADER_ITEM_REGISTRY["title"]["sections"]

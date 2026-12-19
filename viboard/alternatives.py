@@ -44,6 +44,7 @@ class AlternativesPopup:
         self.max_columns = 1
         self.popup_position = (0, 0)
         self._font_size = None
+        self._font_family = None
 
         self._size_handler = None
         self.layer = Gtk.Fixed()
@@ -79,6 +80,7 @@ class AlternativesPopup:
         self.key_widget = None
         self.selected_index = None
         self._font_size = None
+        self._font_family = None
         self.grid.hide()
 
     def _show_grid(self):
@@ -95,11 +97,13 @@ class AlternativesPopup:
         cell_width, cell_height = self._get_cell_size(self.key_widget)
         max_columns = self._get_max_columns(cell_width)
         font_size = self.keyboard.grid_ui.key_font_size
+        font_family = getattr(self.keyboard, "key_font_family", "")
         if (
             cell_width == self.cell_width
             and cell_height == self.cell_height
             and max_columns == self.max_columns
             and font_size == self._font_size
+            and font_family == self._font_family
         ):
             return
 
@@ -122,6 +126,7 @@ class AlternativesPopup:
             else:
                 self._apply_option_font(label)
         self._font_size = font_size
+        self._font_family = font_family
 
         self._show_grid()
         self.overlay.check_resize()
@@ -261,6 +266,7 @@ class AlternativesPopup:
             self.cells.append(cell)
 
         self._font_size = self.keyboard.grid_ui.key_font_size
+        self._font_family = getattr(self.keyboard, "key_font_family", "")
         self._show_grid()
         # GtkOverlay does not re-run allocation for newly added overlay
         # children until something asks it to; force it so the popup grid and
@@ -371,6 +377,9 @@ class AlternativesPopup:
         )
         font = context.get_font_description()
         font = font.copy() if font is not None else Pango.FontDescription()
+        font_family = getattr(self.keyboard, "key_font_family", "")
+        if font_family:
+            font.set_family(font_family)
         font.set_absolute_size(self._option_font_size() * Pango.SCALE)
         layout.set_font_description(font)
         text_width, text_height = layout.get_pixel_size()
@@ -403,9 +412,18 @@ class AlternativesPopup:
 
     def _set_label_font(self, label, factor):
         font_size = max(11, int(round(self.keyboard.grid_ui.key_font_size * factor)))
-        context = label.get_pango_context()
-        font = context.get_font_description()
-        font = font.copy() if font is not None else Pango.FontDescription()
+        base_font = getattr(label, "_base_font", None)
+        if base_font is None:
+            context = label.get_pango_context()
+            font = context.get_font_description()
+            base_font = (
+                font.copy() if font is not None else Pango.FontDescription()
+            )
+            label._base_font = base_font
+        font = base_font.copy()
+        font_family = getattr(self.keyboard, "key_font_family", "")
+        if font_family:
+            font.set_family(font_family)
         font.set_absolute_size(font_size * Pango.SCALE)
         label.override_font(font)
 

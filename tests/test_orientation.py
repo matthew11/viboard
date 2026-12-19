@@ -34,7 +34,7 @@ def pure_layouts(tmp_path):
 def test_resolve_detected_language(pure_layouts):
     detector = pure_layouts.language_detector
     assert detector.resolve_detected_language("qq_QQ.UTF-8") == "qq"
-    assert detector.resolve_detected_language("de_DE") == "de"
+    assert detector.resolve_detected_language("Example") == "qq"
     assert detector.resolve_detected_language("us") is None
     assert detector.resolve_detected_language("xx") is None
     assert detector.resolve_detected_language(None) is None
