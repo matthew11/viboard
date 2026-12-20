@@ -89,4 +89,3 @@ With Meson you can run the same suite via `meson test`:
 meson setup builddir
 meson test -C builddir
 ```
-

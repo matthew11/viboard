@@ -1,0 +1,38 @@
+name: Tests
+
+'on':
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dbus \
+            gir1.2-ayatanaappindicator3-0.1 \
+            gir1.2-gtk-3.0 \
+            libgtk-layer-shell0 \
+            libxkbcommon-x11-0 \
+            python3-gi \
+            python3-gi-cairo \
+            python3-pytest \
+            python3-uinput \
+            xkb-data \
+            xvfb
+
+      - name: Run pytest
+        run: dbus-run-session -- xvfb-run -a python3 -m pytest

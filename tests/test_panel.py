@@ -12,7 +12,7 @@ KWin tamogatasi informacio:
 ==========================
 
 Screens
-=======
+=====
 Number of Screens: 2
 
 Screen 0:

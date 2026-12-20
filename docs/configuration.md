@@ -271,4 +271,3 @@ viboard follows the active system keyboard layout by default. You can also choos
 
 To add a new language without modifying source code, follow the instructions
 in [layouts.md](layouts.md#a-completely-new-language).
-

@@ -8,7 +8,10 @@ Build-Depends: debhelper-compat (= 13),
  pkg-config,
  python3,
  python3-gi,
- gir1.2-gtk-3.0
+ python3-gi-cairo,
+ python3-pytest,
+ gir1.2-gtk-3.0,
+ xkb-data
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://github.com/matthew11/viboard
@@ -24,9 +27,10 @@ Depends: ${misc:Depends},
  xkb-data,
  python3-uinput
 Recommends: hunspell-en-us, libxkbcommon-x11-0, gir1.2-ayatanaappindicator3-0.1 | gir1.2-appindicator3-0.1
-Description: Wayland virtual keyboard for GNU/Linux with modifier key support
- Viboard is a lightweight, customizable on-screen keyboard designed for
- Linux systems with Wayland support.
+Description: virtual keyboard for GNU/Linux with KDE Plasma and X11 support
+ Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux.
+ It provides full KDE Plasma Wayland integration and partial support for
+ KDE Plasma X11, GNOME and generic X11 sessions.
  .
  It includes modifier keys such as Ctrl, Alt, Tab and Super (Meta/Win) for
  desktop shortcuts and normal keyboard workflows.

@@ -6,7 +6,7 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Viboard</name>
-  <summary>A virtual keyboard for KDE Plasma Wayland</summary>
+  <summary>A customizable virtual keyboard for GNU/Linux</summary>
 
   <developer id="io.github.matthew11">
     <name>Viboard contributors</name>
@@ -15,7 +15,8 @@
   <description>
     <p>
       Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux,
-      focused on KDE Plasma with full Wayland integration.
+      with full KDE Plasma Wayland integration and partial KDE Plasma X11,
+      GNOME and generic X11 support.
     </p>
     <p>Features include:</p>
     <ul>
@@ -23,7 +24,8 @@
       <li>Configurable header bar with layout, repeat, automatic visibility and opacity controls</li>
       <li>Word suggestions and gesture typing with Hunspell dictionaries</li>
       <li>Automatic XKB layout import and per-language layout packages</li>
-      <li>Docked panel mode, lock-screen overlay and focus-driven show/hide on KDE Plasma</li>
+      <li>Docked panel mode on KDE Plasma Wayland and X11 sessions</li>
+      <li>Lock-screen overlay and focus-driven show/hide on KDE Plasma Wayland</li>
       <li>Modifier gestures, character alternatives and configurable key repeat</li>
     </ul>
   </description>
@@ -44,6 +46,7 @@
     <keyword>on-screen keyboard</keyword>
     <keyword>virtual keyboard</keyword>
     <keyword>Wayland</keyword>
+    <keyword>X11</keyword>
     <keyword>KDE Plasma</keyword>
   </keywords>
 

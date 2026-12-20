@@ -192,5 +192,3 @@ def test_lock_button_hover_matches_resting_style(make_keyboard):
         normal = style.get_property(prop, Gtk.StateFlags.NORMAL)
         hover = style.get_property(prop, Gtk.StateFlags.PRELIGHT)
         assert normal.to_string() == hover.to_string(), (prop, normal, hover)
-
-
