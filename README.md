@@ -19,10 +19,12 @@ It supports many themes, as you can see below:
 - [Project status](#project-status)
 - [Support and maturity](#support-and-maturity)
 - [Installation](#installation)
-  - [1. Install dependencies](#1-install-dependencies)
-  - [2. Prepare uinput (required)](#2-prepare-uinput-required)
-  - [3. Build and install with Meson](#3-build-and-install-with-meson)
-  - [4. Uninstall](#4-uninstall)
+  - [Install from the Debian package (Debian/Ubuntu)](#install-from-the-debian-package-debianubuntu)
+  - [Build and install from source](#build-and-install-from-source)
+    - [1. Install dependencies](#1-install-dependencies)
+    - [2. Prepare uinput (required)](#2-prepare-uinput-required)
+    - [3. Build and install with Meson](#3-build-and-install-with-meson)
+    - [4. Uninstall](#4-uninstall)
   - [KDE Plasma: enable viboard as the default on-screen keyboard](#kde-plasma-enable-viboard-as-the-default-on-screen-keyboard)
   - [Automatic show and hide on text focus](#automatic-show-and-hide-on-text-focus)
 - [Usage](#usage)
@@ -137,9 +139,30 @@ This table summarizes the current support status. Detailed behavior for each are
 
 ## Installation
 
-Build and install Viboard from source:
+### Install from the Debian package (Debian/Ubuntu)
 
-### 1. Install dependencies
+Prebuilt `.deb` packages are attached to the GitHub releases. Download the `viboard_<version>-1_all.deb` asset matching the release and install it with `apt`:
+
+```bash
+sudo apt install ./viboard_0.1.0-1_all.deb
+```
+
+The package pulls in the required runtime dependencies, ships the udev rule in `/usr/lib/udev/rules.d/70-viboard-uinput.rules` and the module autoload configuration in `/usr/lib/modules-load.d/viboard-uinput.conf`, and activates them from its post-install script. When using the package, you can skip the source installation steps below, including the manual uinput setup.
+
+Optional word suggestions need a Hunspell dictionary for your language (for example `sudo apt install hunspell-en-us` or `hunspell-hu`).
+
+To build the package locally inside a disposable container instead of installing the build dependencies on the host:
+
+```bash
+bash scripts/build-deb-container.sh
+sudo apt install ./build-deb/viboard_0.1.0-1_all.deb
+```
+
+See [docs/development.md](docs/development.md#building-the-debian-package-in-a-container) for details and options.
+
+### Build and install from source
+
+#### 1. Install dependencies
 
 **For Debian/Ubuntu-based distributions:**
 ```bash
@@ -177,7 +200,7 @@ Word suggestions use the Hunspell dictionary of the selected keyboard language. 
 
 If a language has no installed dictionary, Viboard hides the suggestion strip and shows a warning banner with an install hint; swipe typing cannot decode words for that language either. The warning can be dismissed for the current run. After installing the package, reselect the language (which retries the load) or restart Viboard.
 
-### 2. Prepare uinput (required)
+#### 2. Prepare uinput (required)
 
 Run once with sudo before Meson install:
 
@@ -187,7 +210,7 @@ sudo bash scripts/setup-uinput.sh
 
 For system installs, this also installs a `udev` rule so your logged-in desktop user can access `/dev/uinput`. If permissions still do not apply, log out/log in or restart your computer.
 
-### 3. Build and install with Meson
+#### 3. Build and install with Meson
 
 **Global install:**
 
@@ -210,7 +233,7 @@ On KDE/Plasma, Viboard installs the appropriate KWin window rule on first launch
 
 Inside a Flatpak or Snap sandbox Viboard cannot write the host KWin rules. On the first launch it shows a dismissible warning strip, and **Settings → System → Window Rules** offers **Export Window Rule…** to save a `.kwinrule` file. Import that file in Plasma's **System Settings → Window Management → Window Rules** page.
 
-### 4. Uninstall
+#### 4. Uninstall
 
 ```bash
 meson compile -C builddir uninstall-local
