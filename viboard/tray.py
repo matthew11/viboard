@@ -444,6 +444,18 @@ class TrayController(ControllerBase):
         finally:
             self._syncing_tray_icon_controls = False
 
+    def get_tray_disabled_hint_detail(self):
+        detail = (
+            "Viboard keeps running when you close its window. To show it "
+            "again, launch Viboard or run `viboard --toggle`."
+        )
+        if self.host.desktop.capabilities.focus_reporting:
+            detail += (
+                " You can also enable \"Show automatically when a text "
+                "field is focused\" to bring it back by tapping a text field."
+            )
+        return detail
+
     def show_tray_disabled_hint(self):
         parent = self.host.settings_ui.settings_dialog
         dialog = Gtk.MessageDialog(
@@ -453,12 +465,7 @@ class TrayController(ControllerBase):
             buttons=Gtk.ButtonsType.CLOSE,
             text="Tray icon disabled",
         )
-        dialog.format_secondary_text(
-            "Viboard keeps running when you close its window. To show it "
-            "again, launch Viboard or run `viboard --toggle`. You can also "
-            "enable \"Show automatically when a text field is focused\" to "
-            "bring it back by tapping a text field."
-        )
+        dialog.format_secondary_text(self.get_tray_disabled_hint_detail())
         dialog.run()
         dialog.destroy()
 

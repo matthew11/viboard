@@ -11,7 +11,7 @@ from viboard.constants import (
     MENU_ICON_SETTINGS_FALLBACKS,
     MENU_ICON_SHOW_FALLBACKS,
 )
-from viboard.gtk import Gtk
+from viboard.gtk import GLib, Gtk
 
 from helpers import pump
 
@@ -287,3 +287,90 @@ def test_layout_event_switches_layout(keyboard):
     pump()
 
     assert keyboard.layouts.keyboard_layout == target_key
+
+
+class FakeMenuInvocation:
+    def __init__(self):
+        self.value = None
+
+    def return_value(self, value):
+        self.value = value
+
+
+def call_menu_method(notifier, method_name, parameters):
+    invocation = FakeMenuInvocation()
+    notifier.on_menu_method_call(
+        None,
+        None,
+        None,
+        None,
+        method_name,
+        parameters,
+        invocation,
+    )
+    return invocation.value
+
+
+def test_get_group_properties_returns_id_property_pairs(keyboard):
+    notifier = make_notifier(keyboard)
+
+    value = call_menu_method(
+        notifier,
+        "GetGroupProperties",
+        GLib.Variant("(aias)", ([1, 9], [])),
+    )
+
+    assert value.get_type_string() == "(a(ia{sv}))"
+    (pairs,) = value.unpack()
+    assert [item_id for item_id, _properties in pairs] == [1, 9]
+    by_id = dict(pairs)
+    assert by_id[1]["label"] in ("Hide", "Show")
+    assert by_id[9]["label"] == "Quit"
+
+
+def test_get_group_properties_filters_requested_property_names(keyboard):
+    notifier = make_notifier(keyboard)
+
+    value = call_menu_method(
+        notifier,
+        "GetGroupProperties",
+        GLib.Variant("(aias)", ([9], ["label"])),
+    )
+
+    (pairs,) = value.unpack()
+    assert len(pairs) == 1
+    item_id, properties = pairs[0]
+    assert item_id == 9
+    assert properties == {"label": "Quit"}
+
+
+def test_get_layout_returns_a_valid_layout_variant(keyboard):
+    notifier = make_notifier(keyboard)
+
+    value = call_menu_method(
+        notifier,
+        "GetLayout",
+        GLib.Variant("(iias)", (0, -1, [])),
+    )
+
+    assert value.get_type_string() == "(u(ia{sv}av))"
+    revision, layout = value.unpack()
+    assert revision == 1
+    assert layout[0] == 0
+    assert layout[2]
+
+def test_tray_disabled_hint_only_suggests_supported_auto_show(keyboard):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=False
+    )
+    detail = keyboard.tray.get_tray_disabled_hint_detail()
+    assert "viboard --toggle" in detail
+    assert "Show automatically" not in detail
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=True
+    )
+    detail = keyboard.tray.get_tray_disabled_hint_detail()
+    assert "Show automatically when a text field is focused" in detail

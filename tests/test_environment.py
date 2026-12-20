@@ -209,9 +209,10 @@ def test_factory_selects_backend_from_session(monkeypatch):
     )
 
 
-def test_generic_backend_is_a_safe_fallback():
+def test_generic_backend_is_a_safe_fallback(monkeypatch):
     from viboard import desktop
 
+    monkeypatch.delenv("DISPLAY", raising=False)
     backend = desktop.GenericDesktopBackend()
 
     assert backend.capabilities.focus_reporting is False
@@ -225,8 +226,9 @@ def test_generic_backend_is_a_safe_fallback():
 
 def test_gnome_backend_keeps_partial_support_behind_capabilities():
     from viboard.desktop_gnome import GnomeDesktopBackend
+    from viboard.display_server import DisplayServerBackend
 
-    backend = GnomeDesktopBackend()
+    backend = GnomeDesktopBackend(display_server=DisplayServerBackend())
 
     assert backend.capabilities.focus_reporting is False
     assert backend.capabilities.window_rule_install is False
@@ -252,3 +254,125 @@ def test_gnome_backend_prepares_xwayland_fallback(monkeypatch):
     desktop.prepare_process_environment()
 
     assert os.environ["GDK_BACKEND"] == "x11"
+
+
+class FakeVariant:
+    def __init__(self, value):
+        self.value = value
+
+    def unpack(self):
+        return self.value
+
+
+class FakeInputSourcesSettings:
+    def __init__(self, values):
+        self.values = values
+        self.signals = []
+
+    def get_value(self, key):
+        if key not in self.values:
+            raise KeyError(key)
+        return FakeVariant(self.values[key])
+
+    def connect(self, signal, callback):
+        self.signals.append(signal)
+        return 1
+
+    def disconnect(self, handler):
+        pass
+
+
+def make_gnome_detector(**values):
+    from viboard.desktop_gnome import GnomeDesktopBackend
+
+    backend = GnomeDesktopBackend()
+    backend._settings = FakeInputSourcesSettings(values)
+    return backend
+
+
+def test_gnome_layout_falls_back_to_sources_when_mru_is_empty():
+    backend = make_gnome_detector(
+        **{
+            "mru-sources": [],
+            "sources": [("xkb", "hu")],
+            "current": 0,
+        }
+    )
+
+    assert backend.detect_layout() == ("hu", "")
+
+
+def test_gnome_layout_prefers_the_mru_source():
+    backend = make_gnome_detector(
+        **{
+            "mru-sources": [("xkb", "us")],
+            "sources": [("xkb", "hu"), ("xkb", "us")],
+            "current": 1,
+        }
+    )
+
+    assert backend.detect_layout() == ("us", "")
+
+
+def test_gnome_layout_uses_current_index_when_mru_is_unusable():
+    backend = make_gnome_detector(
+        **{
+            "mru-sources": [("ibus", "mozc")],
+            "sources": [("xkb", "hu"), ("xkb", "us+intl")],
+            "current": 1,
+        }
+    )
+
+    assert backend.detect_layout() == ("us", "intl")
+
+
+def test_gnome_layout_returns_none_without_xkb_sources():
+    backend = make_gnome_detector(
+        **{"mru-sources": [], "sources": [], "current": 0}
+    )
+
+    assert backend.detect_layout() is None
+
+
+def test_gnome_backend_listens_to_all_input_source_changes(monkeypatch):
+    from viboard import gtk
+    from viboard.desktop import DesktopCallbacks
+    from viboard.desktop_gnome import GnomeDesktopBackend
+
+    fake_settings = FakeInputSourcesSettings(
+        {"mru-sources": [], "sources": [("xkb", "hu")], "current": 0}
+    )
+    monkeypatch.setattr(
+        gtk.Gio.Settings,
+        "new",
+        staticmethod(lambda schema: fake_settings),
+    )
+    backend = GnomeDesktopBackend()
+
+    backend.start(DesktopCallbacks())
+
+    assert fake_settings.signals == ["changed"]
+    assert backend.supports_layout_signals() is True
+    assert backend.detect_layout() == ("hu", "")
+
+def test_desktop_import_does_not_import_gtk_before_process_setup():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; import viboard.desktop; "
+                "print('viboard.gtk' in sys.modules)"
+            ),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "False"

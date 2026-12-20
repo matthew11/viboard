@@ -1,0 +1,137 @@
+"""Display-server abstraction for X11 and Wayland mechanisms.
+
+Desktop integrations handle environment-specific configuration and APIs
+(KDE, GNOME, generic).  Display-server backends handle the surface and input
+mechanisms tied to X11 or Wayland, such as docked-panel surface protocols and
+the X11 XKB layout fallback.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+
+from . import session
+
+
+def _noop_panel(reason):
+    # Import lazily: panel imports GTK, while desktop/display-server modules
+    # are imported before GTK and before desktop-specific GDK_BACKEND setup.
+    from .panel import NoopPanelBackend
+
+    return NoopPanelBackend(reason)
+
+
+@dataclass(frozen=True)
+class DisplayServerCapabilities:
+    """Display-server-level features independent of the desktop environment."""
+
+    docked_panel: bool = False
+
+
+class DisplayServerBackend:
+    """Base display-server backend for headless or unsupported sessions."""
+
+    name = "none"
+    capabilities = DisplayServerCapabilities()
+
+    def start(self):
+        pass
+
+    def shutdown(self):
+        pass
+
+    def create_panel_backend(self):
+        return _noop_panel(
+            "no docked-panel backend is implemented for this display server"
+        )
+
+    def detect_layout(self):
+        """Return an XKB layout fallback or ``None`` synchronously."""
+        return None
+
+    def detect_layout_async(self, callback):
+        callback(None)
+
+    def read_xkb_config(self):
+        """Return ``(xkb_options, xkb_model)`` from the display server."""
+        return (), "pc105"
+
+
+class WaylandDisplayServerBackend(DisplayServerBackend):
+    """Wayland display-server mechanisms."""
+
+    name = "wayland"
+
+    def create_panel_backend(self):
+        return _noop_panel(
+            "no docked-panel backend is configured for this Wayland session"
+        )
+
+
+class X11DisplayServerBackend(DisplayServerBackend):
+    """X11 display-server mechanisms."""
+
+    name = "x11"
+    capabilities = DisplayServerCapabilities(docked_panel=True)
+
+    def __init__(self):
+        self._layout_detector = None
+
+    def _get_layout_detector(self):
+        if not os.environ.get("DISPLAY"):
+            return None
+        detector = self._layout_detector
+        if detector is None:
+            from .x11_layout import X11LayoutDetector
+
+            detector = X11LayoutDetector()
+            self._layout_detector = detector
+        return detector
+
+    def shutdown(self):
+        detector = getattr(self, "_layout_detector", None)
+        if detector is not None:
+            detector.close()
+            self._layout_detector = None
+
+    def create_panel_backend(self):
+        from .panel_x11 import X11PanelBackend
+
+        backend = X11PanelBackend()
+        if backend.available:
+            return backend
+        return _noop_panel(backend.reason)
+
+    def detect_layout(self):
+        detector = self._get_layout_detector()
+        if detector is None:
+            return None
+        try:
+            return detector.detect()
+        except Exception:
+            return None
+
+    def detect_layout_async(self, callback):
+        try:
+            detected = self.detect_layout()
+        except Exception:
+            detected = None
+        callback(detected)
+
+    def read_xkb_config(self):
+        try:
+            from .x11_layout import read_xkb_config
+
+            return read_xkb_config()
+        except Exception:
+            return (), "pc105"
+
+
+def create_display_server_backend():
+    """Return the display-server backend for the current session."""
+    if session.is_wayland_session():
+        return WaylandDisplayServerBackend()
+    if session.is_x11_session():
+        return X11DisplayServerBackend()
+    return DisplayServerBackend()

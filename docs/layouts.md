@@ -899,8 +899,11 @@ directly without generating or warning.
 Every other language/layout comes from importing the system XKB layout (or
 from a user-provided layout package), so non-English layouts need
 `libxkbcommon`, xkeyboard-config (`xkb-data`) and `python3-uinput` at
-generation time. If the desktop cannot detect a layout or XKB generation
-fails:
+generation time. The session XKB model and options are read from KDE's
+`kxkbrc`, GNOME's GSettings `xkb-model` / `xkb-options`, or the X server's
+`_XKB_RULES_NAMES` property on generic X11 sessions, and are passed to the
+keymap compiler so the generated key labels match the active configuration.
+If the desktop cannot detect a layout or XKB generation fails:
 
 - Viboard falls back to the English layout,
 - a dismissible warning banner explains the problem and suggests fixes:
@@ -1219,6 +1222,9 @@ Useful files when modifying the layout system:
 | `viboard/keymaps.py` | Built-in friendly key ID → symbolic evdev map. |
 | `viboard/key_templates.py` | Language-independent full/full-numpad/compact/mini geometry used by generated layouts. |
 | `viboard/xkb_layouts.py` | XKB import, layout generation, generated file/metadata writing, template use. |
-| `viboard/language_detection.py` | KDE/GNOME system layout detection and XKB language resolution. |
+| `viboard/desktop.py` | Composite desktop facade delegating layout/panel/XKB work to display-server backends. |
+| `viboard/display_server.py` | X11/Wayland display-server abstraction and X11 XKB fallback. |
+| `viboard/x11_layout.py` | X11 XKB layout/config queries via libxkbcommon-x11 and `_XKB_RULES_NAMES`. |
+| `viboard/language_detection.py` | KDE/GNOME/X11 system layout detection and XKB language resolution. |
 | `viboard/settings_io.py` | Language/layout preferences, hidden row state, settings persistence. |
 | `viboard/dictionaries.py` | Hunspell dictionary selection for suggestions and gesture typing. |

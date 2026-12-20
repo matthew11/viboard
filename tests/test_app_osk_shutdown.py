@@ -164,7 +164,7 @@ def test_do_shutdown_delegates_to_desktop_backend(monkeypatch):
         {"dispose": lambda self: events.append("dictionaries_dispose")},
     )()
     monkeypatch.setattr(
-        app_module.Gtk.Application,
+        app_module.Gio.Application,
         "do_shutdown",
         lambda self: events.append("gtk_shutdown"),
     )

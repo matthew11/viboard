@@ -27,6 +27,12 @@ def click(button, header):
 def test_header_button_drives_master_setting_and_controller(
     keyboard, monkeypatch
 ):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=True
+    )
+    keyboard.header_ui.sync_capability_controls()
     auto_show = FakeAutoShow()
     fake_app = type("FakeApp", (), {"auto_show": auto_show})()
     monkeypatch.setattr(keyboard, "get_application", lambda: fake_app)
@@ -63,3 +69,30 @@ def test_header_button_drives_master_setting_and_controller(
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
+
+def test_header_button_is_disabled_without_focus_reporting(
+    keyboard, monkeypatch
+):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=False
+    )
+    keyboard.header_ui.sync_capability_controls()
+    auto_show = FakeAutoShow()
+    fake_app = type("FakeApp", (), {"auto_show": auto_show})()
+    monkeypatch.setattr(keyboard, "get_application", lambda: fake_app)
+    header_ui = keyboard.header_ui
+    button = header_ui.auto_visibility_button
+
+    assert button.get_sensitive() is False
+    tooltip = button.get_tooltip_text()
+    assert "does not report text input focus changes" in tooltip
+    assert "KDE Plasma" in tooltip
+    before = keyboard.auto_visibility_enabled
+
+    click(button, header_ui)
+    header_ui.set_auto_visibility_enabled(not before)
+
+    assert keyboard.auto_visibility_enabled is before
+    assert auto_show.enabled == []

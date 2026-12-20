@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Viboard — Wayland virtual keyboard for KDE Plasma</title>
-  <meta name="description" content="Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, modifier keys, gestures, word suggestions and XKB layouts.">
+  <title>Viboard — customizable virtual keyboard for Linux desktops</title>
+  <meta name="description" content="Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, partial KDE Plasma X11/GNOME/X11 support, modifier keys, gestures, word suggestions and XKB layouts.">
   <meta name="theme-color" content="#0b1219">
-  <meta property="og:title" content="Viboard — Wayland virtual keyboard for KDE Plasma">
-  <meta property="og:description" content="A lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration.">
+  <meta property="og:title" content="Viboard — customizable virtual keyboard for Linux desktops">
+  <meta property="og:description" content="A lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration and partial X11/GNOME support.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://matthew11.github.io/viboard/assets/viboard-main-onboard.png">
   <link rel="icon" href="assets/viboard.svg" type="image/svg+xml">
@@ -33,13 +33,13 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> Wayland virtual keyboard for KDE Plasma</p>
-          <h1>Type anywhere.<br><span class="accent-text">Feel at home</span> on Plasma.</h1>
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> Virtual keyboard for KDE Plasma, X11 and GNOME sessions</p>
+          <h1>Type anywhere.<br><span class="accent-text">Feel at home</span> on your desktop.</h1>
           <p class="lead">
             Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux.
             It brings real modifier keys, desktop-aware docking, word suggestions,
-            gesture typing and system XKB layouts to KDE Plasma Wayland — without
-            getting in your way.
+            gesture typing and system XKB layouts to KDE Plasma Wayland, with
+            partial X11 and GNOME integration — without getting in your way.
           </p>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/matthew11/viboard/releases">
@@ -97,7 +97,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
             </div>
             <h3>Focus-aware visibility</h3>
-            <p>Show automatically when a text field gets focus and hide again when focus leaves. On Plasma Wayland, Viboard can also appear above the active session's lock screen.</p>
+            <p>On KDE Plasma, show automatically when a text field gets focus and hide again when focus leaves. On Plasma Wayland, Viboard can also appear above the active session's lock screen.</p>
           </article>
 
           <article class="feature-card">
@@ -170,13 +170,13 @@
           </div>
           <div class="status-item">
             <span class="status-pill status-partial">Partial</span>
-            <h3>GNOME Wayland / X11</h3>
-            <p>Automatic layout detection and XKB configuration are implemented. Focus reporting, docked panel, lock-screen overlay and window rules are not yet available.</p>
+            <h3>KDE Plasma X11 / GNOME / X11 desktops</h3>
+            <p>Automatic XKB layout detection, XKB configuration and EWMH docked panel are available on X11 sessions. Focus reporting, lock-screen overlay and desktop-specific window rules are not yet available there.</p>
           </div>
           <div class="status-item">
-            <span class="status-pill status-core">Core keyboard</span>
-            <h3>Other Linux desktops</h3>
-            <p>The keyboard and optional tray icon work through the generic backend. Viboard is an early <code>0.x</code> project, with <code>0.1.0</code> as its first release.</p>
+            <span class="status-pill status-core">Partial / Wayland</span>
+            <h3>Generic Wayland sessions</h3>
+            <p>Core keyboard and optional tray icon work through the generic backend; automatic layout detection is desktop-specific. On X11, generic sessions also get XKB import and EWMH docking. Viboard is an early <code>0.x</code> project, starting at <code>0.1.0</code>.</p>
           </div>
         </div>
       </div>

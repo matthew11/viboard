@@ -37,6 +37,13 @@ from .panel import (
     WINDOW_MODE_FLOATING,
 )
 from .widgets import ShrinkableLabel, create_image_menu_item
+from .ui_availability import (
+    AUTO_VISIBILITY_TOOLTIP,
+    AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
+    DOCKING_UNAVAILABLE_TOOLTIP,
+    auto_visibility_available,
+    docking_available,
+)
 
 
 from .context import ControllerBase
@@ -168,9 +175,7 @@ class HeaderController(ControllerBase):
         self.auto_visibility_button.set_relief(Gtk.ReliefStyle.NONE)
         self.auto_visibility_button.set_valign(Gtk.Align.CENTER)
         self.auto_visibility_button.set_can_focus(False)
-        self.auto_visibility_button.set_tooltip_text(
-            "Automatic show and hide on text focus"
-        )
+        self.auto_visibility_button.set_tooltip_text(AUTO_VISIBILITY_TOOLTIP)
         self.auto_visibility_button.set_image(
             self.create_auto_visibility_icon()
         )
@@ -200,6 +205,7 @@ class HeaderController(ControllerBase):
             WINDOW_MODE_DOCK_TOP,
         )
         self.update_dock_button_appearance()
+        self.sync_capability_controls()
 
         self.theme_selector = Gtk.MenuButton()
         self.theme_selector.set_tooltip_text("Theme")
@@ -437,6 +443,7 @@ class HeaderController(ControllerBase):
         button.set_valign(Gtk.Align.CENTER)
         button.set_can_focus(False)
         button.set_tooltip_text(tooltip)
+        button._available_tooltip = tooltip
         button.set_image(icon)
         button.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -743,6 +750,7 @@ class HeaderController(ControllerBase):
             self.use_content_header(True)
         self._place_dock_resize_handle()
         self._sync_menu_button_width()
+        self.sync_capability_controls()
 
     def _place_dock_resize_handle(self):
         panel_mode = getattr(self.host, "panel_mode", None)
@@ -1356,15 +1364,36 @@ class HeaderController(ControllerBase):
             self.host.settings_ui.sync_hold_controls()
         self.host.settings_io.save_settings()
 
+    def sync_capability_controls(self):
+        auto_available = auto_visibility_available(self.host)
+        if self.auto_visibility_button is not None:
+            self.auto_visibility_button.set_sensitive(auto_available)
+            self.auto_visibility_button.set_tooltip_text(
+                AUTO_VISIBILITY_TOOLTIP
+                if auto_available
+                else AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP
+            )
+        dock_available = docking_available(self.host)
+        for button in (self.dock_bottom_button, self.dock_top_button):
+            if button is None:
+                continue
+            button.set_sensitive(dock_available)
+            button.set_tooltip_text(
+                getattr(button, "_available_tooltip", "Dock the keyboard")
+                if dock_available
+                else DOCKING_UNAVAILABLE_TOOLTIP
+            )
+
     def on_auto_visibility_button_press_event(self, widget, event):
-        if event.button != 1:
+        if event.button != 1 or not auto_visibility_available(self.host):
             return False
         self._auto_visibility_press_active = True
         widget.unset_state_flags(Gtk.StateFlags.FOCUSED)
         return False
 
     def on_auto_visibility_button_release_event(self, widget, event):
-        if event.button != 1:
+        if event.button != 1 or not auto_visibility_available(self.host):
+            self._auto_visibility_press_active = False
             return False
         if self._auto_visibility_press_active:
             self._auto_visibility_press_active = False
@@ -1391,6 +1420,10 @@ class HeaderController(ControllerBase):
         self.auto_visibility_button.queue_draw()
 
     def set_auto_visibility_enabled(self, enabled, sync_controls=True):
+        if not auto_visibility_available(self.host):
+            if sync_controls:
+                self.sync_auto_visibility_controls()
+            return
         enabled = bool(enabled)
         if enabled == self.host.auto_visibility_enabled:
             if sync_controls:
@@ -1406,6 +1439,7 @@ class HeaderController(ControllerBase):
         self.host.settings_io.save_settings()
 
     def sync_auto_visibility_controls(self):
+        self.sync_capability_controls()
         self.update_auto_visibility_button_appearance()
         check = self.host.settings_ui.settings_auto_visibility_check
         if check is not None:
@@ -1414,14 +1448,15 @@ class HeaderController(ControllerBase):
         self.host.settings_ui.update_auto_visibility_sensitivity()
 
     def on_dock_button_press_event(self, widget, event, mode):
-        if event.button != 1:
+        if event.button != 1 or not docking_available(self.host):
             return False
         self._dock_press_active[mode] = True
         widget.unset_state_flags(Gtk.StateFlags.FOCUSED)
         return False
 
     def on_dock_button_release_event(self, widget, event, mode):
-        if event.button != 1:
+        if event.button != 1 or not docking_available(self.host):
+            self._dock_press_active[mode] = False
             return False
         if self._dock_press_active.get(mode):
             self._dock_press_active[mode] = False
@@ -1435,6 +1470,9 @@ class HeaderController(ControllerBase):
         return False
 
     def toggle_dock_mode(self, mode):
+        if not docking_available(self.host):
+            self.sync_capability_controls()
+            return
         if mode not in (WINDOW_MODE_DOCK_BOTTOM, WINDOW_MODE_DOCK_TOP):
             return
         target = (
@@ -1445,7 +1483,8 @@ class HeaderController(ControllerBase):
         self.set_dock_mode(target)
 
     def set_dock_mode(self, mode):
-        if self.host.lockscreen_mode:
+        if self.host.lockscreen_mode or not docking_available(self.host):
+            self.sync_capability_controls()
             return
         if mode not in (
             WINDOW_MODE_FLOATING,

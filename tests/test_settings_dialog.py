@@ -800,3 +800,90 @@ def test_settings_header_title_markup(keyboard):
     settings_ui.settings_dialog.destroy()
     pump()
     assert settings_ui.settings_header_title_entries == {}
+
+def test_settings_auto_visibility_explains_why_focus_reporting_is_unavailable(
+    keyboard,
+):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        focus_reporting=False
+    )
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    group = keyboard.settings_ui.settings_auto_visibility_group
+    master = keyboard.settings_ui.settings_auto_visibility_check
+    show = keyboard.settings_ui.settings_auto_show_check
+    hide = keyboard.settings_ui.settings_auto_hide_check
+    assert master.get_sensitive() is False
+    assert show.get_sensitive() is False
+    assert hide.get_sensitive() is False
+
+    for widget in (group, master, show, hide):
+        tooltip = widget.get_tooltip_text()
+        assert tooltip is not None
+        assert "does not report text input focus changes" in tooltip
+        assert "KDE Plasma" in tooltip
+        assert "manual show/hide still works" in tooltip
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+def test_settings_disabled_controls_explain_unavailability(keyboard):
+    from viboard.desktop import DesktopCapabilities
+
+    keyboard.desktop.capabilities = DesktopCapabilities()
+    keyboard.panel_mode.panel_backend = type(
+        "UnavailablePanelBackend",
+        (),
+        {"available": False, "reason": "test"},
+    )()
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    settings_ui = keyboard.settings_ui
+    visual_feedback = settings_ui.settings_visual_feedback_check
+    assert visual_feedback.get_sensitive() is False
+    tooltip = visual_feedback.get_tooltip_text()
+    assert "Touch Typing is disabled" in tooltip
+    assert "Enable Touch Typing" in tooltip
+
+    lockscreen_height = settings_ui.settings_lockscreen_height
+    assert lockscreen_height.get_sensitive() is False
+    tooltip = lockscreen_height.get_tooltip_text()
+    assert "does not support the lock-screen overlay" in tooltip
+    assert "KDE Plasma Wayland" in tooltip
+
+    window_rule_button = settings_ui.window_rule_button
+    assert window_rule_button.get_sensitive() is False
+    tooltip = window_rule_button.get_tooltip_text()
+    assert "Window rule actions are unavailable" in tooltip
+    assert "KDE Plasma" in tooltip
+
+    placement = settings_ui.settings_window_mode_combo
+    tooltip = placement.get_tooltip_text()
+    assert "Docked mode is unavailable" in tooltip
+    assert "window will stay floating" in tooltip
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_visual_feedback_tooltip_restores_when_touch_typing_enabled(keyboard):
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    visual_feedback = keyboard.settings_ui.settings_visual_feedback_check
+    assert "Touch Typing is disabled" in visual_feedback.get_tooltip_text()
+
+    keyboard.input.gesture_enabled = True
+    keyboard.settings_ui.sync_visual_feedback_controls()
+    pump()
+
+    assert visual_feedback.get_sensitive() is True
+    assert "Requires Touch Typing" in visual_feedback.get_tooltip_text()
+    assert "Touch Typing is disabled" not in visual_feedback.get_tooltip_text()
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()

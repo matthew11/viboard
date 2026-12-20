@@ -143,7 +143,12 @@ class VirtualKeyboard(Gtk.Window):
         desktop_backend=None,
     ):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
-        if application is not None:
+        # ViboardApplication is a Gio.Application (not Gtk.Application) to
+        # avoid GtkApplication's blocking portal probe during startup. Keep
+        # the reference for the controller callbacks instead of attaching a
+        # Gtk.Application to the window.
+        self._viboard_application = application
+        if isinstance(application, Gtk.Application):
             self.set_application(application)
 
         self.role = role
@@ -191,6 +196,7 @@ class VirtualKeyboard(Gtk.Window):
         self.set_accept_focus(False)
         self.set_deletable(True)
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        self.setup_composited_transparency()
 
         self.connect("delete-event", self.on_delete_event)
         self.connect("destroy", self.on_destroy)
@@ -496,6 +502,43 @@ class VirtualKeyboard(Gtk.Window):
 
 
 
+
+    def get_application(self):
+        return self._viboard_application
+
+    def setup_composited_transparency(self):
+        """Use an RGBA visual on composited X11 sessions.
+
+        Wayland compositors always blend window alpha. On X11, GTK needs a
+        32-bit RGBA visual for CSS alpha to reveal the desktop behind it;
+        without a compositing manager X11 cannot show partially transparent
+        windows at all.
+
+        When the window manager does not advertise _GTK_FRAME_EXTENTS (for
+        example icewm), GTK gives the window the ``solid-csd`` style class
+        and themes paint an opaque background on its ``decoration`` node.
+        The theme CSS clears that decoration background when this flag is set.
+        """
+        self.composited_x11_transparency = False
+        display = self.get_display()
+        if display is None or display.__class__.__name__ != "X11Display":
+            return
+        screen = self.get_screen()
+        if screen is None:
+            return
+        try:
+            if not screen.is_composited():
+                return
+            visual = screen.get_rgba_visual()
+        except (AttributeError, TypeError):
+            return
+        if visual is None:
+            return
+        # Keep GTK's CSS background drawing enabled; setting app-paintable here
+        # would bypass the #viboard-main CSS background and leave the window
+        # body fully transparent instead of applying the configured opacity.
+        self.set_visual(visual)
+        self.composited_x11_transparency = True
 
     def on_delete_event(self, widget, event):
         if self.exiting:

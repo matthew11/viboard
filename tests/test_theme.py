@@ -306,3 +306,32 @@ def test_unknown_theme_falls_back_and_shows_warning(make_keyboard):
     assert "Unknown theme" in (
         keyboard.theme_warning_banner.message_label.get_text()
     )
+
+def test_theme_clears_solid_csd_decoration_only_for_composited_x11(keyboard):
+    keyboard.composited_x11_transparency = False
+    keyboard.theme.apply_css()
+    css = keyboard.theme.css_provider.to_string()
+    assert "#viboard-main.solid-csd decoration" not in css
+
+    keyboard.composited_x11_transparency = True
+    keyboard.theme.apply_css()
+    css = keyboard.theme.css_provider.to_string()
+    assert "#viboard-main.solid-csd decoration {" in css
+    rule_start = css.index("#viboard-main.solid-csd decoration {")
+    rule = css[rule_start : css.index("}", rule_start)]
+    assert "background-color: rgba(0,0,0,0)" in rule
+    assert "border-top-style: none" in rule
+    assert "box-shadow: none" in rule
+
+def test_warning_banner_css_follows_theme_opacity(keyboard):
+    keyboard.theme.opacity = "0.50"
+    keyboard.theme.apply_css()
+    css = keyboard.theme.css_provider.to_string()
+    banner_start = css.index("#viboard-main #warning-banner {")
+    banner_rule = css[banner_start : css.index("}", banner_start)]
+    assert "rgba(255,193,7,0.48)" in banner_rule
+    assert "rgba(120,80,0,0.275)" in banner_rule
+
+    label_start = css.index("#viboard-main #warning-banner label {")
+    label_rule = css[label_start : css.index("}", label_start)]
+    assert "rgba(32,26,8,0.5)" in label_rule

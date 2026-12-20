@@ -18,7 +18,16 @@ Options:
 """
 
 
-class ViboardApplication(Gtk.Application):
+class ViboardApplication(Gio.Application):
+    """Application lifecycle with GApplication's single-instance D-Bus support.
+
+    Deliberately not a Gtk.Application: GTK3's GtkApplication startup
+    synchronously probes the org.freedesktop.portal.Desktop Inhibit portal when
+    no GNOME/Xfce session manager owns its bus name, which blocks startup until
+    portal D-Bus activation times out. Viboard only needs Gio.Application's
+    unique-name and command-line forwarding behavior.
+    """
+
     def __init__(self, desktop=None):
         super().__init__(
             application_id=APP_ID,
@@ -33,17 +42,36 @@ class ViboardApplication(Gtk.Application):
         self._normal_visibility_before_lock = False
         self._language_poll_id = None
         self._startup_active_guard_until = 0
+        self._viboard_held = False
         self.auto_show = AutoShowController(self)
         self.dictionaries = DictionaryService()
+
+    def _hold_for_lifetime(self):
+        """Keep the GApplication main loop alive until an explicit quit.
+
+        Unlike Gtk.Application, Gio.Application does not hold itself for
+        top-level windows, and Viboard intentionally stays resident while its
+        window is hidden (tray/autostart lifecycle).
+        """
+        if getattr(self, "_viboard_held", False):
+            return
+        self.hold()
+        self._viboard_held = True
 
     @property
     def screen_locked(self):
         return self._screen_locked
 
     def do_startup(self):
-        Gtk.Application.do_startup(self)
         GLib.set_prgname(APP_ID)
         GLib.set_application_name(APP_DISPLAY_NAME)
+        initialized, _argv = Gtk.init_check([])
+        if not initialized:
+            raise RuntimeError(
+                f"{APP_DISPLAY_NAME} could not initialize GTK; "
+                "is a graphical display available?"
+            )
+        Gio.Application.do_startup(self)
         self._install_unix_signal_handlers()
         self.desktop.start(
             DesktopCallbacks(
@@ -100,8 +128,14 @@ class ViboardApplication(Gtk.Application):
                 self.panel_backend.stop_active_tracking()
             except Exception:
                 pass
+            try:
+                close_panel = getattr(self.panel_backend, "close", None)
+                if close_panel is not None:
+                    close_panel()
+            except Exception:
+                pass
         self.desktop.shutdown()
-        Gtk.Application.do_shutdown(self)
+        Gio.Application.do_shutdown(self)
 
     def _on_layout_changed(self):
         if self.window is None or not getattr(self.window, "auto_layout", False):
@@ -262,9 +296,9 @@ class ViboardApplication(Gtk.Application):
         mapped, so switching between floating and docked mode needs a new
         top-level window. The input backend and the shared settings survive.
 
-        The replacement is built *before* the old window is destroyed.
-        Otherwise Gtk.Application can quit when the last window disappears,
-        even though a new one is scheduled for the next idle iteration.
+        The replacement is built *before* the old window is destroyed so
+        window-dependent state never observes a transient moment with no
+        normal window.
         """
         old = self.window
         if old is None or old.exiting:
@@ -358,6 +392,7 @@ class ViboardApplication(Gtk.Application):
     def do_activate(self):
         # The first activation honors "Start Minimized"; activating an
         # already-running instance is an explicit request to show the window.
+        self._hold_for_lifetime()
         if self.window is None:
             self.ensure_window()
         else:
@@ -378,6 +413,7 @@ class ViboardApplication(Gtk.Application):
             return 0
 
         if args == ["--enable-tray"]:
+            self._hold_for_lifetime()
             window = self.get_or_create_normal_window()
             if not window.tray_icon_enabled:
                 window.tray.set_tray_icon_enabled(True)
@@ -410,6 +446,6 @@ def main(argv=None):
     try:
         return app.run(argv or sys.argv)
     finally:
-        # Safety net for exits that bypass Gtk.Application's shutdown (for
+        # Safety net for exits that bypass GApplication's shutdown (for
         # example an unhandled exception or KeyboardInterrupt in the loop).
         desktop.clear_keyboard_state_sync()

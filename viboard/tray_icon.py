@@ -324,11 +324,18 @@ class StatusNotifierTrayIcon:
 
         if method_name == "GetGroupProperties":
             ids, property_names = parameters.unpack()
+            properties = []
+            for item_id in ids:
+                item_properties = self.get_menu_properties(item_id)
+                if property_names:
+                    item_properties = {
+                        name: item_properties[name]
+                        for name in property_names
+                        if name in item_properties
+                    }
+                properties.append((item_id, item_properties))
             invocation.return_value(
-                GLib.Variant(
-                    "(a(ia{sv}))",
-                    ([self.get_menu_properties(item_id) for item_id in ids],),
-                )
+                GLib.Variant("(a(ia{sv}))", (properties,))
             )
             return
 

@@ -923,18 +923,18 @@ class ThemeController(ControllerBase):
 
         css += f"""
             #viboard-main #warning-banner {{
-                background-color: rgba(255, 193, 7, 0.96);
-                border-bottom: 1px solid rgba(120, 80, 0, 0.55);
+                background-color: {rgba((255, 193, 7), 0.96)};
+                border-bottom: 1px solid {rgba((120, 80, 0), 0.55)};
                 padding: 4px 8px;
             }}
 
             #viboard-main #warning-banner label {{
-                color: rgba(32, 26, 8, 1.0);
+                color: {rgba((32, 26, 8), 1.0)};
             }}
 
             #viboard-main #warning-banner .warning-banner-detail {{
                 font-size: 90%;
-                color: rgba(56, 44, 10, 0.9);
+                color: {rgba((56, 44, 10), 0.9)};
             }}
 
             #viboard-main #warning-banner-close {{
@@ -942,14 +942,14 @@ class ThemeController(ControllerBase):
                 background-color: transparent;
                 background-image: none;
                 box-shadow: none;
-                color: rgba(32, 26, 8, 1.0);
+                color: {rgba((32, 26, 8), 1.0)};
                 min-width: 20px;
                 min-height: 20px;
                 padding: 2px;
             }}
 
             #viboard-main #warning-banner-close:hover {{
-                background-color: rgba(32, 26, 8, 0.12);
+                background-color: {rgba((32, 26, 8), 0.12)};
                 border-radius: 4px;
             }}
         """
@@ -1245,6 +1245,22 @@ class ThemeController(ControllerBase):
                 color: {palette_rgb("direct_text")};
             }}
         """
+
+        if getattr(self.host, "composited_x11_transparency", False):
+            # On composited X11 without _GTK_FRAME_EXTENTS support GTK uses
+            # the .solid-csd style class. Desktop themes often paint an opaque
+            # solid-csd decoration background behind the window content,
+            # which would hide our alpha-blended #viboard-main background.
+            css += """
+            #viboard-main.solid-csd decoration {
+                background-color: transparent;
+                background-image: none;
+                border: none;
+                box-shadow: none;
+                margin: 0;
+                padding: 0;
+            }
+            """
 
         try:
             self.css_provider.load_from_data(css.encode("utf-8"))

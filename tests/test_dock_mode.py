@@ -4,11 +4,11 @@ from helpers import pump
 
 from viboard.gtk import Gdk
 from viboard.panel import (
-    LayerShellResizeGuide,
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
     WINDOW_MODE_FLOATING,
 )
+from viboard.panel_layer_shell import LayerShellResizeGuide
 
 
 class FakeEvent:
@@ -861,7 +861,8 @@ class FakeApplication:
         self.rebuilds += 1
 
 
-def test_header_dock_buttons_toggle_modes(keyboard, monkeypatch):
+def test_header_dock_buttons_toggle_modes(make_keyboard, monkeypatch):
+    keyboard = make_keyboard(panel_backend=FakePanelBackend())
     application = FakeApplication()
     monkeypatch.setattr(keyboard, "get_application", lambda: application)
     header_ui = keyboard.header_ui
@@ -931,3 +932,58 @@ def test_mode_change_requests_window_rebuild(make_keyboard, monkeypatch):
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
     assert application.rebuilds == 1
+
+def test_backend_managed_geometry_is_resizable_and_applied_after_map(
+    make_keyboard, monkeypatch
+):
+    class GeometryBackend(FakePanelBackend):
+        manages_window_geometry = True
+
+    backend = GeometryBackend()
+    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    calls = []
+    monkeypatch.setattr(
+        keyboard.panel_mode,
+        "apply_dock_height",
+        lambda height=None, persist=True: calls.append(
+            (height, persist)
+        )
+        or True,
+    )
+
+    assert keyboard.panel_mode.manages_window_geometry is True
+    assert keyboard.get_resizable() is True
+    assert keyboard.panel_mode._initial_dock_geometry_pending is True
+
+    keyboard.panel_mode.on_map_keep_above(keyboard, None)
+    pump()
+
+    assert calls == [(260, False)]
+
+def test_header_dock_buttons_are_disabled_without_available_panel_backend(
+    make_keyboard, monkeypatch
+):
+    class UnavailableBackend(FakePanelBackend):
+        available = False
+        reason = "no panel backend"
+
+    keyboard = make_keyboard(panel_backend=UnavailableBackend())
+    application = FakeApplication()
+    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    header_ui = keyboard.header_ui
+
+    for button, mode in (
+        (header_ui.dock_bottom_button, WINDOW_MODE_DOCK_BOTTOM),
+        (header_ui.dock_top_button, WINDOW_MODE_DOCK_TOP),
+    ):
+        assert button.get_sensitive() is False
+        tooltip = button.get_tooltip_text()
+        assert "Docked mode is unavailable" in tooltip
+        assert "window will stay floating" in tooltip
+        header_ui.on_dock_button_press_event(button, FakeEvent(), mode)
+        header_ui.on_dock_button_release_event(button, FakeEvent(), mode)
+        header_ui.toggle_dock_mode(mode)
+        header_ui.set_dock_mode(mode)
+
+    assert keyboard.window_mode == WINDOW_MODE_FLOATING
+    assert application.rebuilds == 0

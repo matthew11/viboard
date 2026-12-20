@@ -8,10 +8,19 @@ controllers and UI code only deal with capabilities and semantic operations.
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from abc import ABC
+from dataclasses import dataclass, replace
 import os
 from typing import Callable, Optional
+
+from .display_server import create_display_server_backend as _create_display_server
+from .session import (
+    get_desktop_environment,
+    is_gnome_environment,
+    is_kde_environment,
+    is_wayland_session,
+    is_x11_session,
+)
 
 
 FLATPAK_INFO_FILE = "/.flatpak-info"
@@ -52,73 +61,34 @@ class DesktopCallbacks:
     on_layout_changed: Optional[Callable[[], None]] = None
 
 
-def get_desktop_environment():
-    desktop_env = os.environ.get("XDG_CURRENT_DESKTOP", "")
-    if desktop_env:
-        return desktop_env.upper()
-    return ""
-
-
-def _desktop_tokens():
-    return {
-        token
-        for token in get_desktop_environment().split(":")
-        if token
-    }
-
-
-def is_gnome_environment():
-    desktop_tokens = _desktop_tokens()
-    session_hint = " ".join(
-        filter(
-            None,
-            [
-                get_desktop_environment(),
-                os.environ.get("DESKTOP_SESSION", ""),
-                os.environ.get("GNOME_DESKTOP_SESSION_ID", ""),
-            ],
-        )
-    ).upper()
-    return "GNOME" in desktop_tokens or "GNOME" in session_hint
-
-
-def is_kde_environment():
-    session_hint = " ".join(
-        filter(
-            None,
-            [
-                get_desktop_environment(),
-                os.environ.get("DESKTOP_SESSION", ""),
-                os.environ.get("KDE_FULL_SESSION", ""),
-            ],
-        )
-    ).upper()
-    return "KDE" in session_hint or "PLASMA" in session_hint
-
-
-def is_wayland_session():
-    session_type = os.environ.get("XDG_SESSION_TYPE", "").upper()
-    if session_type == "WAYLAND":
-        return True
-    return bool(os.environ.get("WAYLAND_DISPLAY"))
-
-
 class DesktopBackend(ABC):
-    """Interface between Viboard and the desktop environment."""
+    """Desktop-environment integration composed with a display-server backend."""
 
     name = "generic"
     capabilities = DesktopCapabilities()
 
+    def __init__(self, display_server=None):
+        self.display_server = display_server or _create_display_server()
+        self.callbacks = None
+        self.capabilities = self._compose_capabilities(self.capabilities)
+
+    def _compose_capabilities(self, integration_capabilities):
+        if self.display_server.capabilities.docked_panel:
+            return replace(integration_capabilities, docked_panel=True)
+        return integration_capabilities
+
     def prepare_process_environment(self):
         """Apply environment settings that must happen before GTK is imported."""
 
-    @abstractmethod
     def start(self, callbacks: DesktopCallbacks):
         """Connect to desktop services and install callbacks."""
+        self.callbacks = callbacks
+        self.display_server.start()
 
-    @abstractmethod
     def shutdown(self):
         """Release desktop connections and subscriptions."""
+        self.display_server.shutdown()
+        self.callbacks = None
 
     def supports_layout_signals(self):
         return False
@@ -132,14 +102,15 @@ class DesktopBackend(ABC):
 
     def detect_layout(self):
         """Return ``(xkb_layout, xkb_variant)`` or ``None`` synchronously."""
+        return self.display_server.detect_layout()
 
     def detect_layout_async(self, callback):
         """Detect the active layout and call ``callback((layout, variant))``."""
-        callback(None)
+        self.display_server.detect_layout_async(callback)
 
     def read_xkb_config(self):
         """Return ``(xkb_options, xkb_model)`` from the desktop configuration."""
-        return (), "pc105"
+        return self.display_server.read_xkb_config()
 
     def install_window_rule(self, force=False):
         """Install or repair the desktop window rule when supported."""
@@ -155,11 +126,7 @@ class DesktopBackend(ABC):
 
     def create_panel_backend(self):
         """Return the docked-panel backend for the current session."""
-        from .panel import NoopPanelBackend
-
-        return NoopPanelBackend(
-            "no layer-shell panel backend is implemented for this desktop"
-        )
+        return self.display_server.create_panel_backend()
 
     def attach_lockscreen_window(self, window):
         """Attach a lock-screen overlay surface to ``window`` when supported."""
@@ -179,28 +146,22 @@ class DesktopBackend(ABC):
 
 
 class GenericDesktopBackend(DesktopBackend):
-    """Fallback backend for desktops without dedicated integration."""
+    """Fallback desktop integration for desktops without dedicated support."""
 
     name = "generic"
 
-    def start(self, callbacks: DesktopCallbacks):
-        self.callbacks = callbacks
 
-    def shutdown(self):
-        self.callbacks = None
-
-
-def create_desktop_backend():
-    """Return the backend matching the current desktop session."""
+def create_desktop_backend(display_server=None):
+    """Return the composite backend matching the current session."""
     if is_kde_environment():
         from .desktop_kde import KdeDesktopBackend
 
-        return KdeDesktopBackend()
+        return KdeDesktopBackend(display_server=display_server)
     if is_gnome_environment():
         from .desktop_gnome import GnomeDesktopBackend
 
-        return GnomeDesktopBackend()
-    return GenericDesktopBackend()
+        return GnomeDesktopBackend(display_server=display_server)
+    return GenericDesktopBackend(display_server=display_server)
 
 
 def prepare_process_environment():

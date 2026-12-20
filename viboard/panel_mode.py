@@ -37,6 +37,7 @@ class PanelModeController(ControllerBase):
         self._resize_guide = None
         self._pending_commit_id = None
         self._pending_commit_target = None
+        self._initial_dock_geometry_pending = False
         self.current_monitor = None
 
     def place_at_bottom_full_width(self, height=None):
@@ -102,7 +103,11 @@ class PanelModeController(ControllerBase):
         self.is_docked = True
         self.current_monitor = monitor
         self.host.set_size_request(-1, self.host.dock_height)
-        self.host.set_resizable(False)
+        self.manages_window_geometry = bool(
+            getattr(backend, "manages_window_geometry", False)
+        )
+        self.host.set_resizable(self.manages_window_geometry)
+        self._initial_dock_geometry_pending = self.manages_window_geometry
         # gtk-layer-shell surfaces are undecorated, so a HeaderBar installed
         # through set_titlebar() is not drawn. Keep the same header as regular
         # content at the top of the panel instead.
@@ -537,9 +542,17 @@ class PanelModeController(ControllerBase):
                 self.apply_dock_monitor_policy()
         return False
 
+    def _apply_initial_dock_geometry(self):
+        if self.is_docked:
+            self.apply_dock_height(self.host.dock_height, persist=False)
+        return False
+
     def on_map_keep_above(self, widget, event):
         if self.is_docked:
             self.update_active_tracking()
+            if self._initial_dock_geometry_pending:
+                self._initial_dock_geometry_pending = False
+                GLib.idle_add(self._apply_initial_dock_geometry)
             return False
         self.request_keep_above()
         self._keep_above_retries = 30

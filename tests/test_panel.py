@@ -201,3 +201,38 @@ def test_monitor_geometry_mismatch_does_not_select_a_random_monitor(monkeypatch)
     )
 
     assert output_map.monitor_for_connector("DP-1") is None
+
+def test_layer_shell_backend_delegates_to_output_provider():
+    from viboard.panel_layer_shell import LayerShellPanelBackend
+
+    class Provider:
+        def resolve(self, policy, last_output=None):
+            return ("monitor", policy, last_output)
+
+        def refresh(self):
+            return "refreshed"
+
+        def query_active_output(self):
+            return "DP-1"
+
+        def start_active_tracking(self, callback):
+            callback("DP-1")
+            return "started"
+
+        def stop_active_tracking(self):
+            return "stopped"
+
+    backend = LayerShellPanelBackend.__new__(LayerShellPanelBackend)
+    backend._output_provider = Provider()
+    tracked = []
+
+    assert backend.resolve_monitor("active", "HDMI-A-1") == (
+        "monitor",
+        "active",
+        "HDMI-A-1",
+    )
+    assert backend.refresh_outputs() == "refreshed"
+    assert backend.query_active_output() == "DP-1"
+    assert backend.start_active_tracking(tracked.append) == "started"
+    assert tracked == ["DP-1"]
+    assert backend.stop_active_tracking() == "stopped"

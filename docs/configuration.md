@@ -6,12 +6,12 @@ This page is part of the Viboard documentation. See the [README](../README.md) f
 
 The Settings dialog is organized into six tabs:
 
-- **General** – text prediction, touch typing, visual feedback, tray icon and start minimized
+- **General** – text prediction, touch typing, visual feedback, tray icon, start minimized and automatic visibility
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
 - **Appearance** – per-mode background theme, opacity, Alt Gr values, shifted values and keyboard font, with Floating and Docked pages
 - **Header** – per-mode minimum height and the floating/docked header item editor
-- **System** – KDE window rules
+- **System** – window placement/docking, window rules and lock-screen height (controls are disabled with a tooltip when unavailable on the session)
 
 The header opacity slider and theme selector edit the active mode's appearance; the corresponding controls on the **Appearance** tab stay in sync. **Lock Layout** is also available in **Settings → Layout**.
 
@@ -19,7 +19,7 @@ The **Hide rows** section on the Layout tab lists the rows that the active layou
 
 The **Generated layouts** section on the Layout tab contains the **Arrangement** selector (**ANSI 104** / **ISO 105**, default **ISO 105**), the Full / Full + Numpad / Compact / Mini checkboxes and the regeneration button. Changing Arrangement saves `settings.xkb_arrangement` immediately and affects the next automatic or manual generation. ISO 105 includes the extra `LSGT` key and an L-shaped Enter; ANSI 104 omits `LSGT` and uses a wider Shift and single-row Enter. Widths use the existing half-key-unit grid, so both formats are close approximations rather than exact quarter-key geometry.
 
-The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.json`.
+The **Show Tray Icon** option in **Settings → General** controls whether viboard creates a tray icon. It is enabled by default. Disabling it only removes the icon: closing the window still hides viboard and the application keeps running. Without a tray icon, launch Viboard again or run `viboard --toggle` to show the hidden window. If automatic show-on-text-focus is disabled or unavailable on the session, a short reminder dialog explains this when the tray icon is turned off while the window is hidden. The setting is stored as `tray_icon_enabled` in `settings.json`.
 
 **Start Minimized** is independent of the tray icon. A minimized start hides the window; without a tray icon, relaunching Viboard or `viboard --toggle` shows it again.
 
@@ -75,9 +75,9 @@ The file is written atomically. You can manually edit it or use the built-in int
 
 ### Docked panel mode
 
-On KDE Plasma Wayland, **Settings → System → Window placement** can dock viboard to the top or bottom edge. Docked mode uses the Wayland layer-shell protocol and an exclusive zone, so maximized windows do not cover the keyboard and the workspace shrinks by the keyboard height, similarly to a Plasma panel. Hiding the window through the tray icon or `viboard --toggle` releases the reserved space again.
+**Settings → System → Window placement** can dock viboard to the top or bottom edge. On Wayland sessions with layer-shell support (for example KDE Plasma Wayland) docked mode uses the layer-shell protocol and an exclusive zone, so maximized windows do not cover the keyboard and the workspace shrinks by the keyboard height, similarly to a Plasma panel. On X11 sessions (KDE, GNOME, XFCE, IceWM and other generic X11 desktops) viboard uses an EWMH dock window (`_NET_WM_WINDOW_TYPE_DOCK`) and `_NET_WM_STRUT_PARTIAL` / `_NET_WM_STRUT` properties to request the same edge reservation; whether and how other windows avoid the panel depends on the window manager honoring those hints. Hiding the window through the tray icon or `viboard --toggle` releases the reserved space again.
 
-In floating mode the installed KWin window rule remembers the window position, so hiding and showing the keyboard does not move it back to the centre. KWin 6.1–6.6 only keeps the remembered value for the running session; Plasma 6.7 persists it across restarts. Existing installations need the **Install / Repair Window Rule** button in **Settings → System → Window Rules** once to add the new rule attribute.
+On KDE Plasma, the installed KWin window rule remembers the floating window position, so hiding and showing the keyboard does not move it back to the centre. KWin 6.1–6.6 only keeps the remembered value for the running session; Plasma 6.7 persists it across restarts. Existing installations need the **Install / Repair Window Rule** button in **Settings → System → Window Rules** once to add the new rule attribute.
 
 - **Docked height** is always editable, including while the window is floating. It sets the panel height in pixels. While docked, the height can also be dragged with the thin handle on the panel's inner edge: a large numeric preview and a full-width horizontal guide line mark the projected panel edge, the new height is applied on release in 10 px steps and saved to the settings, and double-clicking the handle resets it to the default height. **Resize handle height** sets how thick the draggable strip is in pixels, making it easier to grab on touch screens.
 - **Docked monitor** supports three policies:
@@ -85,7 +85,7 @@ In floating mode the installed KWin window rule remembers the window position, s
   - **Active display** follows the monitor of the focused window. On touch screens, tapping a text field activates that window and moves the keyboard there.
   - **Last used display** restores the monitor where the panel was last placed.
 
-The monitor lookup uses KWin's D-Bus information; it does not run external helper programs such as `kscreen-doctor` or `qdbus`. Docked mode is only available on Wayland sessions whose compositor implements layer-shell. GNOME has only partial support (layout detection and XKB configuration); docked mode, focus reporting, lock-screen overlay and window rules are not implemented for GNOME yet.
+On KDE Plasma Wayland the monitor lookup uses KWin's D-Bus information; on X11 it uses GDK/XRandR output information and the root `_NET_ACTIVE_WINDOW` property. Neither path runs external helper programs such as `kscreen-doctor`, `xrandr` or `qdbus`. Docked mode is available on Wayland sessions whose compositor implements layer-shell and on X11 sessions with an EWMH-capable window manager. On multi-monitor X11 setups, some window managers only honor struts on the primary monitor or on certain screen edges; the panel still docks visually, but workspace reservation can be limited by the WM. GNOME Wayland still has only partial support (layout detection and XKB configuration; no docked panel, focus reporting, lock-screen overlay or window rules); GNOME X11 also gets the EWMH docked panel.
 
 ### Appearance
 
@@ -182,7 +182,7 @@ Viboard uses a separate configuration directory and the current JSON schema. The
 
 The header has a pin button next to the layout selector. When it is enabled the layout is locked and no longer follows screen orientation changes, so rotating the device keeps the current layout. While the lock is active the button is filled with the same colour as the keyboard keys, so it follows the selected theme; clicking it again unlocks the layout and returns to the layout for the current orientation.
 
-The header also has an **Automatic visibility** button next to the pin and repeat buttons. It is the master switch for following text input focus: when checked, Viboard can show and hide itself automatically; when unchecked, all focus reports are ignored and the two options in **Settings → General → Automatic visibility** are disabled. The setting is stored as `auto_visibility_enabled`.
+The header also has an **Automatic visibility** button next to the pin and repeat buttons. It is the master switch for following text input focus: when checked, Viboard can show and hide itself automatically; when unchecked, all focus reports are ignored and the two options in **Settings → General → Automatic visibility** are disabled. The setting is stored as `auto_visibility_enabled`. On sessions without focus reporting the setting group and the matching header button are disabled, and their tooltip explains why.
 
 The same toggle is available in **Settings → Layout** as **Lock Layout**. The state is stored in `~/.config/viboard/settings.json`:
 
@@ -264,10 +264,10 @@ The direct modifier states provide the direct-modifier behavior for every modifi
 
 ### Automatic Layout Detection
 viboard follows the active system keyboard layout by default. You can also choose **"Automatic (Follow System)"** manually in the **Settings** dialog under **Settings → Layout → Language**. The app will:
-- Query KDE (`org.kde.KeyboardLayouts`) or GNOME (`org.gnome.desktop.input-sources` via GSettings) for the active layout.
+- Query KDE (`org.kde.KeyboardLayouts`), GNOME (`org.gnome.desktop.input-sources` via GSettings) or the X11 XKB extension for the active layout.
 - Match it to the corresponding language package.
 - Switch the on-screen layout accordingly.
-- If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a warning banner. The full, full + numpad and mini variants can be generated from Settings using the selected ANSI 104 or ISO 105 arrangement (ISO 105 by default). Only the English ANSI 104 compact fallback is bundled; other languages require the system XKB data. If layout detection or XKB generation fails, Viboard falls back to English and shows a dismissible warning banner with the error and suggestions (choose a language/layout in Settings, add a user layout package, or install `libxkbcommon`, xkeyboard-config/`xkb-data` and `python3-uinput` and check `/usr/share/X11/xkb` access). If XKB import is unavailable, fall back to **English**.
+- If no package matches the detected language or variant, generate a compact layout from the system XKB configuration and show a warning banner. The XKB model and options are read from KDE's `kxkbrc`, GNOME's GSettings `xkb-model` / `xkb-options`, or the X server's `_XKB_RULES_NAMES` property on generic X11 sessions. The full, full + numpad and mini variants can be generated from Settings using the selected ANSI 104 or ISO 105 arrangement (ISO 105 by default). Only the English ANSI 104 compact fallback is bundled; other languages require the system XKB data. If layout detection or XKB generation fails, Viboard falls back to English and shows a dismissible warning banner with the error and suggestions (choose a language/layout in Settings, add a user layout package, or install `libxkbcommon`, xkeyboard-config/`xkb-data` and `python3-uinput` and check `/usr/share/X11/xkb` access). If XKB import is unavailable, fall back to **English**.
 
 To add a new language without modifying source code, follow the instructions
 in [layouts.md](layouts.md#a-completely-new-language).

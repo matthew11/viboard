@@ -50,8 +50,8 @@ class FakeNewWindow:
 
 
 def test_rebuild_builds_replacement_before_destroying_old_window():
-    # If the only window is destroyed before the replacement exists,
-    # Gtk.Application can quit even though a new window is scheduled.
+    # Build the replacement before destroying the old window so window-
+    # dependent state never observes a temporary no-window period.
     events = []
     app = ViboardApplication.__new__(ViboardApplication)
     old = FakeOldWindow(events, app)

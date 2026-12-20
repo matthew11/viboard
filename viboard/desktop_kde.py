@@ -19,14 +19,12 @@ from .desktop import (
     DesktopCallbacks,
     DesktopCapabilities,
     is_sandboxed,
-    is_wayland_session,
 )
 from .gtk import Gio, GLib
 from .panel import (
     DOCK_MONITOR_ACTIVE,
     DOCK_MONITOR_BUILT_IN,
     DOCK_MONITOR_LAST_USED,
-    LayerShellPanelBackend,
     NoopPanelBackend,
     _display,
     _find_monitor_for_rect,
@@ -34,6 +32,8 @@ from .panel import (
     _monitor_rect,
     _screen_primary_monitor,
 )
+from .panel_layer_shell import LayerShellPanelBackend
+from .session import is_wayland_session
 from .plasma_input_panel import PlasmaInputPanel
 from .plasma_overlay import PlasmaLockscreenOverlay
 
@@ -541,46 +541,58 @@ class ActiveOutputTracker:
             self._callback(name)
 
 
-class KdeLayerShellPanelBackend(LayerShellPanelBackend):
-    """KDE Plasma Wayland implementation of the panel backend."""
-
-    name = "kde-layer-shell"
+class KdePanelOutputProvider:
+    """KWin-backed output resolution and active-output tracking for panels."""
 
     def __init__(self):
-        super().__init__()
         self.output_map = KdeOutputMap()
         self.active_tracker = ActiveOutputTracker(self._on_active_output)
         self._active_callback = None
 
-    @property
-    def available(self):
-        return self._available and is_wayland_session()
-
-    def resolve_monitor(self, policy, last_output=None):
-        if not self.available:
-            return NoopPanelBackend().resolve_monitor(policy, last_output)
+    def resolve(self, policy, last_output=None):
         return self.output_map.resolve(policy, last_output)
 
-    def refresh_outputs(self):
+    def refresh(self):
         self.output_map.invalidate()
         return self.output_map.refresh()
+
+    def query_active_output(self):
+        return self.output_map.query_active_output()
+
+    def monitor_for_connector(self, name):
+        return self.output_map.monitor_for_connector(name)
 
     def start_active_tracking(self, callback):
         self._active_callback = callback
         self.active_tracker.start()
+        return True
 
     def stop_active_tracking(self):
         self.active_tracker.stop()
         self._active_callback = None
-
-    def query_active_output(self):
-        return self.output_map.query_active_output()
+        return True
 
     def _on_active_output(self, name):
         monitor = self.output_map.monitor_for_connector(name)
         if monitor is None or self._active_callback is None:
             return
         self._active_callback(monitor, name)
+
+
+class KdeLayerShellPanelBackend(LayerShellPanelBackend):
+    """KDE Plasma Wayland panel: layer-shell protocol plus KWin outputs."""
+
+    name = "kde-layer-shell"
+
+    def __init__(self):
+        provider = KdePanelOutputProvider()
+        super().__init__(output_provider=provider)
+        self.output_map = provider.output_map
+        self.active_tracker = provider.active_tracker
+
+    @property
+    def available(self):
+        return self._available and is_wayland_session()
 
 
 # -- KDE backend ----------------------------------------------------------
@@ -599,8 +611,8 @@ class KdeDesktopBackend(DesktopBackend):
         keyboard_visibility_sync=True,
     )
 
-    def __init__(self):
-        self.callbacks = None
+    def __init__(self, display_server=None):
+        super().__init__(display_server=display_server)
         self._connection = None
         self._screensaver_signal_id = None
         self._kwin_signal_id = None
@@ -615,16 +627,18 @@ class KdeDesktopBackend(DesktopBackend):
                 self.capabilities,
                 window_rule_install=False,
             )
-        if not is_wayland_session():
+        if self.display_server.name != "wayland":
             self.capabilities = replace(
                 self.capabilities,
                 lockscreen_overlay=False,
-                docked_panel=False,
+                docked_panel=bool(
+                    self.display_server.capabilities.docked_panel
+                ),
                 keyboard_visibility_sync=False,
             )
 
     def start(self, callbacks: DesktopCallbacks):
-        self.callbacks = callbacks
+        super().start(callbacks)
         self._lockscreen_overlay = PlasmaLockscreenOverlay.detect()
         if (
             self._lockscreen_overlay is None
@@ -727,7 +741,7 @@ class KdeDesktopBackend(DesktopBackend):
         self._connection = None
         self._lockscreen_overlay = None
         self._layout_signals_active = False
-        self.callbacks = None
+        super().shutdown()
 
     def supports_layout_signals(self):
         return self._layout_signals_active
@@ -1144,8 +1158,8 @@ class KdeDesktopBackend(DesktopBackend):
         return read_kde_options()
 
     def create_panel_backend(self):
-        if not is_wayland_session():
-            return NoopPanelBackend("the session is not Wayland")
+        if self.display_server.name != "wayland":
+            return self.display_server.create_panel_backend()
         backend = KdeLayerShellPanelBackend()
         if backend.available:
             return backend

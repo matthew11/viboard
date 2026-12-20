@@ -26,8 +26,15 @@ invalid or failed validation; the error and file path are shown in the
 keyboard area. See [layouts.md](layouts.md#13-validation-rules-and-troubleshooting)
 for the schema rules and common layout problems.
 
-## KDE Plasma integration
+## Desktop integration
 
-For KWin window rules, lock-screen overlay, automatic show/hide and docked
-panel behavior, see the relevant sections in the
-[README](../README.md) and [configuration.md](configuration.md).
+For KDE Plasma integration (KWin window rules, lock-screen overlay, automatic
+show/hide) and X11/GNOME behavior (layout detection, EWMH docked panel and
+window-manager-dependent workarea hints), see the relevant sections in the
+[README](../README.md), [configuration.md](configuration.md) and
+[layouts.md](layouts.md).
+
+On X11, translucent windows require a running compositing manager such as
+`picom` or `xcompmgr`. Docked-panel workspace reservation uses EWMH struts and
+is window-manager dependent; some window managers do not honor partial struts
+on secondary monitors or on every screen edge.

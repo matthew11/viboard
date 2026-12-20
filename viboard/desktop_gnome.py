@@ -15,8 +15,8 @@ from .desktop import (
     DesktopBackend,
     DesktopCallbacks,
     DesktopCapabilities,
-    is_wayland_session,
 )
+from .session import is_wayland_session
 
 
 class GnomeDesktopBackend(DesktopBackend):
@@ -25,8 +25,8 @@ class GnomeDesktopBackend(DesktopBackend):
     name = "gnome"
     capabilities = DesktopCapabilities()
 
-    def __init__(self):
-        self.callbacks = None
+    def __init__(self, display_server=None):
+        super().__init__(display_server=display_server)
         self._settings = None
         self._settings_signal_id = None
 
@@ -39,13 +39,16 @@ class GnomeDesktopBackend(DesktopBackend):
     def start(self, callbacks: DesktopCallbacks):
         from .gtk import Gio
 
-        self.callbacks = callbacks
+        super().start(callbacks)
         try:
             self._settings = Gio.Settings.new(
                 "org.gnome.desktop.input-sources"
             )
+            # The active layout can change through mru-sources, current or
+            # sources depending on the GNOME version and configuration, so
+            # listen to all keys instead of only the MRU list.
             self._settings_signal_id = self._settings.connect(
-                "changed::mru-sources", self._on_input_sources_changed
+                "changed", self._on_input_sources_changed
             )
         except Exception:
             self._settings = None
@@ -62,7 +65,7 @@ class GnomeDesktopBackend(DesktopBackend):
                 pass
         self._settings = None
         self._settings_signal_id = None
-        self.callbacks = None
+        super().shutdown()
 
     def supports_layout_signals(self):
         return self._settings_signal_id is not None
@@ -86,12 +89,41 @@ class GnomeDesktopBackend(DesktopBackend):
         from .gtk import Gio
 
         try:
-            settings = Gio.Settings.new("org.gnome.desktop.input-sources")
-            sources = settings.get_value("mru-sources").unpack()
-            if sources:
-                return self._parse_source(sources[0])
+            settings = self._settings or Gio.Settings.new(
+                "org.gnome.desktop.input-sources"
+            )
         except Exception:
-            pass
+            return None
+
+        try:
+            mru_sources = settings.get_value("mru-sources").unpack()
+        except Exception:
+            mru_sources = []
+        if mru_sources:
+            source = self._parse_source(mru_sources[0])
+            if source is not None:
+                return source
+
+        try:
+            sources = settings.get_value("sources").unpack()
+        except Exception:
+            sources = []
+        if not sources:
+            return None
+
+        try:
+            current = int(settings.get_value("current").unpack())
+        except Exception:
+            current = 0
+        if 0 <= current < len(sources):
+            source = self._parse_source(sources[current])
+            if source is not None:
+                return source
+
+        for source in sources:
+            parsed = self._parse_source(source)
+            if parsed is not None:
+                return parsed
         return None
 
     def detect_layout(self):

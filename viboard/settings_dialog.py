@@ -15,6 +15,20 @@ from .constants import (
     SHIFTED_VALUES_MODES,
 )
 from .gtk import GLib, Gtk, Pango
+from .ui_availability import (
+    AUTO_HIDE_TOOLTIP,
+    AUTO_SHOW_TOOLTIP,
+    AUTO_VISIBILITY_TOOLTIP,
+    AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
+    DOCKING_TOOLTIP,
+    DOCKING_UNAVAILABLE_TOOLTIP,
+    LOCKSCREEN_HEIGHT_TOOLTIP,
+    LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP,
+    VISUAL_FEEDBACK_TOOLTIP,
+    VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP,
+    WINDOW_RULE_UNAVAILABLE_TOOLTIP,
+    docking_available,
+)
 from .header_layout import (
     HEADER_HEIGHT_MAX,
     HEADER_HEIGHT_MIN,
@@ -91,6 +105,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_visual_feedback_check = None
         self.settings_tray_icon_check = None
         self.settings_start_minimized_check = None
+        self.settings_auto_visibility_group = None
         self.settings_auto_visibility_check = None
         self.settings_auto_show_check = None
         self.settings_auto_hide_check = None
@@ -597,6 +612,11 @@ class SettingsDialogController(ControllerBase):
         visual_feedback_check = Gtk.CheckButton(label="Visual Feedback")
         visual_feedback_check.set_active(self.host.input.gesture_visual_feedback_enabled)
         visual_feedback_check.set_sensitive(self.host.input.gesture_enabled)
+        visual_feedback_check.set_tooltip_text(
+            VISUAL_FEEDBACK_TOOLTIP
+            if self.host.input.gesture_enabled
+            else VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP
+        )
         visual_feedback_check.connect(
             "toggled", self.on_settings_visual_feedback_toggled
         )
@@ -627,6 +647,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_start_minimized_check = start_minimized_check
 
         auto_visibility_group = Gtk.Frame(label="Automatic visibility")
+        self.settings_auto_visibility_group = auto_visibility_group
         auto_visibility_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=4
         )
@@ -638,11 +659,7 @@ class SettingsDialogController(ControllerBase):
         capabilities = self.host.desktop.capabilities
         auto_visibility_check.set_active(self.host.auto_visibility_enabled)
         auto_visibility_check.set_sensitive(capabilities.focus_reporting)
-        auto_visibility_check.set_tooltip_text(
-            "Show and hide the keyboard automatically when the text input "
-            "focus changes. Turning this off ignores focus reports until the "
-            "option is enabled again; manual show/hide still works."
-        )
+        auto_visibility_check.set_tooltip_text(AUTO_VISIBILITY_TOOLTIP)
         auto_visibility_check.connect(
             "toggled", self.on_settings_auto_visibility_toggled
         )
@@ -656,10 +673,7 @@ class SettingsDialogController(ControllerBase):
         )
         auto_show_check.set_active(self.host.auto_show_on_focus)
         auto_show_check.set_margin_start(18)
-        auto_show_check.set_tooltip_text(
-            "Show the keyboard when text input focus is reported. Requires a "
-            "desktop that reports focus changes."
-        )
+        auto_show_check.set_tooltip_text(AUTO_SHOW_TOOLTIP)
         auto_show_check.connect(
             "toggled", self.on_settings_auto_show_toggled
         )
@@ -669,12 +683,7 @@ class SettingsDialogController(ControllerBase):
         auto_hide_check = Gtk.CheckButton(label="Hide automatically")
         auto_hide_check.set_active(self.host.auto_hide_enabled)
         auto_hide_check.set_margin_start(18)
-        auto_hide_check.set_tooltip_text(
-            "Hide the keyboard when text input focus is lost: clicking "
-            "outside a text field, switching to another window, or using an "
-            "on-screen keyboard applet's hide button. Dropdowns, menus and "
-            "dialogs opened from Viboard itself are ignored."
-        )
+        auto_hide_check.set_tooltip_text(AUTO_HIDE_TOOLTIP)
         auto_hide_check.connect(
             "toggled", self.on_settings_auto_hide_toggled
         )
@@ -971,10 +980,8 @@ class SettingsDialogController(ControllerBase):
             )
         else:
             window_rule_label_text = "Install / Repair Window Rule"
-            window_rule_tooltip = (
-                "Recreate the desktop window rule that keeps Viboard above "
-                "other windows and out of the task bar."
-            )
+            window_rule_tooltip = WINDOW_RULE_UNAVAILABLE_TOOLTIP
+        window_rule_label.set_tooltip_text(window_rule_tooltip)
         window_rule_button = Gtk.Button(label=window_rule_label_text)
         window_rule_button.set_tooltip_text(window_rule_tooltip)
         window_rule_button.set_sensitive(
@@ -998,11 +1005,15 @@ class SettingsDialogController(ControllerBase):
         )
         lockscreen_height.set_numeric(True)
         lockscreen_height.set_value(self.host.lockscreen_height)
-        lockscreen_height.set_sensitive(capabilities.lockscreen_overlay)
-        lockscreen_height.set_tooltip_text(
-            "Height of the keyboard shown above the lock screen "
-            "(pixels). The normal window stays freely resizable."
+        lockscreen_available = capabilities.lockscreen_overlay
+        lockscreen_tooltip = (
+            LOCKSCREEN_HEIGHT_TOOLTIP
+            if lockscreen_available
+            else LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP
         )
+        lockscreen_height.set_sensitive(lockscreen_available)
+        lockscreen_height.set_tooltip_text(lockscreen_tooltip)
+        lockscreen_height_label.set_tooltip_text(lockscreen_tooltip)
         lockscreen_height.connect(
             "value-changed", self.on_settings_lockscreen_height_changed
         )
@@ -1010,6 +1021,7 @@ class SettingsDialogController(ControllerBase):
         lockscreen_height_box = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=4
         )
+        lockscreen_height_box.set_tooltip_text(lockscreen_tooltip)
         lockscreen_height_box.pack_start(lockscreen_height, False, False, 0)
         lockscreen_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
         system_page.attach(lockscreen_height_label, 0, 1, 1, 1)
@@ -1021,9 +1033,9 @@ class SettingsDialogController(ControllerBase):
         placement_combo.append(WINDOW_MODE_DOCK_TOP, "Docked at top")
         placement_combo.append(WINDOW_MODE_DOCK_BOTTOM, "Docked at bottom")
         placement_combo.set_active_id(self.host.window_mode)
+        dock_available = docking_available(self.host)
         placement_combo.set_tooltip_text(
-            "Docked mode reserves screen space at the top or bottom like a "
-            "panel. It requires a Wayland layer-shell compositor."
+            DOCKING_TOOLTIP if dock_available else DOCKING_UNAVAILABLE_TOOLTIP
         )
         placement_combo.connect(
             "changed", self.on_settings_window_mode_changed
@@ -1101,16 +1113,9 @@ class SettingsDialogController(ControllerBase):
         system_page.attach(handle_size_label, 0, 4, 1, 1)
         system_page.attach(handle_size_box, 1, 4, 1, 1)
 
-        if not (
-            self.host.panel_mode.panel_backend is not None
-            and getattr(self.host.panel_mode.panel_backend, "available", False)
-        ):
+        if not dock_available:
             dock_hint = Gtk.Label(
-                label=(
-                    "Docked mode is not available on this session. "
-                    "It requires a Wayland compositor with layer-shell support; "
-                    "the window will stay floating."
-                ),
+                label=DOCKING_UNAVAILABLE_TOOLTIP,
                 xalign=0,
             )
             dock_hint.set_line_wrap(True)
@@ -1209,6 +1214,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_visual_feedback_check = None
         self.settings_tray_icon_check = None
         self.settings_start_minimized_check = None
+        self.settings_auto_visibility_group = None
         self.settings_auto_visibility_check = None
         self.settings_auto_show_check = None
         self.settings_auto_hide_check = None
@@ -1370,13 +1376,24 @@ class SettingsDialogController(ControllerBase):
     def on_settings_prediction_toggled(self, widget):
         self.host.suggestions_ui.set_text_prediction_enabled(widget.get_active())
 
+    def update_visual_feedback_availability(self):
+        check = self.settings_visual_feedback_check
+        if check is None:
+            return
+        enabled = self.host.input.gesture_enabled
+        check.set_sensitive(enabled)
+        check.set_tooltip_text(
+            VISUAL_FEEDBACK_TOOLTIP
+            if enabled
+            else VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP
+        )
+
     def on_settings_gesture_toggled(self, widget):
         if widget.get_active():
             self.host.input.enable_gesture_typing()
         else:
             self.host.input.disable_gesture_typing()
-        if self.settings_visual_feedback_check is not None:
-            self.settings_visual_feedback_check.set_sensitive(self.host.input.gesture_enabled)
+        self.update_visual_feedback_availability()
 
     def on_settings_visual_feedback_toggled(self, widget):
         self.host.input.set_gesture_visual_feedback_enabled(widget.get_active())
@@ -1392,18 +1409,32 @@ class SettingsDialogController(ControllerBase):
 
     def update_auto_visibility_sensitivity(self):
         available = self.host.desktop.capabilities.focus_reporting
+        unavailable_tooltip = (
+            None if available else AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP
+        )
+        group = getattr(self, "settings_auto_visibility_group", None)
+        if group is not None:
+            group.set_tooltip_text(unavailable_tooltip)
         master = self.settings_auto_visibility_check
         if master is not None:
             master.set_sensitive(available)
+            master.set_tooltip_text(
+                AUTO_VISIBILITY_TOOLTIP if available else (
+                    AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP
+                )
+            )
         enabled = available and bool(
             master is not None and master.get_active()
         )
-        for check in (
-            self.settings_auto_show_check,
-            self.settings_auto_hide_check,
+        for check, tooltip in (
+            (self.settings_auto_show_check, AUTO_SHOW_TOOLTIP),
+            (self.settings_auto_hide_check, AUTO_HIDE_TOOLTIP),
         ):
             if check is not None:
                 check.set_sensitive(enabled)
+                check.set_tooltip_text(
+                    tooltip if available else AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP
+                )
 
     def on_settings_auto_show_toggled(self, widget):
         if self._syncing_display_controls:
@@ -2404,8 +2435,8 @@ class SettingsDialogController(ControllerBase):
         self.host.tray.sync_tray_items()
 
     def sync_visual_feedback_controls(self):
+        self.update_visual_feedback_availability()
         if self.settings_visual_feedback_check is not None:
-            self.settings_visual_feedback_check.set_sensitive(self.host.input.gesture_enabled)
             if (
                 self.settings_visual_feedback_check.get_active()
                 != self.host.input.gesture_visual_feedback_enabled

@@ -27,6 +27,7 @@ makedepends=(
 optdepends=(
   'desktop-file-utils: provides update-desktop-database for helper scripts'
   'hunspell-en_us: enables word suggestions'
+  'libxkbcommon-x11: automatic layout detection on generic X11 sessions'
 )
 provides=("${_pkgname}")
 conflicts=("${_pkgname}")
