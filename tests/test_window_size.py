@@ -140,3 +140,30 @@ def test_suggestion_strip_refresh_is_coalesced(keyboard, monkeypatch):
 
     keyboard.suggestions_ui.refresh_suggestion_strip_layout()
     assert not keyboard.suggestions_ui._suggestion_refresh_pending
+
+def test_suggestion_scale_updates_are_coalesced_until_after_allocation(
+    keyboard, monkeypatch
+):
+    scheduled = []
+    monkeypatch.setattr(
+        "viboard.window.GLib.idle_add",
+        lambda callback, *args, **kwargs: scheduled.append(callback),
+    )
+    suggestions = keyboard.suggestions_ui
+    suggestions._suggestion_scale_update_pending = False
+    calls = []
+    monkeypatch.setattr(
+        suggestions,
+        "update_suggestion_bar_scale",
+        lambda: calls.append(True) or False,
+    )
+
+    assert suggestions.schedule_suggestion_bar_scale_update() is True
+    assert suggestions.schedule_suggestion_bar_scale_update() is False
+    assert len(scheduled) == 1
+    assert calls == []
+
+    scheduled[0]()
+
+    assert calls == [True]
+    assert suggestions._suggestion_scale_update_pending is False

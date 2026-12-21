@@ -27,6 +27,9 @@ finish-args:
   - --talk-name=org.kde.keyboard
   - --talk-name=org.freedesktop.ScreenSaver
 
+  # Optional GNOME Shell extension bridge.
+  - --talk-name=io.github.matthew11.Viboard.Shell
+
   # Tray icon via StatusNotifierItem. The sandbox process PID is normally 2,
   # so the item owns the matching well-known name.
   - --talk-name=org.kde.StatusNotifierWatcher

@@ -19,6 +19,16 @@ This directory contains helper scripts used by viboard installation and integrat
   - The Debian package instead ships the rule in `/usr/lib/udev/rules.d/` and a modules-load configuration in `/usr/lib/modules-load.d/`, activated by its `postinst`.
   - Verifies `/dev/uinput` accessibility.
 
+- gnome-probe.sh
+  - Installs, enables, inspects and removes the phase 0 diagnostic GNOME
+    extension from `dev/gnome-probe/`.
+  - Supports `install`, `uninstall`, `enable`, `disable`, `info`, `state`,
+    `log`, `log-path`, `strut [edge] [height]` and `unstrut`.
+  - The extension logs JSON lines to `$XDG_RUNTIME_DIR/viboard-gnome-probe.log`
+    and exposes `io.github.matthew11.ViboardProbe` on the session bus.
+  - A logout/login is usually required on GNOME Wayland before a newly
+    installed extension becomes available.
+
 - meson-post-install.sh
   - Meson post-install hook entrypoint.
   - Refreshes the desktop database for the Meson install destination.

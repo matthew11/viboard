@@ -43,6 +43,8 @@ install_data(
     'viboard/desktop_gnome.py',
     'viboard/display_server.py',
     'viboard/gesture.py',
+    'viboard/gnome_bridge.py',
+    'viboard/gnome_extension.py',
     'viboard/gtk.py',
     'viboard/header_bar.py',
     'viboard/header_layout.py',
@@ -56,6 +58,7 @@ install_data(
     'viboard/layouts.py',
     'viboard/modifier_options.py',
     'viboard/panel.py',
+    'viboard/panel_gnome.py',
     'viboard/panel_layer_shell.py',
     'viboard/panel_x11.py',
     'viboard/panel_mode.py',
@@ -82,6 +85,19 @@ install_data(
 install_subdir(
   'viboard/languages',
   install_dir: viboard_python_dir,
+)
+
+gnome_extension_dir = join_paths(
+  viboard_data_dir,
+  'gnome-extension',
+  'viboard@matthew11.github.io',
+)
+install_data(
+  files(
+    'gnome-extension/viboard@matthew11.github.io/metadata.json',
+    'gnome-extension/viboard@matthew11.github.io/extension.js',
+  ),
+  install_dir: gnome_extension_dir,
 )
 
 install_data(

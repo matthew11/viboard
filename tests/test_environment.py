@@ -123,8 +123,8 @@ def test_kde_backend_reports_focus_and_rule_capabilities(
     backend = desktop_kde.KdeDesktopBackend()
 
     assert backend.capabilities.focus_reporting is True
-    assert backend.capabilities.window_rule_install is True
-    assert backend.capabilities.window_rule_export is True
+    assert backend.capabilities.support_install is True
+    assert backend.capabilities.support_export is True
 
 
 def test_sandbox_detection_recognizes_flatpak_and_snap(monkeypatch, tmp_path):
@@ -177,12 +177,12 @@ def test_sandboxed_kde_backend_skips_direct_install_and_exports(
     monkeypatch.setattr(desktop_kde, "install_kwin_rule", unexpected_install)
     backend = desktop_kde.KdeDesktopBackend()
 
-    assert backend.capabilities.window_rule_install is False
-    assert backend.capabilities.window_rule_export is True
-    assert backend.install_window_rule(force=True) is False
+    assert backend.capabilities.support_install is False
+    assert backend.capabilities.support_export is True
+    assert backend.install_support_script(force=True) is False
 
     path = tmp_path / "viboard.kwinrule"
-    assert backend.export_window_rule(str(path)) is True
+    assert backend.export_support_script(str(path)) is True
     assert path.exists()
 
 
@@ -216,7 +216,7 @@ def test_generic_backend_is_a_safe_fallback(monkeypatch):
     backend = desktop.GenericDesktopBackend()
 
     assert backend.capabilities.focus_reporting is False
-    assert backend.install_window_rule(force=True) is False
+    assert backend.install_support_script(force=True) is False
     assert backend.detect_layout() is None
     assert backend.read_xkb_config() == ((), "pc105")
     assert backend.theme_css_fixups() == ""
@@ -231,7 +231,8 @@ def test_gnome_backend_keeps_partial_support_behind_capabilities():
     backend = GnomeDesktopBackend(display_server=DisplayServerBackend())
 
     assert backend.capabilities.focus_reporting is False
-    assert backend.capabilities.window_rule_install is False
+    assert backend.capabilities.support_install is True
+    assert backend.capabilities.support_export is True
     assert backend.capabilities.lockscreen_overlay is False
     assert backend.capabilities.docked_panel is False
     assert backend.capabilities.keyboard_visibility_sync is False

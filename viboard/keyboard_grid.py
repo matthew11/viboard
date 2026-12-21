@@ -131,7 +131,7 @@ class KeyboardGridController(ControllerBase):
             self.host.input.gesture_controller.refresh_layout_cache()
             self.host.input.gesture_controller.queue_overlay_draw()
         self.update_key_font_scale()
-        self.host.suggestions_ui.update_suggestion_bar_scale()
+        self.host.suggestions_ui.schedule_suggestion_bar_scale_update()
         self.schedule_fit_labels()
         self.host.layouts.refresh_orientation()
         if (
@@ -141,18 +141,23 @@ class KeyboardGridController(ControllerBase):
             self.host.input.alternatives_popup.refresh()
         self.schedule_join_gap_layout()
 
-    def get_layout_scale(self):
+    def get_layout_scale_for_size(self, width, height):
         if getattr(self.host.layouts, "current_layout_error", None) is not None:
             return 1.0
-
-        width, height = self.host.get_size()
         if width <= 1 or height <= 1:
             return 1.0
         scale = max(
             1.0,
-            min(width / self.host.BASE_WINDOW_WIDTH, height / self.host.BASE_WINDOW_HEIGHT),
+            min(
+                width / self.host.BASE_WINDOW_WIDTH,
+                height / self.host.BASE_WINDOW_HEIGHT,
+            ),
         )
-        return min(scale, 2.0)
+        return min(scale, getattr(self.host, "MAX_LAYOUT_SCALE", 2.0))
+
+    def get_layout_scale(self):
+        width, height = self.host.get_size()
+        return self.get_layout_scale_for_size(width, height)
 
     def update_key_font_scale(self):
         font_size = max(
@@ -1029,15 +1034,17 @@ class KeyboardGridController(ControllerBase):
         return key_height, top_px, bottom_px
 
     def prepare_for_window_height(self, target_window_height):
-        """Update key row heights before shrinking the window.
+        """Update key row and suggestion strip heights before shrinking.
 
         GtkWindow is non-resizable in docked mode and follows the preferred
-        height of its content.  If the key rows still advertise the old, larger
-        natural height when the surface is shrunk, GTK briefly allocates the
-        smaller size (labels collapse) and then requests the old height again
-        before the asynchronous row-gap idle runs.  Recompute the row heights
-        synchronously for the target height so the content prefers the smaller
-        size as soon as the resize request arrives.
+        height of its content.  Recompute the row heights synchronously for the
+        target height so the content prefers the smaller size as soon as the
+        resize request arrives.
+
+        The suggestion strip shares the available height with the grid and its
+        height changes with the window, so it is prepared for the target total
+        height as well.  Treating the old strip allocation as fixed would
+        subtract too much space and shrink the key grid far too much.
         """
         if not self.key_button_placements or self.grid is None:
             return False
@@ -1060,11 +1067,59 @@ class KeyboardGridController(ControllerBase):
                 or target_window_height >= current_window_height
             ):
                 return False
-            non_grid_height = max(
-                0, current_window_height - current_grid_height
+            suggestions_ui = getattr(self.host, "suggestions_ui", None)
+            revealer = getattr(
+                suggestions_ui, "suggestion_revealer", None
             )
+            current_revealer_height = 0
+            strip_visible = getattr(
+                suggestions_ui, "is_suggestion_strip_visible", None
+            )
+            if revealer is not None and (
+                strip_visible is None or strip_visible()
+            ):
+                try:
+                    current_revealer_height = max(
+                        0, int(revealer.get_allocated_height())
+                    )
+                except (AttributeError, TypeError, ValueError):
+                    current_revealer_height = 0
+            fixed_height = max(
+                0,
+                current_window_height
+                - current_grid_height
+                - current_revealer_height,
+            )
+            target_height = int(round(float(target_window_height)))
+            target_available = max(1, target_height - fixed_height)
+            width = 0
+            try:
+                width, _height = self.host.get_size()
+                width = int(width)
+            except (AttributeError, TypeError, ValueError):
+                width = 0
+            if width <= 1:
+                try:
+                    width = int(self.host.get_allocated_width())
+                except (AttributeError, TypeError, ValueError):
+                    width = 0
+            target_scale = self.get_layout_scale_for_size(
+                width, target_height
+            )
+            target_revealer_height = 0
+            prepare_suggestion = getattr(
+                suggestions_ui, "prepare_for_window_height", None
+            )
+            if prepare_suggestion is not None:
+                try:
+                    target_revealer_height = max(
+                        0,
+                        int(prepare_suggestion(target_available, target_scale)),
+                    )
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    target_revealer_height = current_revealer_height
             target_grid_height = max(
-                1, int(round(float(target_window_height))) - non_grid_height
+                1, target_available - target_revealer_height
             )
             return self.apply_row_gaps(target_grid_height)
         return False

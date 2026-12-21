@@ -62,6 +62,7 @@ class FakePanelBackend:
         self.guide_edge = None
         self.guide_shows = []
         self.guide_hidden = 0
+        self.closed = 0
 
     def resolve_monitor(self, policy, last_output=None):
         return self.resolved_monitor, self.monitor_value
@@ -105,6 +106,10 @@ class FakePanelBackend:
     def stop_active_tracking(self):
         self.tracking_started = False
         return True
+
+    def close(self):
+        self.closed += 1
+        self.stop_active_tracking()
 
 
 def test_dock_settings_defaults_and_clamp(make_keyboard):
@@ -170,6 +175,20 @@ def test_floating_window_does_not_attach(make_keyboard):
 
     assert keyboard.panel_mode.is_docked is False
     assert backend.attached is None
+
+
+def test_release_dock_closes_backend_and_resets_state(make_keyboard):
+    backend = FakePanelBackend()
+    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+
+    assert keyboard.panel_mode.is_docked is True
+    assert keyboard.panel_mode.release_dock() is True
+    assert backend.closed == 1
+    assert keyboard.panel_mode.is_docked is False
+    assert keyboard.panel_mode.dock_edge is None
+    assert keyboard.panel_mode.current_monitor is None
+    assert keyboard.panel_mode.current_output_name is None
+    assert keyboard.panel_mode._initial_dock_geometry_pending is False
 
 
 def test_docked_window_attaches_to_the_requested_edge(make_keyboard):
@@ -240,6 +259,52 @@ def test_dock_shrink_updates_grid_row_heights_before_resize(
     )
     keyboard.panel_mode.apply_dock_height(700)
     assert grid_ui._row_gap_last_height == 640
+
+
+def test_dock_shrink_prepares_suggestion_strip_for_target_height(
+    make_keyboard, monkeypatch
+):
+    backend = FakePanelBackend()
+    config = DOCK_CONFIG.replace(
+        "text_prediction_enabled = False",
+        "text_prediction_enabled = True",
+    )
+    keyboard = make_keyboard(config_text=config, panel_backend=backend)
+    grid_ui = keyboard.grid_ui
+    suggestions = keyboard.suggestions_ui
+    grid_ui.apply_row_gaps(640)
+    monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 700)
+    monkeypatch.setattr(grid_ui.grid, "get_allocated_height", lambda: 640)
+    monkeypatch.setattr(
+        suggestions.suggestion_revealer,
+        "get_allocated_height",
+        lambda: 40,
+    )
+    for button in suggestions.suggestion_buttons:
+        monkeypatch.setattr(
+            button, "get_preferred_height", lambda: (1, 20)
+        )
+
+    # Fixed chrome = 700 - 640 - 40 = 20 px; available grid+strip = 280 px.
+    width, _height = keyboard.get_size()
+    scale = grid_ui.get_layout_scale_for_size(width, 300)
+    _spacing, margin, margin_bottom = suggestions._scale_metrics(scale)
+    bar_height = suggestions.compute_suggestion_bar_height(
+        280,
+        len(keyboard.layouts.get_active_key_rows()),
+        margin,
+        margin_bottom,
+    )
+    expected_strip = max(bar_height, 20) + margin + margin_bottom
+    expected_grid = 280 - expected_strip
+
+    keyboard.panel_mode.apply_dock_height(300)
+
+    # The old strip allocation must not be treated as permanently fixed.
+    assert grid_ui._row_gap_last_height == expected_grid
+    assert suggestions.suggestion_height_spacer._target_height == bar_height
+    assert suggestions.suggestion_bar.get_margin_top() == margin
+    assert suggestions.suggestion_bar.get_margin_bottom() == margin_bottom
 
 
 def test_apply_dock_height_forces_gdk_window_resize(make_keyboard):
@@ -826,6 +891,53 @@ def test_docked_resize_does_not_clobber_floating_geometry(
 
     assert keyboard.width == 480
     assert keyboard.height == 370
+
+
+def test_floating_resize_saves_position_when_mapped(keyboard, monkeypatch):
+    keyboard.pos_x = 0
+    keyboard.pos_y = 0
+    keyboard.position_saved = False
+    keyboard.width = 480
+    keyboard.height = 370
+    monkeypatch.setattr(keyboard, "get_size", lambda: (480, 370))
+    monkeypatch.setattr(keyboard, "get_visible", lambda: True)
+    monkeypatch.setattr(keyboard, "get_mapped", lambda: True)
+    monkeypatch.setattr(keyboard, "get_position", lambda: (-900, 120))
+
+    keyboard.on_resize(None, None)
+
+    assert (keyboard.pos_x, keyboard.pos_y) == (-900, 120)
+    assert keyboard.position_saved is True
+
+
+def test_floating_resize_ignores_premap_zero_position(keyboard, monkeypatch):
+    keyboard.pos_x = 120
+    keyboard.pos_y = 140
+    keyboard.position_saved = True
+    monkeypatch.setattr(keyboard, "get_size", lambda: (480, 370))
+    monkeypatch.setattr(keyboard, "get_visible", lambda: True)
+    monkeypatch.setattr(keyboard, "get_mapped", lambda: False)
+    monkeypatch.setattr(keyboard, "get_position", lambda: (0, 0))
+
+    keyboard.on_resize(None, None)
+
+    assert (keyboard.pos_x, keyboard.pos_y) == (120, 140)
+    assert keyboard.position_saved is True
+
+
+def test_floating_resize_ignores_hidden_window_position(keyboard, monkeypatch):
+    keyboard.pos_x = 300
+    keyboard.pos_y = 220
+    keyboard.position_saved = True
+    monkeypatch.setattr(keyboard, "get_size", lambda: (480, 370))
+    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
+    monkeypatch.setattr(keyboard, "get_mapped", lambda: True)
+    monkeypatch.setattr(keyboard, "get_position", lambda: (0, 0))
+
+    keyboard.on_resize(None, None)
+
+    assert (keyboard.pos_x, keyboard.pos_y) == (300, 220)
+    assert keyboard.position_saved is True
 
 
 def test_settings_dock_height_is_always_sensitive(make_keyboard):

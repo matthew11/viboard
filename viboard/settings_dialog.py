@@ -24,9 +24,11 @@ from .ui_availability import (
     DOCKING_UNAVAILABLE_TOOLTIP,
     LOCKSCREEN_HEIGHT_TOOLTIP,
     LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP,
+    SUPPORT_EXPORT_TOOLTIP,
+    SUPPORT_INSTALL_TOOLTIP,
+    SUPPORT_UNAVAILABLE_TOOLTIP,
     VISUAL_FEEDBACK_TOOLTIP,
     VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP,
-    WINDOW_RULE_UNAVAILABLE_TOOLTIP,
     docking_available,
 )
 from .header_layout import (
@@ -145,6 +147,8 @@ class SettingsDialogController(ControllerBase):
         self.settings_generated_arrangement_combo = None
         self.settings_regenerate_xkb_button = None
         self.settings_opacity_scale = None
+        self.support_button = None
+        self.support_status_label = None
         self.window_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
@@ -965,35 +969,38 @@ class SettingsDialogController(ControllerBase):
         self.settings_header_mode_stack = header_mode_stack
         self.settings_header_mode_switcher = header_mode_switcher
 
-        window_rule_label = Gtk.Label(label="Window Rules", xalign=0)
-        if capabilities.window_rule_install:
-            window_rule_label_text = "Install / Repair Window Rule"
-            window_rule_tooltip = (
-                "Recreate the desktop window rule that keeps Viboard above "
-                "other windows and out of the task bar."
-            )
-        elif capabilities.window_rule_export:
-            window_rule_label_text = "Export Window Rule…"
-            window_rule_tooltip = (
-                "Save a .kwinrule file for manual import in Plasma's "
-                "Window Rules settings."
-            )
+        support_label = Gtk.Label(label="Desktop support", xalign=0)
+        if capabilities.support_install:
+            support_button_text = "Install / Repair Desktop Support"
+            support_tooltip = SUPPORT_INSTALL_TOOLTIP
+        elif capabilities.support_export:
+            support_button_text = "Export Desktop Support…"
+            support_tooltip = SUPPORT_EXPORT_TOOLTIP
         else:
-            window_rule_label_text = "Install / Repair Window Rule"
-            window_rule_tooltip = WINDOW_RULE_UNAVAILABLE_TOOLTIP
-        window_rule_label.set_tooltip_text(window_rule_tooltip)
-        window_rule_button = Gtk.Button(label=window_rule_label_text)
-        window_rule_button.set_tooltip_text(window_rule_tooltip)
-        window_rule_button.set_sensitive(
-            capabilities.window_rule_install
-            or capabilities.window_rule_export
+            support_button_text = "Install / Repair Desktop Support"
+            support_tooltip = SUPPORT_UNAVAILABLE_TOOLTIP
+        support_label.set_tooltip_text(support_tooltip)
+        support_button = Gtk.Button(label=support_button_text)
+        support_button.set_tooltip_text(support_tooltip)
+        support_button.set_sensitive(
+            capabilities.support_install
+            or capabilities.support_export
         )
-        window_rule_button.connect(
-            "clicked", self.on_settings_install_window_rule_clicked
+        support_button.connect(
+            "clicked", self.on_settings_install_support_clicked
         )
-        self.window_rule_button = window_rule_button
-        system_page.attach(window_rule_label, 0, 0, 1, 1)
-        system_page.attach(window_rule_button, 1, 0, 1, 1)
+        self.support_button = support_button
+        self.window_rule_button = support_button
+        system_page.attach(support_label, 0, 0, 1, 1)
+        system_page.attach(support_button, 1, 0, 1, 1)
+
+        support_status_label = Gtk.Label(xalign=0)
+        support_status_label.set_line_wrap(True)
+        support_status_label.set_sensitive(False)
+        support_status_label.set_no_show_all(True)
+        self.support_status_label = support_status_label
+        system_page.attach(support_status_label, 0, 1, 2, 1)
+        self.sync_support_status()
 
         lockscreen_height_label = Gtk.Label(
             label="Lock screen height", xalign=0
@@ -1024,8 +1031,8 @@ class SettingsDialogController(ControllerBase):
         lockscreen_height_box.set_tooltip_text(lockscreen_tooltip)
         lockscreen_height_box.pack_start(lockscreen_height, False, False, 0)
         lockscreen_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
-        system_page.attach(lockscreen_height_label, 0, 1, 1, 1)
-        system_page.attach(lockscreen_height_box, 1, 1, 1, 1)
+        system_page.attach(lockscreen_height_label, 0, 2, 1, 1)
+        system_page.attach(lockscreen_height_box, 1, 2, 1, 1)
 
         placement_label = Gtk.Label(label="Window placement", xalign=0)
         placement_combo = Gtk.ComboBoxText()
@@ -1041,8 +1048,8 @@ class SettingsDialogController(ControllerBase):
             "changed", self.on_settings_window_mode_changed
         )
         self.settings_window_mode_combo = placement_combo
-        system_page.attach(placement_label, 0, 2, 1, 1)
-        system_page.attach(placement_combo, 1, 2, 1, 1)
+        system_page.attach(placement_label, 0, 3, 1, 1)
+        system_page.attach(placement_combo, 1, 3, 1, 1)
 
         dock_height_label = Gtk.Label(label="Docked height", xalign=0)
         dock_height = Gtk.SpinButton.new_with_range(
@@ -1065,8 +1072,8 @@ class SettingsDialogController(ControllerBase):
         )
         dock_height_box.pack_start(dock_height, False, False, 0)
         dock_height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
-        system_page.attach(dock_height_label, 0, 3, 1, 1)
-        system_page.attach(dock_height_box, 1, 3, 1, 1)
+        system_page.attach(dock_height_label, 0, 4, 1, 1)
+        system_page.attach(dock_height_box, 1, 4, 1, 1)
 
         dock_monitor_label = Gtk.Label(label="Docked monitor", xalign=0)
         dock_monitor_combo = Gtk.ComboBoxText()
@@ -1082,8 +1089,8 @@ class SettingsDialogController(ControllerBase):
             "changed", self.on_settings_dock_monitor_changed
         )
         self.settings_dock_monitor_combo = dock_monitor_combo
-        system_page.attach(dock_monitor_label, 0, 5, 1, 1)
-        system_page.attach(dock_monitor_combo, 1, 5, 1, 1)
+        system_page.attach(dock_monitor_label, 0, 6, 1, 1)
+        system_page.attach(dock_monitor_combo, 1, 6, 1, 1)
 
         handle_size_label = Gtk.Label(
             label="Resize handle height", xalign=0
@@ -1110,8 +1117,8 @@ class SettingsDialogController(ControllerBase):
         )
         handle_size_box.pack_start(handle_size, False, False, 0)
         handle_size_box.pack_start(Gtk.Label(label="px"), False, False, 0)
-        system_page.attach(handle_size_label, 0, 4, 1, 1)
-        system_page.attach(handle_size_box, 1, 4, 1, 1)
+        system_page.attach(handle_size_label, 0, 5, 1, 1)
+        system_page.attach(handle_size_box, 1, 5, 1, 1)
 
         if not dock_available:
             dock_hint = Gtk.Label(
@@ -1120,7 +1127,7 @@ class SettingsDialogController(ControllerBase):
             )
             dock_hint.set_line_wrap(True)
             dock_hint.set_sensitive(False)
-            system_page.attach(dock_hint, 0, 6, 2, 1)
+            system_page.attach(dock_hint, 0, 7, 2, 1)
 
         modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
         typing_page.attach(modifier_section, 0, 4, 2, 1)
@@ -1257,6 +1264,8 @@ class SettingsDialogController(ControllerBase):
         self._syncing_header_controls = False
         self._syncing_header_options = False
         self.settings_opacity_scale = None
+        self.support_button = None
+        self.support_status_label = None
         self.window_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
@@ -1275,27 +1284,56 @@ class SettingsDialogController(ControllerBase):
         if snapshot is not None:
             GLib.idle_add(self.host.panel_mode.apply_placement_changes, snapshot)
 
-    def _window_rule_dialog_parent(self):
+    def sync_support_status(self):
+        label = getattr(self, "support_status_label", None)
+        if label is None:
+            return
+        try:
+            status = self.host.desktop.get_support_status()
+        except Exception:
+            status = None
+        if status is None:
+            label.set_text("")
+            label.set_tooltip_text(None)
+            label.hide()
+            return
+        label_text = status.label or ""
+        if status.detail:
+            label_text = (
+                f"{label_text} — {status.detail}"
+                if label_text
+                else status.detail
+            )
+        label.set_text(label_text)
+        label.set_tooltip_text(status.detail or None)
+        label.show()
+
+    def sync_capability_controls(self):
+        self.update_auto_visibility_sensitivity()
+        self.sync_support_status()
+
+    def _support_dialog_parent(self):
         return (
             None
             if self.host.panel_mode.is_docked
             else (self.settings_dialog or self.host)
         )
 
-    def choose_window_rule_export_path(self):
+    def choose_support_export_path(self):
+        info = self.host.desktop.get_support_export_info()
         dialog = Gtk.FileChooserNative.new(
-            "Export KWin Window Rule",
-            self._window_rule_dialog_parent(),
+            info.dialog_title,
+            self._support_dialog_parent(),
             Gtk.FileChooserAction.SAVE,
             "_Save",
             "_Cancel",
         )
         dialog.set_do_overwrite_confirmation(True)
-        dialog.set_current_name("viboard.kwinrule")
-        rule_filter = Gtk.FileFilter()
-        rule_filter.set_name("KWin Rules (*.kwinrule)")
-        rule_filter.add_pattern("*.kwinrule")
-        dialog.add_filter(rule_filter)
+        dialog.set_current_name(info.default_filename)
+        support_filter = Gtk.FileFilter()
+        support_filter.set_name(info.filter_name)
+        support_filter.add_pattern(info.pattern)
+        dialog.add_filter(support_filter)
         response = dialog.run()
         path = (
             dialog.get_filename()
@@ -1305,73 +1343,85 @@ class SettingsDialogController(ControllerBase):
         dialog.destroy()
         if not path:
             return None
-        if not os.path.splitext(path)[1]:
-            path += ".kwinrule"
+        if info.suffix and not os.path.splitext(path)[1]:
+            path += info.suffix
         return path
 
-    def show_window_rule_export_help(self, path):
+    def show_support_export_help(self, path):
+        info = self.host.desktop.get_support_export_info()
         dialog = Gtk.MessageDialog(
-            transient_for=self._window_rule_dialog_parent(),
+            transient_for=self._support_dialog_parent(),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
-            text="KWin window rule exported",
+            text=info.help_title,
         )
         dialog.format_secondary_text(
-            f"Saved {os.path.basename(path)}.\n\n"
-            "Open System Settings → Window Management → Window Rules "
-            "(or run kcmshell6 kcm_kwinrules), click Import, select the "
-            "saved .kwinrule file, and apply the rule."
+            info.help_text.format(filename=os.path.basename(path))
         )
         dialog.run()
         dialog.destroy()
 
-    def export_window_rule(self):
-        path = self.choose_window_rule_export_path()
+    def export_support(self):
+        path = self.choose_support_export_path()
         if not path:
             return False
-        exported = self.host.desktop.export_window_rule(path)
+        exported = self.host.desktop.export_support_script(path)
         if exported:
-            self.show_window_rule_export_help(path)
+            self.show_support_export_help(path)
         else:
             dialog = Gtk.MessageDialog(
-                transient_for=self._window_rule_dialog_parent(),
+                transient_for=self._support_dialog_parent(),
                 modal=True,
                 message_type=Gtk.MessageType.ERROR,
                 buttons=Gtk.ButtonsType.CLOSE,
-                text="Could not export window rule",
+                text="Could not export desktop support",
             )
             dialog.format_secondary_text(
-                "Viboard could not write the selected .kwinrule file."
+                "Viboard could not write the selected desktop support file."
             )
             dialog.run()
             dialog.destroy()
         return exported
 
-    def on_settings_install_window_rule_clicked(self, widget):
+    def on_settings_install_support_clicked(self, widget):
         capabilities = self.host.desktop.capabilities
-        if not capabilities.window_rule_install and capabilities.window_rule_export:
-            self.export_window_rule()
+        if not capabilities.support_install and capabilities.support_export:
+            self.export_support()
             return
-        written = self.host.desktop.install_window_rule(force=True)
+        changed = self.host.desktop.install_support_script(force=True)
+        status = self.host.desktop.get_support_status()
+        if status is not None and (status.label or status.detail):
+            title = status.label or "Desktop support updated"
+            detail = status.detail or (
+                "The desktop integration was updated."
+                if changed
+                else "No changes were needed."
+            )
+        else:
+            title = (
+                "Desktop support installed"
+                if changed
+                else "Desktop support not changed"
+            )
+            detail = (
+                "The desktop integration was updated and the desktop was "
+                "asked to reload it."
+                if changed
+                else "Viboard could not write the desktop integration for "
+                "this session."
+            )
         dialog = Gtk.MessageDialog(
-            transient_for=self._window_rule_dialog_parent(),
+            transient_for=self._support_dialog_parent(),
             modal=True,
             message_type=Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.CLOSE,
-            text=(
-                "Window rule installed"
-                if written
-                else "Window rule not changed"
-            ),
+            text=title,
         )
-        dialog.format_secondary_text(
-            "The window rule was written and the desktop was asked to reload it."
-            if written
-            else "Viboard could not write the window rule for this session."
-        )
+        dialog.format_secondary_text(detail)
         dialog.run()
         dialog.destroy()
+        self.sync_support_status()
 
     def on_settings_prediction_toggled(self, widget):
         self.host.suggestions_ui.set_text_prediction_enabled(widget.get_active())

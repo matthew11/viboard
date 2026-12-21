@@ -253,14 +253,19 @@ class TrayController(ControllerBase):
         if self.host.get_visible():
             self.host.hide()
             self.host.panel_mode.update_active_tracking(False)
-        elif self.host.panel_mode.is_docked:
-            self.host.panel_mode.apply_dock_monitor_policy()
-            self.host.show_all()
-            self.host.panel_mode.update_active_tracking()
         else:
-            self.host.show_all()
-            self.host.present()
-            self.host.panel_mode.request_keep_above()
+            application = self.host.get_application()
+            show_window = getattr(application, "show_normal_window", None)
+            if callable(show_window):
+                show_window(force=True)
+            elif self.host.panel_mode.is_docked:
+                self.host.panel_mode.apply_dock_monitor_policy()
+                self.host.show_all()
+                self.host.panel_mode.update_active_tracking()
+            else:
+                self.host.show_all()
+                self.host.present()
+                self.host.panel_mode.request_keep_above()
         self.update_tray_menu()
 
     def on_tray_activate(self, icon):

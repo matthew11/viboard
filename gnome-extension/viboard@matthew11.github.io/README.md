@@ -1,0 +1,120 @@
+# Viboard GNOME Shell extension
+
+In GNOME's Extensions app this extension is listed as **Viboard GNOME Shell
+Integration**, so it is not confused with Viboard itself. It is the GNOME Shell
+side of Viboard's desktop integration. It is installed and enabled
+automatically by Viboard's **Settings → System → Desktop support** action (or
+by the first launch, like the KDE KWin rule), using the per-user extension
+directory:
+
+```text
+~/.local/share/gnome-shell/extensions/viboard@matthew11.github.io/
+```
+
+The extension exposes a versioned session-bus service:
+
+- bus name: `io.github.matthew11.Viboard.Shell`
+- object path: `/io/github/matthew11/Viboard/Shell`
+- interface: `io.github.matthew11.Viboard.Shell1`
+- methods:
+  - `GetState() -> (state_json)`
+  - `GetMonitors() -> (monitors_json)`
+  - `GetActiveMonitor() -> (connector)`
+  - `SetDocked(edge, height, connector) -> (ok, info)`
+  - `ClearDocked() -> (ok, info)`
+  - `SetKeyboardVisible(visible) -> (ok, info)`
+  - `ShowResizeGuide(edge, target_height, connector) -> (ok, info)`
+  - `HideResizeGuide() -> (ok, info)`
+- signals: `FocusChanged(active)`, `MonitorsChanged`,
+  `ActiveMonitorChanged(connector)`
+
+The extension advertises the `focus_reporting`, `window_management` and
+`panel_docking` capabilities.
+
+Phase 2 focus reporting combines Shell stage text focus, `IBusManager`
+focus-in/out and `Main.inputMethod` text-input activity inside the Shell.
+Focus-loss transitions are briefly debounced (120 ms) to avoid hiding the
+keyboard during transient focus-out/focus-in pairs when a window or field is
+focused; transitions that belong to Viboard's own windows and dialogs are
+ignored.
+
+Phase 3 window management tracks Viboard's keyboard windows (identified by the
+`viboard-keyboard` / `viboard-lockscreen` window role or the Viboard
+application id plus title) and:
+
+- calls `Meta.Window.hide_from_window_list()` so the keyboard stays out of
+  task switchers and Ubuntu's dock/taskbar (`skip_taskbar` becomes true),
+- clears `Meta.Window`'s `demands-attention` state whenever it is set, so GNOME
+  does not show the “Viboard is ready” window-attention notification,
+- keeps the keyboard above other windows and on all workspaces.
+
+Phase 4 docked panels are implemented in the extension:
+
+- `SetDocked` positions the keyboard window on the top or bottom edge of the
+  requested monitor connector; the window uses the `DOCK` type hint and the
+  extension calls `move_resize_frame`, so CSD shadow offsets cannot shift it
+  away from the edge.
+- a `St.Widget` chrome actor added with `affectsStruts: true` reserves the
+  panel area from the monitor's work area. The strut is released when
+  `SetKeyboardVisible(false)` hides the keyboard and restored on the next
+  visible map.
+- the panel window is placed against the base work area (excluding the
+  extension's own strut) to avoid a resize feedback loop, and the base
+  shell offsets are recomputed on monitor changes.
+- `GetMonitors` reports connector, label, geometry, primary/built-in flags and
+  the base work area; monitor changes and active-monitor changes are emitted as
+  D-Bus signals for the “built-in / active / last used” policies.
+- `ShowResizeGuide` / `HideResizeGuide` drive a thin Shell-owned `St.DrawingArea`
+  overlay at the projected panel edge while dragging the resize handle.
+
+Phase 5 (extension `version: 8`, partial) keeps the keyboard reachable and
+clickable above the GNOME Overview / application grid:
+
+- `Main.overview` `showing` / `shown` temporarily reparent the keyboard window
+  actor from `global.window_group` to `Main.layoutManager.uiGroup` directly
+  above `Main.layoutManager.overviewGroup`, so it stays visible while the app
+  grid is open (where `global.window_group` is hidden by GNOME Shell);
+- once the Overview is settled, the extension temporarily releases the
+  Overview's modal input grab (`Main.popModal`), because GNOME Shell otherwise
+  swallows pointer events before they can reach any external window. A tiny
+  invisible Shell focus-holder actor keeps Shell keyboard focus routing intact
+  while the grab is released, so typing from Viboard still drives the Overview
+  search entry;
+- if a click on the floating (non-`DOCK`) keyboard window makes Mutter clear
+  the Clutter stage key focus via `meta_window_focus()`, the extension detects
+  the `notify::key-focus` transition and restores the preserved Shell focus
+  (the active search entry or the focus holder), so key presses keep reaching
+  the Overview search field;
+- `hiding` / `hidden`, `SetKeyboardVisible(false)`, window unmanage and
+  extension disable restore the actor to its original position in
+  `global.window_group`, and restore the Overview modal grab if the Overview is
+  still open.
+
+The extension targets GNOME Shell 45–50 and currently declares only the
+`user` session mode.
+
+## Known limitation: workarea-derived docks/panels
+
+Docked Viboard reserves its edge through a Shell workarea strut. Other Shell
+ui that sizes itself from `Main.layoutManager.getWorkAreaForMonitor()` reacts
+to that reduced workarea. In particular, Ubuntu Dock / Dash to Dock configured
+on the left or right edge with `extend-height` (extend to screen edges) enabled
+sets its height to the workarea height, so it shrinks or shifts while Viboard is
+docked. This is expected GNOME workarea semantics; the Viboard extension
+intentionally does not patch private geometry of other extensions. Floating
+Viboard mode (or hiding the keyboard) releases the strut and restores the
+workarea.
+
+## Manual installation
+
+If Viboard is running in a sandbox or you want to install it manually:
+
+```bash
+gnome-extensions pack gnome-extension/viboard@matthew11.github.io --force --out-dir /tmp
+gnome-extensions install --force /tmp/viboard@matthew11.github.io.shell-extension.zip
+gnome-extensions enable viboard@matthew11.github.io
+# Log out and back in once on GNOME Wayland so the Shell picks up the new files.
+```
+
+The extension targets GNOME Shell 45–50 and currently declares only the
+`user` session mode.

@@ -12,3 +12,4 @@ AUR/*.tar.zst
 /debian/viboard/
 /debian/*.substvars
 /debian/*.debhelper.log
+/dev-private/

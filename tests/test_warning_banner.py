@@ -165,16 +165,18 @@ def test_sandbox_window_rule_warning_shows_on_first_launch_once(
     make_keyboard, isolated_home
 ):
     class SandboxDesktop(GenericDesktopBackend):
-        capabilities = DesktopCapabilities(window_rule_export=True)
+        capabilities = DesktopCapabilities(support_export=True)
 
     keyboard = make_keyboard(desktop_backend=SandboxDesktop())
     banner = keyboard.sandbox_window_rule_warning
 
     assert banner.is_showing() is True
-    assert "KWin window rule is not installed" in (
+    assert "Desktop support is not installed" in (
         banner.message_label.get_text()
     )
-    assert "Settings → System → Window Rules" in banner.detail_label.get_text()
+    assert "Settings → System → Desktop support" in (
+        banner.detail_label.get_text()
+    )
     assert keyboard.sandbox_kwin_rule_notice_seen is True
     data = json.loads((isolated_home / "settings.json").read_text())
     assert data["settings"]["sandbox_kwin_rule_notice_seen"] is True
@@ -191,7 +193,7 @@ def test_sandbox_window_rule_warning_shows_on_first_launch_once(
 
 def test_lockscreen_skips_sandbox_window_rule_warning(make_keyboard):
     class SandboxDesktop(GenericDesktopBackend):
-        capabilities = DesktopCapabilities(window_rule_export=True)
+        capabilities = DesktopCapabilities(support_export=True)
 
     keyboard = make_keyboard(
         role="lockscreen", desktop_backend=SandboxDesktop()

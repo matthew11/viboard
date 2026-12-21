@@ -1,0 +1,18 @@
+{
+  "uuid": "viboard@matthew11.github.io",
+  "name": "Viboard GNOME Shell Integration",
+  "description": "GNOME Shell integration for the Viboard on-screen keyboard.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "session-modes": [
+    "user"
+  ],
+  "url": "https://github.com/matthew11/viboard",
+  "version": 8
+}

@@ -10,8 +10,9 @@ AUTO_VISIBILITY_TOOLTIP = (
 )
 AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP = (
     "Automatic visibility is unavailable because this desktop session does "
-    "not report text input focus changes. It currently requires KDE Plasma "
-    "(KWin focus integration); manual show/hide still works."
+    "not report text input focus changes. It requires KDE Plasma (KWin "
+    "focus integration) or the Viboard GNOME Shell extension; manual "
+    "show/hide still works."
 )
 AUTO_SHOW_TOOLTIP = (
     "Show the keyboard when text input focus is reported. Requires a "
@@ -39,10 +40,21 @@ LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP = (
     "support the lock-screen overlay. The overlay currently requires KDE "
     "Plasma Wayland."
 )
-WINDOW_RULE_UNAVAILABLE_TOOLTIP = (
-    "Window rule actions are unavailable on this desktop session. They "
-    "currently require KDE Plasma (KWin window rules)."
+SUPPORT_INSTALL_TOOLTIP = (
+    "Install or repair the desktop integration that keeps Viboard working "
+    "correctly in this session (KWin window rules on KDE Plasma, the Viboard "
+    "GNOME Shell extension on GNOME)."
 )
+SUPPORT_EXPORT_TOOLTIP = (
+    "Export the desktop integration bundle for manual installation (a "
+    ".kwinrule on KDE Plasma or a GNOME Shell extension zip on GNOME)."
+)
+SUPPORT_UNAVAILABLE_TOOLTIP = (
+    "Desktop support actions are unavailable on this desktop session. They "
+    "require KDE Plasma (KWin window rules) or GNOME (GNOME Shell extension)."
+)
+# Backwards-compatible alias for code using the old KWin-specific name.
+WINDOW_RULE_UNAVAILABLE_TOOLTIP = SUPPORT_UNAVAILABLE_TOOLTIP
 DOCKING_TOOLTIP = (
     "Docked mode reserves screen space at the top or bottom like a panel. "
     "On X11 this depends on the window manager honoring EWMH dock/strut hints."

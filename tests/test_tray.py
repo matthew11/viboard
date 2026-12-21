@@ -1,5 +1,7 @@
 """Tests for the tray menu structure and the dbusmenu replies."""
 
+from types import SimpleNamespace
+
 from viboard import window
 from viboard.constants import (
     APP_HOMEPAGE_URL,
@@ -258,6 +260,69 @@ def test_disabling_tray_icon_warns_only_when_it_would_strand_the_user(
         hints = make_tray_toggle(keyboard, monkeypatch, **options)
         keyboard.tray.set_tray_icon_enabled(False)
         assert hints == expected
+
+
+def test_tray_toggle_uses_application_show_normal_window_for_floating(
+    keyboard, monkeypatch
+):
+    calls = []
+    application = SimpleNamespace(
+        show_normal_window=lambda force=False: calls.append(("show", force))
+    )
+    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
+    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    monkeypatch.setattr(
+        keyboard.tray, "update_tray_menu", lambda: calls.append("menu")
+    )
+    keyboard.panel_mode.is_docked = False
+
+    keyboard.tray.toggle_visibility()
+
+    assert calls == [("show", True), "menu"]
+
+
+def test_tray_toggle_uses_application_show_normal_window_for_docked(
+    keyboard, monkeypatch
+):
+    calls = []
+    application = SimpleNamespace(
+        show_normal_window=lambda force=False: calls.append(("show", force))
+    )
+    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
+    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    monkeypatch.setattr(
+        keyboard.tray, "update_tray_menu", lambda: calls.append("menu")
+    )
+    keyboard.panel_mode.is_docked = True
+
+    keyboard.tray.toggle_visibility()
+
+    assert calls == [("show", True), "menu"]
+
+
+def test_tray_toggle_falls_back_when_no_application(keyboard, monkeypatch):
+    calls = []
+    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
+    monkeypatch.setattr(keyboard, "get_application", lambda: None)
+    monkeypatch.setattr(
+        keyboard.panel_mode, "is_docked", False, raising=False
+    )
+    monkeypatch.setattr(
+        keyboard, "show_all", lambda: calls.append("show_all")
+    )
+    monkeypatch.setattr(keyboard, "present", lambda: calls.append("present"))
+    monkeypatch.setattr(
+        keyboard.panel_mode,
+        "request_keep_above",
+        lambda: calls.append("keep_above"),
+    )
+    monkeypatch.setattr(
+        keyboard.tray, "update_tray_menu", lambda: calls.append("menu")
+    )
+
+    keyboard.tray.toggle_visibility()
+
+    assert calls == ["show_all", "present", "keep_above", "menu"]
 
 
 def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):

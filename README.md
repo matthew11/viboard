@@ -1,7 +1,7 @@
 # <img src="io.github.matthew11.viboard.svg" align="left" width="100" height="100">  <br> viboard
-*A vibe-coded fork of vboard: a virtual keyboard for GNU/Linux with full KDE Plasma Wayland integration, partial KDE Plasma X11/GNOME/X11 support, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
+*A vibe-coded fork of vboard: a virtual keyboard for GNU/Linux with full KDE Plasma Wayland integration, GNOME Shell integration through a bundled extension, partial KDE Plasma X11 support, and Ctrl, Alt, Tab and Super (Meta/Win) keys.*
 
-*Current scope: KDE Plasma Wayland has full desktop integration. KDE Plasma X11, GNOME and generic X11 sessions have partial support: automatic XKB layout detection, XKB configuration and EWMH docked panel. Focus reporting, lock-screen overlay and desktop-specific window rules remain KDE Plasma Wayland (or KDE Plasma) features.*
+*Current scope: KDE Plasma Wayland has full desktop integration. GNOME Wayland gains focus-driven visibility, window handling, docked panels and Overview/app-grid input through the bundled **Viboard GNOME Shell Integration** extension (the lock-screen overlay and GNOME keyboard visibility sync remain unimplemented). KDE Plasma X11, GNOME X11 and generic X11 sessions have partial support, including automatic XKB layout detection, XKB configuration and EWMH docking.*
 
 Viboard keeps the spirit of the original vboard project while following its own design decisions. It is an independent project and is not affiliated with or maintained by the original vboard maintainers.
 
@@ -18,6 +18,7 @@ It supports many themes, as you can see below:
 - [Screenshots](#screenshots)
 - [Project status](#project-status)
 - [Support and maturity](#support-and-maturity)
+  - [Compatibility matrix](#compatibility-matrix)
 - [Installation](#installation)
   - [Install from the Debian package (Debian/Ubuntu)](#install-from-the-debian-package-debianubuntu)
   - [Build and install from source](#build-and-install-from-source)
@@ -38,7 +39,7 @@ It supports many themes, as you can see below:
 - [License](#license)
 
 ## Overview
-Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. KDE Plasma Wayland has full desktop integration; KDE Plasma X11, GNOME and generic X11 sessions have partial support (layout detection, XKB configuration and EWMH docking), while desktop-specific extras such as focus-driven visibility and lock-screen overlay are not available there. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
+Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. KDE Plasma Wayland has full desktop integration; GNOME Wayland has focus-driven visibility, window handling, docked panels and Overview/app-grid support via the bundled GNOME Shell extension; KDE Plasma X11, GNOME X11 and generic X11 sessions have partial support (layout detection, XKB configuration and EWMH docking), and the GNOME lock-screen overlay is not implemented. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
 
 - Touchscreen devices without physical keyboards
 - Systems with malfunctioning physical keyboards
@@ -52,8 +53,8 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Persistent settings**: Configuration is saved between sessions
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Configurable modifier gestures**: Single click, double click and long press can each apply one key, lock, turn off, or open the modifier options panel
-- **Desktop compatibility**: Full native integration on KDE Plasma Wayland; partial support on KDE Plasma X11, GNOME and generic X11 sessions (automatic layout detection, XKB configuration and EWMH docking)
-- **Docked panel mode**: On KDE Plasma Wayland and X11 sessions, dock the keyboard to the top or bottom edge so it reserves workspace like a system panel (layer-shell on Wayland, EWMH struts on X11; X11 workarea support depends on the window manager)
+- **Desktop compatibility**: Full native integration on KDE Plasma Wayland; GNOME Wayland integration through the bundled GNOME Shell extension (focus-driven visibility, window handling, docked panel, Overview/app-grid input); partial support on KDE Plasma X11, GNOME X11 and generic X11 sessions (automatic layout detection, XKB configuration and EWMH docking)
+- **Docked panel mode**: On KDE Plasma Wayland, GNOME Wayland (with the extension) and X11 sessions, dock the keyboard to the top or bottom edge so it reserves workspace like a system panel (layer-shell on Plasma Wayland, a GNOME Shell strut with monitor policies and resize guide on GNOME Wayland, EWMH struts on X11; X11 workarea support depends on the window manager)
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
 - **Gesture typing**: Swipe across letter keys and viboard will decode the path into a word
@@ -61,7 +62,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Compact interface**: Headerbar with minimal controls to save screen space
 - **Optional tray icon**: Adds quick show/hide access while viboard keeps running in the background; the icon can be hidden in Settings without changing the window-close behavior
 - **uinput input backend**: Injects keys through Linux `uinput`; any key supported by `uinput` can be placed on the keyboard through a layout file
-- **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM)
+- **KDE Plasma lock-screen support**: On Plasma Wayland, viboard can appear above the lock screen (active session only, not SDDM); GNOME uses its built-in lock-screen keyboard instead
 
 Implementation notes for gesture typing are documented in [GESTURE_TYPING.md](./GESTURE_TYPING.md).
 
@@ -122,6 +123,8 @@ A contact sheet of all four styles is available as [`screenshots/viboard-generat
 
 Viboard is an early independent fork. The project uses its own `0.x` semantic versioning scheme, starting at `0.1.0`.
 
+Development is primarily carried out by large language models (LLMs); testing is done jointly by the LLM and human contributors. Human review and real-world testing remain essential parts of the process.
+
 ## Support and maturity
 
 This table summarizes the current support status. Detailed behavior for each area is described in the linked sections and in [docs/configuration.md](docs/configuration.md).
@@ -130,12 +133,56 @@ This table summarizes the current support status. Detailed behavior for each are
 |---|---|---|
 | **KDE Plasma Wayland** | **Full support** | Core keyboard, layout detection, docked panel, lock-screen overlay (active session only, not SDDM), focus-driven automatic show/hide, KWin window rules and the `zwp_input_panel_v1` overlay. |
 | **KDE Plasma X11** | Partial | Core keyboard, layout detection, KDE window rules and docked panel (EWMH dock window with struts) work; Wayland-only features (lock-screen overlay and input-panel visibility sync) are disabled. |
-| **GNOME Wayland / X11** | Partial | Automatic layout detection (`org.gnome.desktop.input-sources`), XKB configuration and docked panel on X11 are implemented; focus reporting, lock-screen overlay, window rules and keyboard visibility sync are not implemented yet. |
-| **Other Linux desktops** | Partial | The keyboard, optional tray icon, automatic XKB layout detection and EWMH docked panel work on generic X11 sessions; desktop-specific focus-driven show/hide and window rules are not integrated. |
-| **Flatpak / Snap sandbox** | Groundwork | Viboard detects Flatpak/Snap sandboxes and disables automatic KWin rule installation; export the rule from **Settings → System → Window Rules** and import it manually. The Flatpak manifest exists but has not yet been built in a real sandbox; `/dev/uinput` access requires `--device=all`. |
+| **GNOME Wayland** | **Supported with extension** | Core keyboard, layout detection (`org.gnome.desktop.input-sources`), XKB configuration, focus-driven automatic show/hide, window-list/attention cleanup, docked panel with workspace struts, monitor policies and resize guide, saved floating geometry, and keyboard visibility above the Overview/app grid require the bundled **Viboard GNOME Shell Integration** extension (Settings → System → Desktop support; first install/update needs a logout/login). Lock-screen overlay, top-bar/visibility sync and GNOME built-in OSK replacement are not implemented. |
+| **GNOME X11** | Partial | Core keyboard, automatic layout detection, XKB configuration and EWMH docked panel work. The GNOME Shell extension can provide focus/window integration when enabled, but GNOME X11 keeps the EWMH docking fallback and has no lock-screen overlay. |
+| **Other Linux desktops** | Best-effort | The keyboard, optional tray icon, automatic XKB layout detection and EWMH docked panel work on generic X11 sessions. Generic desktops are not planned integration targets; desktop-specific focus-driven show/hide and window rules are not implemented. |
+| **Flatpak / Snap sandbox** | Groundwork | Viboard detects Flatpak/Snap sandboxes and disables automatic desktop support installation; export the KWin rule or GNOME extension bundle from **Settings → System → Desktop support** and install it manually. The Flatpak manifest exists but has not yet been built in a real sandbox; `/dev/uinput` access requires `--device=all`. |
 | **Gesture typing** | Experimental | Shape-matching decoder using the Hunspell dictionary; limitations are documented in [GESTURE_TYPING.md](GESTURE_TYPING.md). |
 | **Word suggestions** | Optional | Requires an installed Hunspell dictionary for the selected language. |
 | **Automatic XKB import** | Optional | Requires system XKB data and `python-uinput`; characters that need an input method are not generated. |
+
+### Compatibility matrix
+
+**Legend**
+
+- ✅ — **Available:** implemented and available in this environment.
+- ◐ — **Environment-dependent:** implemented, but subject to a runtime/platform condition (for example a compositing manager or window-manager EWMH support).
+- 🚧 — **Not implemented yet:** planned or feasible within Viboard's KDE Plasma/GNOME integration targets (for example GNOME visibility sync/OSK integration); this is an implementation gap, not an environment limitation.
+- ❌ — **Not supported:** the environment/protocol does not normally provide it (it would require a compositor/desktop-specific extension or relies on a KDE/Wayland-only protocol), or it lies outside the planned integration targets. KDE Plasma and GNOME are the only planned desktop integration targets; Generic Wayland and Generic X11 are best-effort only.
+
+| Feature | KDE Plasma Wayland | KDE Plasma X11 | GNOME Wayland | GNOME X11 | Generic Wayland | Generic X11 |
+|---|---:|---:|---:|---:|---:|---:|
+| Core keyboard, modifiers, themes, header editor and settings | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Word suggestions and gesture typing | ✅¹ | ✅¹ | ✅¹ | ✅¹ | ✅¹ | ✅¹ |
+| Automatic layout detection (desktop/session API) | ✅ | ✅ | ✅ | ✅ | ❌² | ✅³ |
+| Session XKB model/options import and generated layouts | ✅ | ✅ | ✅ | ✅ | ❌² | ✅ |
+| Docked panel mode (reserve workspace) | ✅⁴ | ◐⁵ | ✅⁶ | ◐⁵ | ❌⁷ | ◐⁵ |
+| Focus-driven automatic show/hide | ✅ | ✅⁸ | ✅⁹ | ✅⁹ | ❌² | ❌¹⁰ |
+| Window rule (always on top, focus, remember position) | ✅¹¹ | ✅¹¹ | ✅¹² | ◐¹² | ❌¹² | ❌¹² |
+| Lock-screen overlay | ✅¹³ | ❌¹⁴ | ❌¹⁵ | ❌¹⁵ | ❌¹⁸ | ❌¹⁸ |
+| On-Screen Keyboard applet / input-panel visibility sync | ✅ | ❌¹⁴ | 🚧¹⁶ | 🚧¹⁶ | ❌¹⁸ | ❌¹⁴ |
+| Translucent window opacity | ✅ | ◐¹⁷ | ✅ | ◐¹⁷ | ✅ | ◐¹⁷ |
+
+**Notes**
+
+1. Requires an installed Hunspell dictionary for the active language; gesture typing is experimental.
+2. Generic Wayland has no standard protocol/API for layout detection, XKB session configuration or text-input focus reporting. Supporting it requires compositor-specific integration; manually added language packages and layouts still work.
+3. Generic X11 layout detection uses the X11 XKB extension and the optional `libxkbcommon-x11` library; XKB model/options come from `_XKB_RULES_NAMES`.
+4. Uses Wayland layer-shell with an exclusive zone on KDE Plasma Wayland.
+5. Uses an EWMH dock window and `_NET_WM_STRUT_PARTIAL`; workspace reservation depends on the window manager honoring those hints (some WMs limit this to the primary monitor or certain edges).
+6. GNOME Wayland uses the bundled **Viboard GNOME Shell Integration** extension (Settings → System → Desktop support; first install/update needs one logout/login). The extension reserves the work area with a Shell strut, positions the keyboard on the top or bottom edge, supports the built-in/active/last-used monitor policies and draws the Shell resize guide. Known limitation: other Shell panels that derive their size from the monitor work area (for example Ubuntu Dock with `extend-height`) may shrink or shift while the keyboard is docked.
+7. Generic Wayland docking is not planned and there is no generic panel/strut protocol; `wlr-layer-shell` is compositor-specific.
+8. KDE Plasma's KWin focus integration is available to the KDE backend; Wayland-only lock-screen/input-panel sync remains disabled on X11.
+9. Uses the bundled GNOME Shell extension: Shell stage key focus, `IBusManager` focus-in/out and `Main.inputMethod` activity with own-window suppression and a 120 ms focus-loss debounce; also keeps the keyboard visible and clickable above the GNOME Overview/application grid. Requires the extension to be active (verified on GNOME Wayland; GNOME X11 uses the same bridge).
+10. Generic X11 is best-effort only; desktop-specific focus integration is not planned.
+11. Installed automatically on first launch; in Flatpak/Snap sandboxes automatic installation is disabled and the rule must be exported from Settings and imported manually.
+12. KDE uses its native KWin rule system; GNOME Wayland uses the bundled extension (stable `viboard-keyboard` role, window-list/taskbar suppression, clearing demands-attention, always-on-top/sticky and dialog handling) plus saved floating size/position; GNOME X11 keeps GTK/EWMH hints with the extension as optional cleanup. Generic-desktop window-rule integration is not planned.
+13. Active session only, not SDDM; relies on `kde_lockscreen_overlay_v1`.
+14. Wayland-only protocol; not available on X11.
+15. Not implemented (deferred); the extension intentionally stays out of GNOME's `unlock-dialog` mode, so GNOME's built-in lock-screen keyboard remains the fallback.
+16. Not implemented yet: planned GNOME UX work includes an optional top-bar/quick-settings indicator, visibility sync with GNOME's on-screen keyboard, and explicit opt-in replacement of GNOME's built-in screen keyboard; the Plasma applet/`zwp_input_panel_v1` path is Plasma-specific.
+17. X11 opacity requires a running compositing manager (for example `picom`, `xcompmgr` or KWin's compositor); without one the window remains opaque.
+18. No standard lock-screen/input-panel API on generic Wayland/X11 and generic desktop support is not planned.
 
 On X11, window opacity requires a running compositing manager (for example `picom` or `xcompmgr`). Without one, X11 cannot blend translucent windows and the keyboard remains opaque even if an opacity value is configured. Docked mode on X11 uses EWMH dock windows and `_NET_WM_STRUT_PARTIAL`; reserving workspace space depends on the window manager honoring those hints.
 
@@ -239,9 +286,9 @@ meson install -C builddir-user
 ```
 
 **Restart for changes to take effect.**
-On KDE/Plasma, Viboard installs the appropriate KWin window rule on first launch using its Wayland application ID and the main window title, so the keyboard's Settings and About dialogs keep normal focus and stacking behaviour. You can reinstall or repair the rule later with the **Install / Repair Window Rule** button in **Settings → System → Window Rules**.
+On KDE/Plasma, Viboard installs the appropriate KWin window rule on first launch using its Wayland application ID and the main window title, so the keyboard's Settings and About dialogs keep normal focus and stacking behaviour. You can reinstall or repair the rule later with the **Install / Repair Desktop Support** button in **Settings → System → Desktop support**.
 
-Inside a Flatpak or Snap sandbox Viboard cannot write the host KWin rules. On the first launch it shows a dismissible warning strip, and **Settings → System → Window Rules** offers **Export Window Rule…** to save a `.kwinrule` file. Import that file in Plasma's **System Settings → Window Management → Window Rules** page.
+On GNOME, the same **Desktop support** action installs and enables the bundled **Viboard GNOME Shell Integration** extension; the first installation or update needs one logout/login on GNOME Wayland so the Shell loads it. In a Flatpak or Snap sandbox Viboard cannot write host desktop integration. On the first launch it shows a dismissible warning strip, and **Settings → System → Desktop support** offers **Export Desktop Support…** to save a `.kwinrule` file on KDE for import in Plasma's **System Settings → Window Management → Window Rules** page, or a GNOME Shell extension `.zip` for installation with `gnome-extensions install` on GNOME.
 
 #### 4. Uninstall
 
@@ -266,15 +313,15 @@ On Plasma 6.6, viboard also asks KWin to activate the virtual keyboard when the 
 
 ### Automatic show and hide on text focus
 
-On KDE Plasma, viboard can follow KWin's virtual-keyboard focus signal: it shows the keyboard when a text field gets focus and can hide it again when focus leaves. Both behaviours are configured under **Settings → General** in the **Automatic visibility** group:
+On KDE Plasma, viboard can follow KWin's virtual-keyboard focus signal; on GNOME Wayland, the bundled **Viboard GNOME Shell Integration** extension provides the same focus-driven visibility using Shell stage key focus, IBus focus events and `Main.inputMethod` activity. It shows the keyboard when a text field gets focus and can hide it again when focus leaves. Both behaviours are configured under **Settings → General** in the **Automatic visibility** group:
 
 - **Follow text input focus** is the master switch for the whole feature. It is on by default. Turning it off ignores focus reports completely (including the D-Bus property queries) until it is enabled again; the two options below are disabled while the master is off.
-- **Show automatically when a text field is focused** is on by default. It requires a desktop that reports focus changes (currently KDE Plasma) and the KWin virtual keyboard to be enabled (Viboard selected as the on-screen keyboard), and viboard must already be running in the background.
-- **Hide automatically** is a checkbox, enabled by default. It hides the keyboard whenever KWin reports that text input focus was lost: clicking outside a text field, switching to another window, or using the Plasma **On-Screen Keyboard** applet's hide button. Dropdowns, menus and dialogs opened from Viboard itself are ignored, so using the keyboard's own controls does not hide it.
+- **Show automatically when a text field is focused** is on by default. It requires a desktop that reports focus changes (KDE Plasma, or GNOME with the extension active) and — on KDE — the KWin virtual keyboard to be enabled (Viboard selected as the on-screen keyboard); viboard must already be running in the background.
+- **Hide automatically** is a checkbox, enabled by default. It hides the keyboard whenever KWin (or the GNOME extension) reports that text input focus was lost: clicking outside a text field, switching to another window, or using the Plasma **On-Screen Keyboard** applet's hide button. Dropdowns, menus and dialogs opened from Viboard itself are ignored, so using the keyboard's own controls does not hide it.
 
 The master switch is also available as a header button next to the layout lock and repeat buttons; it is disabled with an explanatory tooltip when the desktop session does not provide focus reporting. It is stored as `auto_visibility_enabled` in `settings.json`. Turning it off does not change the individual show/hide preferences and does not hide an already visible keyboard; manual show/hide through the tray, header menu or `--toggle` keeps working. The lock-screen overlay remains independent of this switch.
 
-The focus detection uses KWin's `org.kde.kwin.VirtualKeyboard` D-Bus state and works for mouse clicks as well as touch. Applications that do not use the Wayland text-input protocol may not trigger it; use the tray **Show** action in that case. If viboard has been quit, it sets KWin's virtual keyboard back to disabled, so the next launch needs the virtual keyboard enabled again in System Settings.
+The KDE focus detection uses KWin's `org.kde.kwin.VirtualKeyboard` D-Bus state and works for mouse clicks as well as touch. The GNOME extension combines `IBusManager` focus-in/out, Shell stage key focus and `Main.inputMethod` activity, with a 120 ms loss debounce and own-window suppression; applications that do not emit any of those signals may still need the tray **Show** action. If viboard has been quit on KDE, it sets KWin's virtual keyboard back to disabled, so the next launch needs the virtual keyboard enabled again in System Settings.
 
 The popup detection is generic: every `GtkMenu`/combo popup and dialog counts, so new dropdowns need no extra wiring.
 

@@ -31,6 +31,7 @@ class SuggestionBarController(ControllerBase):
         self.suggestion_bar_height = 0
         self._last_suggestion_scale = None
         self._suggestion_refresh_pending = False
+        self._suggestion_scale_update_pending = False
         self._dictionary_loading = False
         self._suggestions_unavailable = False
         self._dictionary_listener_engine = None
@@ -87,6 +88,7 @@ class SuggestionBarController(ControllerBase):
         self._last_suggestion_scale = None
         self.suggestion_bar_height = 0
         self.update_suggestion_bar_scale()
+        self.schedule_suggestion_bar_scale_update()
         self._apply_suggestion_display_state()
 
     def set_text_prediction_enabled(self, enabled):
@@ -392,6 +394,62 @@ class SuggestionBarController(ControllerBase):
             ),
         )
 
+    def is_suggestion_strip_visible(self):
+        if not self._suggestion_bar_allowed():
+            return False
+        revealer = getattr(self, "suggestion_revealer", None)
+        return bool(revealer is not None and revealer.get_reveal_child())
+
+    def _scale_metrics(self, scale):
+        spacing = max(1, int(round(self.host.BASE_SUGGESTION_SPACING * scale)))
+        margin = max(1, int(round(self.host.BASE_SUGGESTION_MARGIN * scale)))
+        margin_bottom = max(
+            0, int(round(self.host.BASE_SUGGESTION_MARGIN_BOTTOM * scale))
+        )
+        return spacing, margin, margin_bottom
+
+    def prepare_for_window_height(self, available, scale):
+        """Prepare the strip for a target grid+strip height.
+
+        Returns a conservative upper bound for the revealer's natural height at
+        the target size so the grid can be shrunk enough for the new window
+        height.  The strip's own allocation is then refreshed after the resize.
+        """
+        if not self.is_suggestion_strip_visible():
+            return 0
+        spacing, margin, margin_bottom = self._scale_metrics(scale)
+        rows = len(self.host.layouts.get_active_key_rows())
+        bar_height = self.compute_suggestion_bar_height(
+            available, rows, margin, margin_bottom
+        )
+        # Shrinking cannot increase layout scale or suggestion font size, so
+        # the current button natural height is a safe upper bound for the
+        # target strip's non-spacer content.
+        button_height = 0
+        for button in self.suggestion_buttons:
+            if not button.get_visible():
+                continue
+            try:
+                _minimum, natural = button.get_preferred_height()
+                button_height = max(button_height, int(natural))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        spacer = getattr(self, "suggestion_height_spacer", None)
+        if spacer is not None:
+            spacer.set_target_height(bar_height)
+        bar = getattr(self, "suggestion_bar", None)
+        if bar is not None:
+            bar.set_spacing(spacing)
+            bar.set_margin_start(margin)
+            bar.set_margin_end(margin)
+            bar.set_margin_top(margin)
+            bar.set_margin_bottom(margin_bottom)
+        revealer = getattr(self, "suggestion_revealer", None)
+        if revealer is not None:
+            revealer.queue_resize()
+        self.schedule_suggestion_strip_refresh()
+        return max(1, max(bar_height, button_height) + margin + margin_bottom)
+
     def update_suggestion_bar_scale(self):
         if not self.text_prediction_enabled:
             return False
@@ -475,6 +533,26 @@ class SuggestionBarController(ControllerBase):
 
         if style_changed and not self.host.grid_ui._key_font_update_pending:
             self.host.theme.apply_css()
+        return False
+
+    def schedule_suggestion_bar_scale_update(self):
+        """Coalesce scale updates until the current allocation pass is done.
+
+        ``update_suggestion_bar_scale`` reads the grid and revealer allocations
+        together.  Calling it directly from ``configure-event`` or a child
+        allocation callback can observe a mix of old and new allocations and
+        compute a different strip height depending on the event ordering.
+        """
+        if self._suggestion_scale_update_pending:
+            return False
+        self._suggestion_scale_update_pending = True
+        GLib.idle_add(self._apply_scheduled_suggestion_bar_update)
+        return True
+
+    def _apply_scheduled_suggestion_bar_update(self):
+        self._suggestion_scale_update_pending = False
+        if not self._disposed:
+            self.update_suggestion_bar_scale()
         return False
 
     def schedule_suggestion_strip_refresh(self):

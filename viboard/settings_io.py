@@ -349,6 +349,11 @@ class SettingsIOController(ControllerBase):
         self.host.height = self._read_int(settings, "height", 0)
         self.host.pos_x = self._read_int(settings, "pos_x", 0)
         self.host.pos_y = self._read_int(settings, "pos_y", 0)
+        self.host.position_saved = self._read_bool(
+            settings,
+            "position_saved",
+            bool(self.host.pos_x or self.host.pos_y),
+        ) or bool(self.host.pos_x or self.host.pos_y)
         self.host.config_pos_x = self.host.pos_x
         self.host.config_pos_y = self.host.pos_y
 
@@ -427,6 +432,11 @@ class SettingsIOController(ControllerBase):
             "height": self.host.height,
             "pos_x": self.host.pos_x,
             "pos_y": self.host.pos_y,
+            "position_saved": bool(
+                getattr(self.host, "position_saved", False)
+                or self.host.pos_x
+                or self.host.pos_y
+            ),
         }
 
     def _build_languages_data(self):

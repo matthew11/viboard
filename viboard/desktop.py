@@ -31,11 +31,42 @@ class DesktopCapabilities:
     """Features the active desktop backend can provide."""
 
     focus_reporting: bool = False
-    window_rule_install: bool = False
-    window_rule_export: bool = False
+    support_install: bool = False
+    support_export: bool = False
     lockscreen_overlay: bool = False
     docked_panel: bool = False
     keyboard_visibility_sync: bool = False
+
+    # Backwards-compatible read-only aliases for the old KWin-specific names.
+    @property
+    def window_rule_install(self):
+        return self.support_install
+
+    @property
+    def window_rule_export(self):
+        return self.support_export
+
+
+@dataclass(frozen=True)
+class DesktopSupportStatus:
+    """Human-readable state of the desktop integration support files."""
+
+    state: str = "unavailable"
+    label: str = ""
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class SupportExportInfo:
+    """Backend-specific export dialog and help information."""
+
+    dialog_title: str = "Export Desktop Support"
+    default_filename: str = "viboard-support"
+    filter_name: str = "Desktop support files"
+    pattern: str = "*"
+    help_title: str = "Desktop support exported"
+    help_text: str = ""
+    suffix: str = ""
 
 
 def get_sandbox_kind():
@@ -59,6 +90,7 @@ class DesktopCallbacks:
     on_focus_changed: Optional[Callable[[bool], None]] = None
     on_screen_locked_changed: Optional[Callable[[bool], None]] = None
     on_layout_changed: Optional[Callable[[], None]] = None
+    on_capabilities_changed: Optional[Callable[[], None]] = None
 
 
 class DesktopBackend(ABC):
@@ -112,13 +144,44 @@ class DesktopBackend(ABC):
         """Return ``(xkb_options, xkb_model)`` from the desktop configuration."""
         return self.display_server.read_xkb_config()
 
-    def install_window_rule(self, force=False):
-        """Install or repair the desktop window rule when supported."""
+    def install_support_script(self, force=False):
+        """Install or repair the desktop support integration (window rule,
+        GNOME Shell extension, ...) when supported.
+
+        Returns True when something was installed/changed or the integration
+        was ensured, False when no change was made or unsupported.
+        """
         return False
 
-    def export_window_rule(self, path):
-        """Write an importable window rule file when supported."""
+    def export_support_script(self, path):
+        """Write an importable desktop support bundle (for example a
+        ``.kwinrule`` or a GNOME extension zip) when supported."""
         return False
+
+    def install_window_rule(self, force=False):
+        """Deprecated KWin-named alias for :meth:`install_support_script`."""
+        return self.install_support_script(force=force)
+
+    def export_window_rule(self, path):
+        """Deprecated KWin-named alias for :meth:`export_support_script`."""
+        return self.export_support_script(path)
+
+    def get_support_status(self):
+        """Return a :class:`DesktopSupportStatus` or ``None``."""
+        return None
+
+    def get_support_export_info(self):
+        """Return backend-specific export dialog/help texts."""
+        return SupportExportInfo()
+
+    def get_sandbox_support_warning(self):
+        """Return ``(message, detail)`` for the sandbox support warning."""
+        return (
+            "Desktop support is not installed",
+            "Viboard is running in a sandbox and cannot install its desktop "
+            "integration automatically. Export it in Settings → System → "
+            "Desktop support and install it on the host.",
+        )
 
     def theme_css_fixups(self):
         """Return CSS declarations needed by the current desktop toolkit."""

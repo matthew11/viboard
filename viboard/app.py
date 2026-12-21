@@ -78,6 +78,7 @@ class ViboardApplication(Gio.Application):
                 on_focus_changed=self._on_focus_changed,
                 on_screen_locked_changed=self.set_screen_locked,
                 on_layout_changed=self._on_layout_changed,
+                on_capabilities_changed=self._on_capabilities_changed,
             )
         )
         if not self._screen_locked:
@@ -119,6 +120,12 @@ class ViboardApplication(Gio.Application):
     def do_shutdown(self):
         self.auto_show.cancel()
         self.auto_show.set_window_visible(False)
+        window = getattr(self, "window", None)
+        if window is not None:
+            try:
+                window.settings_io.save_settings()
+            except Exception:
+                pass
         self.dictionaries.dispose()
         if self._language_poll_id is not None:
             GLib.source_remove(self._language_poll_id)
@@ -141,6 +148,20 @@ class ViboardApplication(Gio.Application):
         if self.window is None or not getattr(self.window, "auto_layout", False):
             return
         self.window.language_detector._detect_and_apply_language()
+
+    def _on_capabilities_changed(self):
+        self.auto_show.cancel()
+        window = self.window
+        if window is None:
+            return
+        header_ui = getattr(window, "header_ui", None)
+        if header_ui is not None:
+            header_ui.sync_capability_controls()
+        settings_ui = getattr(window, "settings_ui", None)
+        sync = getattr(settings_ui, "sync_capability_controls", None)
+        if sync is not None:
+            sync()
+        self.refresh_auto_show()
 
     def _on_focus_changed(self, active):
         self._apply_focus_active(active)
@@ -179,19 +200,31 @@ class ViboardApplication(Gio.Application):
             self.auto_show.handle_active(True)
 
     def _on_normal_window_shown(self, window):
+        current = getattr(self, "window", None)
+        if current is not None and window is not current:
+            return
         if not self.auto_show.applying:
             self.auto_show.cancel_hide()
 
     def _on_normal_window_hidden(self, window):
+        current = getattr(self, "window", None)
+        if current is not None and window is not current:
+            return
         if not self.auto_show.applying:
             self.auto_show.cancel_show()
 
     def _on_normal_window_mapped(self, window, event):
+        current = getattr(self, "window", None)
+        if current is not None and window is not current:
+            return False
         self.auto_show.set_window_visible(True)
         self.desktop.set_keyboard_visible(True)
         return False
 
     def _on_normal_window_unmapped(self, window, event):
+        current = getattr(self, "window", None)
+        if current is not None and window is not current:
+            return False
         self.auto_show.set_window_visible(False)
         self.desktop.set_keyboard_visible(False)
         return False
@@ -256,13 +289,29 @@ class ViboardApplication(Gio.Application):
             )
         return self.window
 
+    def restore_floating_window_geometry(self, window):
+        """Restore saved floating size and position on a mapped/rebuilt window."""
+        if window is None or window.panel_mode.is_docked:
+            return False
+        changed = False
+        width = getattr(window, "width", 0)
+        height = getattr(window, "height", 0)
+        if width > 0 and height > 0:
+            window.resize(width, height)
+            changed = True
+        pos_x = getattr(window, "config_pos_x", 0)
+        pos_y = getattr(window, "config_pos_y", 0)
+        position_saved = bool(
+            getattr(window, "position_saved", False) or pos_x or pos_y
+        )
+        if position_saved:
+            window.move(pos_x, pos_y)
+            changed = True
+        return changed
+
     def ensure_window(self):
         window = self.get_or_create_normal_window()
-        if not window.panel_mode.is_docked:
-            if window.width > 0 and window.height > 0:
-                window.resize(window.width, window.height)
-            if window.config_pos_x or window.config_pos_y:
-                window.move(window.config_pos_x, window.config_pos_y)
+        self.restore_floating_window_geometry(window)
         self.show_normal_window()
         return window
 
@@ -272,6 +321,12 @@ class ViboardApplication(Gio.Application):
         window = self.get_or_create_normal_window()
         if window.panel_mode.is_docked:
             window.panel_mode.apply_dock_monitor_policy()
+        else:
+            # Mapping a hidden top-level window again may let the window
+            # manager fall back to stale placement hints (often 0, 0 on
+            # GNOME/XWayland). Re-apply the saved floating geometry on every
+            # show, not only after a rebuild.
+            self.restore_floating_window_geometry(window)
         window.show_all()
         if not window.panel_mode.is_docked:
             window.present()
@@ -308,6 +363,13 @@ class ViboardApplication(Gio.Application):
         keyboard_settings = old.keyboard_settings
         old.settings_io.save_settings()
         old.tray.clear_tray_icon()
+        old_panel_mode = getattr(old, "panel_mode", None)
+        release_dock = getattr(old_panel_mode, "release_dock", None)
+        if release_dock is not None:
+            try:
+                release_dock()
+            except Exception:
+                pass
 
         window = self.build_normal_window(
             backend=backend,
@@ -325,6 +387,7 @@ class ViboardApplication(Gio.Application):
         # backend; the new window must restart it.
         window.panel_mode._active_tracking_started = False
         window.panel_mode.update_active_tracking()
+        self.restore_floating_window_geometry(window)
         if was_visible and not self._screen_locked:
             self.show_normal_window(force=True)
         else:
@@ -441,7 +504,7 @@ class ViboardApplication(Gio.Application):
 
 def main(argv=None):
     desktop = create_desktop_backend()
-    desktop.install_window_rule(force=False)
+    desktop.install_support_script(force=False)
     app = ViboardApplication(desktop=desktop)
     try:
         return app.run(argv or sys.argv)

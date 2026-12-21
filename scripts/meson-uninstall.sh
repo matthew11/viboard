@@ -113,6 +113,9 @@ fi
 # Remove the packaged language layouts (system data directory only).
 remove_dir "$VIBOARD_PYTHON_DIR/languages"
 
+# Remove the bundled GNOME Shell extension sources.
+remove_dir "$VIBOARD_DATA_DIR/gnome-extension"
+
 # Prune empty directories we touched; ignore non-empty dirs.
 rmdir "$VIBOARD_PYTHON_DIR/layouts" 2>/dev/null || true
 rmdir "$VIBOARD_PYTHON_DIR" 2>/dev/null || true

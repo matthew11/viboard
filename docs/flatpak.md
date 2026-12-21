@@ -47,11 +47,16 @@ Flathub, replace it with a pinned Git or archive source.
   PID is normally 2, hence `--own-name=org.freedesktop.StatusNotifierItem-2-1`.
   This should be verified in a real sandbox build; a more robust solution
   would be to register through the unique connection name or libappindicator.
-- **KWin window rule:** Viboard detects Flatpak/Snap sandboxes and does not
-  write the sandbox-private `kwinrulesrc`. On the first launch it shows a
-  dismissible warning strip, and **Settings → System → Window Rules** offers
-  **Export Window Rule…** to save a `.kwinrule` file for import in Plasma's
-  Window Rules settings.
+- **Desktop support in sandboxes:** Viboard detects Flatpak/Snap sandboxes and
+  does not write host desktop integration. On the first launch it shows a
+  dismissible warning strip, and **Settings → System → Desktop support** offers
+  **Export Desktop Support…**. This saves a `.kwinrule` file on KDE for import
+  in Plasma's Window Rules settings or a GNOME Shell extension `.zip` for
+  installation with `gnome-extensions install` on GNOME.
+- **GNOME bridge:** the manifest should allow talking to the optional GNOME
+  Shell extension bridge with `--talk-name=io.github.matthew11.Viboard.Shell`.
+  The extension itself is host-side and is installed/exported outside the
+  Flatpak sandbox.
 - **Scope:** the Flatpak build targets KDE Plasma Wayland, matching Viboard's
   current supported scope.
 

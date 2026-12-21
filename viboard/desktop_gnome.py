@@ -1,34 +1,59 @@
-"""Partial GNOME desktop integration.
+"""GNOME desktop integration.
 
-GNOME support is intentionally limited for now to the pieces previously
-provided by the application: layout detection and XKB configuration through
-GSettings, the GDK/Xwayland fallback on GNOME Wayland and a theme CSS quirk.
-Focus reporting, window rules, lock-screen overlay, docked panel and keyboard
-visibility sync are not implemented yet.
+The GNOME backend provides layout detection and XKB configuration through
+GSettings, the GDK/XWayland fallback on GNOME Wayland, a theme CSS quirk, and
+the D-Bus bridge to the optional Viboard GNOME Shell extension. When the
+extension is active it can provide additional capabilities (focus reporting,
+window management and later docking/visibility integration) and the desktop
+support installer can copy/enable the bundled extension per user.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 import os
 
 from .desktop import (
     DesktopBackend,
     DesktopCallbacks,
     DesktopCapabilities,
+    DesktopSupportStatus,
+    SupportExportInfo,
+    is_sandboxed,
+)
+from .gnome_extension import (
+    EXTENSION_UUID,
+    extension_files_match,
+    get_extension_source_dir,
+    get_extension_version,
+    get_installed_extension_dir,
+    install_extension,
+    read_extension_metadata,
+    write_extension_archive,
 )
 from .session import is_wayland_session
 
 
 class GnomeDesktopBackend(DesktopBackend):
-    """GNOME implementation containing the currently supported subset."""
+    """GNOME implementation with optional GNOME Shell extension support."""
 
     name = "gnome"
-    capabilities = DesktopCapabilities()
+    capabilities = DesktopCapabilities(
+        support_install=True,
+        support_export=True,
+    )
 
     def __init__(self, display_server=None):
         super().__init__(display_server=display_server)
+        if is_sandboxed():
+            self.capabilities = replace(
+                self.capabilities,
+                support_install=False,
+            )
+        self._base_capabilities = self.capabilities
         self._settings = None
         self._settings_signal_id = None
+        self._bridge = None
 
     def prepare_process_environment(self):
         if os.environ.get("GDK_BACKEND"):
@@ -54,7 +79,26 @@ class GnomeDesktopBackend(DesktopBackend):
             self._settings = None
             self._settings_signal_id = None
 
+        try:
+            from .gnome_bridge import GnomeBridge
+
+            self._bridge = GnomeBridge(
+                on_changed=self._on_bridge_changed,
+                on_focus_changed=self._on_bridge_focus_changed,
+            )
+            self._bridge.start()
+        except Exception:
+            self._bridge = None
+        self.capabilities = self._compose_bridge_capabilities()
+
     def shutdown(self):
+        bridge = self._bridge
+        self._bridge = None
+        if bridge is not None:
+            try:
+                bridge.shutdown()
+            except Exception:
+                pass
         if (
             self._settings is not None
             and self._settings_signal_id is not None
@@ -66,6 +110,78 @@ class GnomeDesktopBackend(DesktopBackend):
         self._settings = None
         self._settings_signal_id = None
         super().shutdown()
+
+    def _compose_bridge_capabilities(self):
+        capabilities = self._base_capabilities
+        bridge = self._bridge
+        if bridge is not None and getattr(bridge, "available", False):
+            supported = set(getattr(bridge, "capabilities", ()))
+            capabilities = replace(
+                capabilities,
+                focus_reporting="focus_reporting" in supported,
+                keyboard_visibility_sync=(
+                    "keyboard_visibility_sync" in supported
+                ),
+                docked_panel=(
+                    capabilities.docked_panel
+                    or "panel_docking" in supported
+                ),
+            )
+        else:
+            capabilities = replace(
+                capabilities,
+                focus_reporting=False,
+                keyboard_visibility_sync=False,
+                docked_panel=self._base_capabilities.docked_panel,
+            )
+        return capabilities
+
+    def create_panel_backend(self):
+        bridge = self._bridge
+        if (
+            bridge is not None
+            and getattr(bridge, "available", False)
+            and "panel_docking" in getattr(bridge, "capabilities", ())
+        ):
+            from .panel_gnome import GnomeShellPanelBackend
+
+            return GnomeShellPanelBackend(bridge)
+        return super().create_panel_backend()
+
+    def set_keyboard_visible(self, visible):
+        bridge = self._bridge
+        if bridge is None or not getattr(bridge, "available", False):
+            return
+        try:
+            bridge.set_keyboard_visible(bool(visible))
+        except Exception:
+            pass
+
+    def _on_bridge_changed(self, _bridge):
+        new_capabilities = self._compose_bridge_capabilities()
+        self.capabilities = new_capabilities
+        callbacks = self.callbacks
+        if callbacks is None:
+            return
+        callback = getattr(callbacks, "on_capabilities_changed", None)
+        if callback is not None:
+            callback()
+
+    def _on_bridge_focus_changed(self, active):
+        callbacks = self.callbacks
+        if callbacks is None:
+            return
+        callback = getattr(callbacks, "on_focus_changed", None)
+        if callback is not None:
+            callback(bool(active))
+
+    def refresh_focus_state(self, callback):
+        bridge = self._bridge
+        if bridge is None or not getattr(bridge, "available", False):
+            return
+        active = getattr(bridge, "focus_active", None)
+        if isinstance(active, bool):
+            callback(active)
 
     def supports_layout_signals(self):
         return self._settings_signal_id is not None
@@ -152,3 +268,187 @@ class GnomeDesktopBackend(DesktopBackend):
 
     def theme_css_fixups(self):
         return "background-image: none;"
+
+    # -- Desktop support (GNOME Shell extension) -------------------------
+
+    def _shell_extension_settings(self):
+        from .gtk import Gio
+
+        return Gio.Settings.new("org.gnome.shell")
+
+    def _extension_enabled_state(self):
+        try:
+            settings = self._shell_extension_settings()
+            if settings.get_boolean("disable-user-extensions"):
+                return "user-extensions-disabled"
+            enabled = list(settings.get_strv("enabled-extensions"))
+            disabled = list(settings.get_strv("disabled-extensions"))
+        except Exception:
+            return "unknown"
+        if EXTENSION_UUID in disabled:
+            return "disabled"
+        if EXTENSION_UUID in enabled:
+            return "enabled"
+        return "disabled"
+
+    def _ensure_extension_enabled(self):
+        try:
+            settings = self._shell_extension_settings()
+            enabled = list(settings.get_strv("enabled-extensions"))
+            disabled = list(settings.get_strv("disabled-extensions"))
+        except Exception:
+            return False
+        changed = False
+        if EXTENSION_UUID not in enabled:
+            enabled.append(EXTENSION_UUID)
+            settings.set_strv("enabled-extensions", enabled)
+            changed = True
+        if EXTENSION_UUID in disabled:
+            disabled = [
+                item for item in disabled if item != EXTENSION_UUID
+            ]
+            settings.set_strv("disabled-extensions", disabled)
+            changed = True
+        return changed
+
+    def install_support_script(self, force=False):
+        if not self.capabilities.support_install:
+            return False
+        source = get_extension_source_dir()
+        destination = get_installed_extension_dir()
+        changed_files = install_extension(
+            source, destination, force=force
+        )
+        changed_enabled = self._ensure_extension_enabled()
+        return bool(changed_files or changed_enabled)
+
+    def export_support_script(self, path):
+        if not self.capabilities.support_export:
+            return False
+        return write_extension_archive(
+            get_extension_source_dir(), path
+        )
+
+    def get_support_export_info(self):
+        return SupportExportInfo(
+            dialog_title="Export GNOME Shell Extension",
+            default_filename=(
+                f"{EXTENSION_UUID}.shell-extension.zip"
+            ),
+            filter_name="GNOME Shell extension (*.zip)",
+            pattern="*.zip",
+            help_title="GNOME Shell extension exported",
+            help_text=(
+                "Saved {filename}.\n\n"
+                "Install it from a terminal with:\n\n"
+                "    gnome-extensions install --force {filename}\n\n"
+                "Then enable the Viboard extension in the Extensions app "
+                "and log out and back in to activate it."
+            ),
+            suffix=".zip",
+        )
+
+    def get_sandbox_support_warning(self):
+        return (
+            "GNOME Shell extension is not active",
+            "Viboard is running in a sandbox and cannot install its GNOME "
+            "Shell extension automatically. Export it in Settings → System → "
+            "Desktop support and install it with gnome-extensions install.",
+        )
+
+    def get_support_status(self):
+        source = get_extension_source_dir()
+        destination = get_installed_extension_dir()
+        bundled_metadata = read_extension_metadata(source)
+        if bundled_metadata is None or not (
+            source / "extension.js"
+        ).is_file():
+            return DesktopSupportStatus(
+                "unavailable",
+                "GNOME Shell extension support files are missing",
+                f"Expected the bundled extension in {source}.",
+            )
+        bundled_version = get_extension_version(source) or "?"
+
+        bridge = self._bridge
+        if bridge is not None and getattr(bridge, "connected", False):
+            state = getattr(bridge, "state", None) or {}
+            loaded_version = str(
+                state.get("extensionVersion", "?")
+            )
+            if not getattr(bridge, "available", False):
+                return DesktopSupportStatus(
+                    "incompatible",
+                    f"GNOME Shell extension v{loaded_version} uses an "
+                    "unsupported API",
+                    getattr(bridge, "last_error", "")
+                    or "Update the extension and log out and back in.",
+                )
+            if loaded_version != bundled_version:
+                return DesktopSupportStatus(
+                    "update-required",
+                    f"GNOME Shell extension v{bundled_version} is installed; "
+                    f"v{loaded_version} is running",
+                    "Log out and back in to load the updated extension.",
+                )
+            return DesktopSupportStatus(
+                "active",
+                f"GNOME Shell extension v{bundled_version} is active",
+                "GNOME Shell integration is connected.",
+            )
+
+        installed_metadata = read_extension_metadata(destination)
+        installed_matches = (
+            installed_metadata is not None
+            and extension_files_match(source, destination)
+        )
+        if not self.capabilities.support_install:
+            if installed_matches:
+                return DesktopSupportStatus(
+                    "export-only",
+                    "GNOME Shell extension is installed but not active",
+                    "Enable Viboard in the Extensions app and log out and "
+                    "back in, or export a fresh bundle in Settings → System "
+                    "→ Desktop support.",
+                )
+            return DesktopSupportStatus(
+                "export-only",
+                "GNOME Shell extension is not active",
+                "This sandboxed session cannot install host extensions. "
+                "Export it in Settings → System → Desktop support and "
+                "install it on the host with gnome-extensions install.",
+            )
+        if installed_metadata is None:
+            return DesktopSupportStatus(
+                "not-installed",
+                "GNOME Shell extension is not installed",
+                "Use Install / Repair Desktop Support to install it.",
+            )
+        if not installed_matches:
+            return DesktopSupportStatus(
+                "update-pending",
+                f"GNOME Shell extension v{bundled_version} is ready to "
+                "install",
+                "Use Install / Repair Desktop Support to update the "
+                "installed files.",
+            )
+        enabled_state = self._extension_enabled_state()
+        if enabled_state == "user-extensions-disabled":
+            return DesktopSupportStatus(
+                "disabled",
+                "User extensions are disabled in GNOME",
+                "Enable user extensions in the Extensions app, then log "
+                "out and back in.",
+            )
+        if enabled_state == "disabled":
+            return DesktopSupportStatus(
+                "disabled",
+                "GNOME Shell extension is disabled",
+                "Use Install / Repair Desktop Support or enable Viboard in "
+                "the Extensions app.",
+            )
+        return DesktopSupportStatus(
+            "restart-required",
+            f"GNOME Shell extension v{bundled_version} is installed",
+            "Log out and back in to activate it.",
+        )

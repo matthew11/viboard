@@ -1,0 +1,20 @@
+{
+  "_generated": "Viboard GNOME integration phase 0 diagnostic probe",
+  "uuid": "viboard-probe@matthew11.github.io",
+  "name": "Viboard GNOME Probe",
+  "description": "Diagnostic extension for the Viboard GNOME integration plan (phase 0). It logs focus, window, monitor, session-mode and strut information to a file.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
+  "url": "https://github.com/matthew11/viboard",
+  "version": 1
+}

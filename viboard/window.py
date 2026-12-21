@@ -154,6 +154,11 @@ class VirtualKeyboard(Gtk.Window):
         self.role = role
         self.desktop = desktop_backend or create_desktop_backend()
         self.lockscreen_mode = role == "lockscreen"
+        self.set_role(
+            "viboard-lockscreen"
+            if self.lockscreen_mode
+            else "viboard-keyboard"
+        )
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
         self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
@@ -210,6 +215,8 @@ class VirtualKeyboard(Gtk.Window):
         self.pos_y = 0
         self.config_pos_x = 0
         self.config_pos_y = 0
+        self.position_saved = False
+        self._position_save_id = None
         self.set_position(Gtk.WindowPosition.NONE)
 
         self.keyboard_settings = keyboard_settings or KeyboardSettings()
@@ -398,7 +405,7 @@ class VirtualKeyboard(Gtk.Window):
         grid_overlay.add_overlay(self.dock_resize_preview)
         self.theme.apply_css()
         if self.suggestions_ui.text_prediction_enabled:
-            GLib.idle_add(self.suggestions_ui.update_suggestion_bar_scale)
+            self.suggestions_ui.schedule_suggestion_bar_scale_update()
 
         self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(self.layouts.keyboard_layout)
         self.layouts.sync_hidden_rows_from_state()
@@ -729,19 +736,18 @@ class VirtualKeyboard(Gtk.Window):
         capabilities = self.desktop.capabilities
         return (
             not self.lockscreen_mode
-            and capabilities.window_rule_export
-            and not capabilities.window_rule_install
+            and capabilities.support_export
+            and not capabilities.support_install
             and not self.sandbox_kwin_rule_notice_seen
         )
 
     def show_sandbox_window_rule_warning(self):
         self.sandbox_kwin_rule_notice_seen = True
         self.settings_io.save_settings()
+        message, detail = self.desktop.get_sandbox_support_warning()
         self.sandbox_window_rule_warning.show_warning(
-            "KWin window rule is not installed",
-            "Viboard is running in a sandbox and cannot install its KWin "
-            "window rule automatically. Export it in Settings → System → "
-            "Window Rules and import it in Plasma's Window Rules settings.",
+            message,
+            detail,
             dismissible=True,
         )
         return False
@@ -752,16 +758,37 @@ class VirtualKeyboard(Gtk.Window):
         self.suggestions_ui.schedule_preload()
         return False
 
+    def _save_floating_geometry_soon(self):
+        if self.lockscreen_mode or not self.get_visible():
+            return
+        if self._position_save_id is not None:
+            return
+        self._position_save_id = GLib.timeout_add(
+            400, self._flush_floating_geometry
+        )
+
+    def _flush_floating_geometry(self):
+        self._position_save_id = None
+        if not self.exiting and not self.panel_mode.is_docked:
+            self.settings_io.save_settings()
+        return False
+
     def on_resize(self, widget, event):
         if not self.panel_mode.is_docked:
             self.width, self.height = self.get_size()
-            x, y = self.get_position()
-            if x > 0 and y > 0:
+            # Skip pre-map/hidden configure events: GTK and the window manager
+            # can report (0, 0) before the window is placed or while it is
+            # being hidden, which must not overwrite the saved position.
+            if self.get_visible() and self.get_mapped():
+                x, y = self.get_position()
                 self.pos_x, self.pos_y = x, y
+                self.config_pos_x, self.config_pos_y = x, y
+                self.position_saved = True
+                self._save_floating_geometry_soon()
         if self.input.gesture_controller is not None:
             self.input.gesture_controller.refresh_layout_cache()
         self.grid_ui.update_key_font_scale()
-        self.suggestions_ui.update_suggestion_bar_scale()
+        self.suggestions_ui.schedule_suggestion_bar_scale_update()
         self.grid_ui.schedule_fit_labels()
 
 
@@ -792,6 +819,9 @@ class VirtualKeyboard(Gtk.Window):
 
 
     def on_destroy(self, widget):
+        if self._position_save_id is not None:
+            GLib.source_remove(self._position_save_id)
+            self._position_save_id = None
         if self.panel_mode._keep_above_timer_id is not None:
             GLib.source_remove(self.panel_mode._keep_above_timer_id)
             self.panel_mode._keep_above_timer_id = None

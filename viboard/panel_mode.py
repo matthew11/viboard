@@ -509,6 +509,28 @@ class PanelModeController(ControllerBase):
             self.host.settings_io.save_settings()
         return True
 
+    def release_dock(self):
+        """Detach the panel before rebuilding or leaving docked mode."""
+        was_docked = bool(self.is_docked)
+        self._cancel_pending_dock_commit()
+        self.cancel_dock_resize()
+        self.destroy_resize_guide()
+        self.update_active_tracking(False)
+        self._active_tracking_started = False
+        self._initial_dock_geometry_pending = False
+        if was_docked and self.panel_backend is not None:
+            close = getattr(self.panel_backend, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:
+                    pass
+        self.is_docked = False
+        self.dock_edge = None
+        self.current_monitor = None
+        self.current_output_name = None
+        return was_docked
+
     def apply_placement_changes(self, snapshot):
         """Apply placement changes after the settings dialog closed."""
         if snapshot is None:

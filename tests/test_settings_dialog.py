@@ -623,6 +623,34 @@ def test_settings_appearance_font_controls_edit_modes_independently(keyboard):
     pump()
 
 
+def test_settings_support_status_shows_backend_state(keyboard):
+    from viboard.desktop import (
+        DesktopCapabilities,
+        DesktopSupportStatus,
+    )
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        support_install=True, support_export=True
+    )
+    keyboard.desktop.get_support_status = lambda: DesktopSupportStatus(
+        "active",
+        "GNOME Shell extension v1 is active",
+        "GNOME Shell integration is connected.",
+    )
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    button = keyboard.settings_ui.support_button
+    assert button.get_label() == "Install / Repair Desktop Support"
+    assert button.get_sensitive() is True
+    status_label = keyboard.settings_ui.support_status_label
+    assert "GNOME Shell extension v1 is active" in status_label.get_text()
+    assert "connected" in status_label.get_text()
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_sandbox_window_rule_button_exports_rule(
     keyboard, monkeypatch, tmp_path
 ):
@@ -630,31 +658,31 @@ def test_sandbox_window_rule_button_exports_rule(
     from viboard.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
-        window_rule_export=True
+        support_export=True
     )
     exported = []
     monkeypatch.setattr(
         keyboard.desktop,
-        "export_window_rule",
+        "export_support_script",
         lambda path: exported.append(path) or desktop_kde.export_kwin_rule(path),
     )
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    button = keyboard.settings_ui.window_rule_button
-    assert button.get_label() == "Export Window Rule…"
+    button = keyboard.settings_ui.support_button
+    assert button.get_label() == "Export Desktop Support…"
     assert button.get_sensitive() is True
 
     target = tmp_path / "viboard.kwinrule"
     opened_help = []
     monkeypatch.setattr(
         keyboard.settings_ui,
-        "choose_window_rule_export_path",
+        "choose_support_export_path",
         lambda: str(target),
     )
     monkeypatch.setattr(
         keyboard.settings_ui,
-        "show_window_rule_export_help",
+        "show_support_export_help",
         lambda path: opened_help.append(path),
     )
 
@@ -855,11 +883,12 @@ def test_settings_disabled_controls_explain_unavailability(keyboard):
     assert "does not support the lock-screen overlay" in tooltip
     assert "KDE Plasma Wayland" in tooltip
 
-    window_rule_button = settings_ui.window_rule_button
-    assert window_rule_button.get_sensitive() is False
-    tooltip = window_rule_button.get_tooltip_text()
-    assert "Window rule actions are unavailable" in tooltip
+    support_button = settings_ui.support_button
+    assert support_button.get_sensitive() is False
+    tooltip = support_button.get_tooltip_text()
+    assert "Desktop support actions are unavailable" in tooltip
     assert "KDE Plasma" in tooltip
+    assert "GNOME Shell extension" in tooltip
 
     placement = settings_ui.settings_window_mode_combo
     tooltip = placement.get_tooltip_text()

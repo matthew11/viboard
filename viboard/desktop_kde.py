@@ -18,6 +18,8 @@ from .desktop import (
     DesktopBackend,
     DesktopCallbacks,
     DesktopCapabilities,
+    DesktopSupportStatus,
+    SupportExportInfo,
     is_sandboxed,
 )
 from .gtk import Gio, GLib
@@ -604,8 +606,8 @@ class KdeDesktopBackend(DesktopBackend):
     name = "kde"
     capabilities = DesktopCapabilities(
         focus_reporting=True,
-        window_rule_install=True,
-        window_rule_export=True,
+        support_install=True,
+        support_export=True,
         lockscreen_overlay=True,
         docked_panel=True,
         keyboard_visibility_sync=True,
@@ -625,7 +627,7 @@ class KdeDesktopBackend(DesktopBackend):
         if is_sandboxed():
             self.capabilities = replace(
                 self.capabilities,
-                window_rule_install=False,
+                support_install=False,
             )
         if self.display_server.name != "wayland":
             self.capabilities = replace(
@@ -987,15 +989,63 @@ class KdeDesktopBackend(DesktopBackend):
         self._lockscreen_overlay.attach(window)
         return True
 
-    def install_window_rule(self, force=False):
-        if not self.capabilities.window_rule_install:
+    def install_support_script(self, force=False):
+        if not self.capabilities.support_install:
             return False
         return install_kwin_rule(force=force)
 
-    def export_window_rule(self, path):
-        if not self.capabilities.window_rule_export:
+    def export_support_script(self, path):
+        if not self.capabilities.support_export:
             return False
         return export_kwin_rule(path)
+
+    def get_support_status(self):
+        if self.capabilities.support_install:
+            if kwin_rule_installed():
+                return DesktopSupportStatus(
+                    "active",
+                    "KWin window rule is installed",
+                    "Viboard keeps itself above other windows and out of "
+                    "the task bar.",
+                )
+            return DesktopSupportStatus(
+                "not-installed",
+                "KWin window rule is not installed",
+                "Use Install / Repair Desktop Support to create it.",
+            )
+        if self.capabilities.support_export:
+            return DesktopSupportStatus(
+                "export-only",
+                "KWin window rule must be imported manually",
+                "Export it in Settings → System → Desktop support and "
+                "import it in Plasma's Window Rules settings.",
+            )
+        return None
+
+    def get_support_export_info(self):
+        return SupportExportInfo(
+            dialog_title="Export KWin Window Rule",
+            default_filename="viboard.kwinrule",
+            filter_name="KWin Rules (*.kwinrule)",
+            pattern="*.kwinrule",
+            help_title="KWin window rule exported",
+            help_text=(
+                "Saved {filename}.\n\n"
+                "Open System Settings → Window Management → Window Rules "
+                "(or run kcmshell6 kcm_kwinrules), click Import, select the "
+                "saved .kwinrule file, and apply the rule."
+            ),
+            suffix=".kwinrule",
+        )
+
+    def get_sandbox_support_warning(self):
+        return (
+            "KWin window rule is not installed",
+            "Viboard is running in a sandbox and cannot install its KWin "
+            "window rule automatically. Export it in Settings → System → "
+            "Desktop support and import it in Plasma's Window Rules "
+            "settings.",
+        )
 
     def detect_layout(self):
         layout = None

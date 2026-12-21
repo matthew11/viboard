@@ -2,6 +2,10 @@
 
 This page collects development-related notes. See also [GESTURE_TYPING.md](../GESTURE_TYPING.md) and the [script documentation](../scripts/README.md).
 
+## Development process
+
+Development is primarily carried out by large language models (LLMs). Testing is done jointly by the LLM and human contributors: automated tests are written and run with LLM assistance, while human contributors provide review and real-world verification. Human review and testing remain essential parts of the workflow.
+
 ## What's new since the vboard fork
 
 Viboard started as a fork of vboard and has since grown its own feature set and architecture. The larger additions include:
