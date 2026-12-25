@@ -1,4 +1,4 @@
-project('viboard', version: '0.1.0')
+project('viboard', version: '0.2.0')
 
 viboard_data_dir = join_paths(get_option('datadir'), 'viboard')
 viboard_python_dir = join_paths(viboard_data_dir, 'viboard')

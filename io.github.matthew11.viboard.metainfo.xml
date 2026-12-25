@@ -77,6 +77,11 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.0" date="2026-12-25">
+      <description>
+        <p>Gnome support</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-03">
       <description>
         <p>Initial independent Viboard release.</p>

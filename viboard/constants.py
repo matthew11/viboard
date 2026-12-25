@@ -11,7 +11,7 @@ APP_TRAY_ICON_NAME = f"{BASE_APP_ID}-symbolic"
 APP_TRAY_ICON_FILE = f"{APP_TRAY_ICON_NAME}.svg"
 APP_HOMEPAGE_URL = "https://github.com/matthew11/viboard"
 APP_ISSUE_TRACKER_URL = "https://github.com/matthew11/viboard/issues"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 MENU_ICON_SHOW = "window-restore-symbolic"
 MENU_ICON_HIDE = "window-minimize-symbolic"

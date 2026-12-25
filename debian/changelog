@@ -1,3 +1,9 @@
+viboard (0.2.0-1) unstable; urgency=medium
+
+  * Gnome support
+
+ -- Viboard contributors <matthew11@users.noreply.github.com>  Fri, 25 Dec 2026 22:33:13 +0100
+
 viboard (0.1.0-1) unstable; urgency=medium
 
   * Initial Viboard release: independent fork of vboard with a new identity

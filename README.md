@@ -205,7 +205,7 @@ On X11, window opacity requires a running compositing manager (for example `pico
 Prebuilt `.deb` packages are attached to the GitHub releases. Download the `viboard_<version>-1_all.deb` asset matching the release and install it with `apt`:
 
 ```bash
-sudo apt install ./viboard_0.1.0-1_all.deb
+sudo apt install ./viboard_0.2.0-1_all.deb
 ```
 
 The package pulls in the required runtime dependencies, ships the udev rule in `/usr/lib/udev/rules.d/70-viboard-uinput.rules` and the module autoload configuration in `/usr/lib/modules-load.d/viboard-uinput.conf`, and activates them from its post-install script. When using the package, you can skip the source installation steps below, including the manual uinput setup.
@@ -216,7 +216,7 @@ To build the package locally inside a disposable container instead of installing
 
 ```bash
 bash scripts/build-deb-container.sh
-sudo apt install ./build-deb/viboard_0.1.0-1_all.deb
+sudo apt install ./build-deb/viboard_0.2.0-1_all.deb
 ```
 
 See [docs/development.md](docs/development.md#building-the-debian-package-in-a-container) for details and options.
