@@ -162,6 +162,7 @@ class VirtualKeyboard(Gtk.Window):
         )
         self.on_lockscreen_close_callback = on_lockscreen_close
         self.exiting = False
+        self.theme_warning = None
         self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
         self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.json")
 
@@ -321,7 +322,7 @@ class VirtualKeyboard(Gtk.Window):
         content.pack_start(self.generated_layout_warning, False, False, 0)
         self.sandbox_window_rule_warning = WarningBanner()
         content.pack_start(self.sandbox_window_rule_warning, False, False, 0)
-        if getattr(self, "theme_warning", None):
+        if self.theme_warning:
             GLib.idle_add(self.show_theme_warning)
         if self.should_show_sandbox_window_rule_warning():
             GLib.idle_add(self.show_sandbox_window_rule_warning)
@@ -644,14 +645,10 @@ class VirtualKeyboard(Gtk.Window):
             return
         self.gnome_indicator_enabled = enabled
         self.settings_io.save_settings()
-        setter = getattr(
-            self.desktop, "set_shell_indicator_visible", None
-        )
-        if setter is not None:
-            try:
-                setter(enabled)
-            except Exception:
-                pass
+        try:
+            self.desktop.set_shell_indicator_visible(enabled)
+        except Exception:
+            pass
         if sync_controls:
             self.settings_ui.sync_display_controls()
 
@@ -743,7 +740,7 @@ class VirtualKeyboard(Gtk.Window):
 
 
     def show_theme_warning(self):
-        message = getattr(self, "theme_warning", None)
+        message = self.theme_warning
         if not message:
             return False
         self.theme_warning = None

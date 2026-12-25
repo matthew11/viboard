@@ -97,17 +97,18 @@ class GnomeShellPanelBackend(PanelBackend):
         self._monitor = None
         self._active_callback = None
         self._active_listening = False
+        self._monitors_listening = False
         self._guides = []
 
     @property
     def available(self):
         bridge = self.bridge
-        if bridge is None or not getattr(bridge, "available", False):
+        if bridge is None or not bridge.available:
             self.reason = (
                 "the Viboard GNOME Shell extension is not active"
             )
             return False
-        if "panel_docking" not in getattr(bridge, "capabilities", ()):
+        if "panel_docking" not in bridge.capabilities:
             self.reason = (
                 "the installed GNOME Shell extension does not support "
                 "docking; update the extension and log out and back in"
@@ -215,8 +216,6 @@ class GnomeShellPanelBackend(PanelBackend):
             self.bridge.add_active_monitor_listener(
                 self._on_active_monitor_changed
             )
-            self.bridge.add_monitors_changed_listener(
-                self._on_monitors_changed)
             self._active_listening = True
         connector = self.query_active_output()
         if connector and callback is not None:
@@ -231,14 +230,30 @@ class GnomeShellPanelBackend(PanelBackend):
                 self.bridge.remove_active_monitor_listener(
                     self._on_active_monitor_changed
                 )
-                self.bridge.remove_monitors_changed_listener(
-                    self._on_monitors_changed
-                )
             except Exception:
                 pass
         self._active_listening = False
         self._active_callback = None
         return True
+
+    def _start_monitor_tracking(self):
+        if self._monitors_listening or self.bridge is None:
+            return
+        self.bridge.add_monitors_changed_listener(
+            self._on_monitors_changed
+        )
+        self._monitors_listening = True
+
+    def _stop_monitor_tracking(self):
+        if not self._monitors_listening or self.bridge is None:
+            return
+        try:
+            self.bridge.remove_monitors_changed_listener(
+                self._on_monitors_changed
+            )
+        except Exception:
+            pass
+        self._monitors_listening = False
 
     def _on_active_monitor_changed(self, connector):
         callback = self._active_callback
@@ -250,6 +265,18 @@ class GnomeShellPanelBackend(PanelBackend):
 
     def _on_monitors_changed(self):
         self._monitors_loaded = False
+        window = self._window
+        try:
+            panel_mode = window.panel_mode if window is not None else None
+        except AttributeError:
+            panel_mode = None
+        if (
+            panel_mode is not None
+            and panel_mode.panel_backend is self
+            and panel_mode.is_docked
+        ):
+            panel_mode.on_monitors_changed()
+            return
         self._load_monitors(refresh=True)
 
     def attach(self, window, edge, height, monitor=None):
@@ -268,35 +295,7 @@ class GnomeShellPanelBackend(PanelBackend):
         if monitor is None:
             self.reason = "no monitor is available for docking"
             return False
-        connector = getattr(monitor, "connector", "")
-        set_decorated = getattr(window, "set_decorated", None)
-        if set_decorated is not None:
-            try:
-                set_decorated(False)
-            except Exception:
-                pass
-        set_type_hint = getattr(window, "set_type_hint", None)
-        if set_type_hint is not None:
-            try:
-                set_type_hint(Gdk.WindowTypeHint.DOCK)
-            except Exception:
-                pass
-        for method_name in (
-            "set_keep_above",
-            "set_skip_taskbar_hint",
-            "set_skip_pager_hint",
-            "stick",
-        ):
-            method = getattr(window, method_name, None)
-            if method is not None:
-                try:
-                    method(True) if method_name != "stick" else method()
-                except Exception:
-                    pass
-        self._window = window
-        self._edge = edge
-        self._height = height
-        self._monitor = monitor
+        connector = monitor.connector
         try:
             ok = self.bridge.set_docked(edge, height, connector)
         except Exception:
@@ -306,14 +305,27 @@ class GnomeShellPanelBackend(PanelBackend):
                 "could not configure the docked panel in the GNOME Shell "
                 "extension"
             )
-            self._window = None
             return False
+        self._window = window
+        self._edge = edge
+        self._height = height
+        self._monitor = monitor
+        try:
+            window.set_decorated(False)
+            window.set_type_hint(Gdk.WindowTypeHint.DOCK)
+            window.set_keep_above(True)
+            window.set_skip_taskbar_hint(True)
+            window.set_skip_pager_hint(True)
+            window.stick()
+        except Exception:
+            pass
+        self._start_monitor_tracking()
         return True
 
     def set_monitor(self, window, monitor):
         if window is not self._window or monitor is None:
             return False
-        connector = getattr(monitor, "connector", "")
+        connector = monitor.connector
         try:
             ok = self.bridge.set_docked(
                 self._edge, self._height, connector
@@ -331,7 +343,7 @@ class GnomeShellPanelBackend(PanelBackend):
             value = max(1, int(round(float(height))))
         except (TypeError, ValueError):
             return False
-        connector = getattr(self._monitor, "connector", "")
+        connector = self._monitor.connector
         try:
             ok = self.bridge.set_docked(self._edge, value, connector)
         except Exception:
@@ -362,10 +374,10 @@ class GnomeShellPanelBackend(PanelBackend):
         except (TypeError, ValueError):
             return False
         target_height = int(round(float(self._height) + delta))
-        workarea = getattr(monitor, "workarea", None)
-        if workarea is not None and getattr(workarea, "height", 0) > 0:
+        workarea = monitor.workarea
+        if workarea is not None and workarea.height > 0:
             target_height = max(1, min(target_height, workarea.height))
-        connector = getattr(monitor, "connector", "")
+        connector = monitor.connector
         edge = guide.edge or self._edge
         try:
             ok = self.bridge.show_resize_guide(
@@ -395,12 +407,11 @@ class GnomeShellPanelBackend(PanelBackend):
 
     def close(self):
         self.stop_active_tracking()
+        self._stop_monitor_tracking()
         for guide in list(self._guides):
             self.hide_resize_guide(guide)
         self._guides = []
-        if self.bridge is not None and getattr(
-            self.bridge, "available", False
-        ):
+        if self.bridge is not None and self.bridge.available:
             try:
                 self.bridge.clear_docked()
             except Exception:

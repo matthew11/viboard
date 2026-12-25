@@ -282,6 +282,47 @@ def test_bridge_handles_invalid_state_json():
     assert bridge.last_error
 
 
+def test_bridge_shutdown_closes_owned_connection(monkeypatch):
+    from viboard import gnome_bridge as bridge_module
+
+    closed = []
+    connection = FakeConnection(state_json())
+    connection.close_sync = lambda cancellable: closed.append(cancellable)
+    monkeypatch.setattr(
+        bridge_module.Gio, "bus_get_sync", lambda *args: connection
+    )
+    bridge = GnomeBridge()
+
+    assert bridge.start() is True
+    bridge.shutdown()
+
+    assert closed == [None]
+    assert bridge._connection is None
+
+
+def test_bridge_refresh_sync_invalidates_pending_async_refresh():
+    connection = FakeConnection(state_json(extensionVersion=1))
+    bridge = GnomeBridge(connection=connection)
+    bridge.start()
+
+    connection.reply_text = None
+    assert bridge.refresh() is True
+    old_generation = bridge._generation
+    old_cancellable = bridge._cancellable
+    assert old_cancellable is not None
+
+    connection.reply_text = state_json(extensionVersion=7)
+    assert bridge.refresh_sync() is True
+
+    assert old_cancellable.is_cancelled() is True
+    assert bridge.extension_version == "7"
+
+    # A late reply from the cancelled refresh must be ignored.
+    connection.reply_text = state_json(extensionVersion=2)
+    bridge._on_get_state(connection, FakeResult(connection.reply_text), old_generation)
+    assert bridge.extension_version == "7"
+
+
 def test_bridge_shutdown_unsubscribes_and_clears_state():
     connection = FakeConnection(state_json())
     bridge = GnomeBridge(connection=connection)

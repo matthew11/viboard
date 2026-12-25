@@ -109,70 +109,53 @@ class GnomeBridge:
         except GLib.Error as exc:
             self.last_error = exc.message
             self._name_subscription_id = None
+            self._close_owned_connection()
             return False
-        try:
-            self._focus_subscription_id = (
-                self._connection.signal_subscribe(
-                    BUS_NAME,
-                    INTERFACE,
-                    "FocusChanged",
-                    OBJECT_PATH,
-                    None,
-                    Gio.DBusSignalFlags.NONE,
-                    self._on_focus_changed_signal,
-                    None,
-                )
-            )
-        except GLib.Error:
-            self._focus_subscription_id = None
-        try:
-            self._monitors_subscription_id = (
-                self._connection.signal_subscribe(
-                    BUS_NAME,
-                    INTERFACE,
-                    "MonitorsChanged",
-                    OBJECT_PATH,
-                    None,
-                    Gio.DBusSignalFlags.NONE,
-                    self._on_monitors_changed_signal,
-                    None,
-                )
-            )
-        except GLib.Error:
-            self._monitors_subscription_id = None
-        try:
-            self._active_monitor_subscription_id = (
-                self._connection.signal_subscribe(
-                    BUS_NAME,
-                    INTERFACE,
-                    "ActiveMonitorChanged",
-                    OBJECT_PATH,
-                    None,
-                    Gio.DBusSignalFlags.NONE,
-                    self._on_active_monitor_changed_signal,
-                    None,
-                )
-            )
-        except GLib.Error:
-            self._active_monitor_subscription_id = None
-        try:
-            self._screen_keyboard_subscription_id = (
-                self._connection.signal_subscribe(
-                    BUS_NAME,
-                    INTERFACE,
-                    "ScreenKeyboardChanged",
-                    OBJECT_PATH,
-                    None,
-                    Gio.DBusSignalFlags.NONE,
-                    self._on_screen_keyboard_changed_signal,
-                    None,
-                )
-            )
-        except GLib.Error:
-            self._screen_keyboard_subscription_id = None
+        self._focus_subscription_id = self._subscribe_optional(
+            BUS_NAME, "FocusChanged", self._on_focus_changed_signal
+        )
+        self._monitors_subscription_id = self._subscribe_optional(
+            BUS_NAME, "MonitorsChanged", self._on_monitors_changed_signal
+        )
+        self._active_monitor_subscription_id = self._subscribe_optional(
+            BUS_NAME,
+            "ActiveMonitorChanged",
+            self._on_active_monitor_changed_signal,
+        )
+        self._screen_keyboard_subscription_id = self._subscribe_optional(
+            BUS_NAME,
+            "ScreenKeyboardChanged",
+            self._on_screen_keyboard_changed_signal,
+        )
         self._running = True
         self.refresh_sync()
         return True
+
+    def _subscribe_optional(self, sender, member, callback):
+        try:
+            return self._connection.signal_subscribe(
+                sender,
+                INTERFACE,
+                member,
+                OBJECT_PATH,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                callback,
+                None,
+            )
+        except GLib.Error:
+            return None
+
+    def _close_owned_connection(self):
+        if not self._owns_connection:
+            return
+        connection = self._connection
+        self._connection = None
+        if connection is not None:
+            try:
+                connection.close_sync(None)
+            except (GLib.Error, AttributeError, TypeError):
+                pass
 
     def shutdown(self):
         """Stop watching the extension and cancel pending calls."""
@@ -203,8 +186,7 @@ class GnomeBridge:
         self._screen_keyboard_subscription_id = None
         self._active_monitor_listeners = []
         self._monitors_changed_listeners = []
-        if self._owns_connection:
-            self._connection = None
+        self._close_owned_connection()
         self.state = None
         self.connected = False
         self.available = False
@@ -249,6 +231,10 @@ class GnomeBridge:
         connection = self._connection
         if not self._running or connection is None:
             return False
+        self._generation += 1
+        if self._cancellable is not None:
+            self._cancellable.cancel()
+            self._cancellable = None
         try:
             reply = connection.call_sync(
                 BUS_NAME,

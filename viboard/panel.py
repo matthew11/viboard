@@ -145,6 +145,8 @@ class PanelBackend:
 
     name = "none"
     available = False
+    reason = None
+    manages_window_geometry = False
 
     def attach(self, window, edge, height, monitor=None):
         return False

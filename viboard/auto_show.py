@@ -39,15 +39,15 @@ class AutoShowController:
         self.cancel_hide()
 
     def _focus_reporting_enabled(self):
-        desktop = getattr(self.app, "desktop", None)
+        desktop = self.app.desktop
         return bool(
             desktop is not None
             and desktop.capabilities.focus_reporting
         )
 
     def _enabled(self):
-        window = getattr(self.app, "window", None)
-        return bool(getattr(window, "auto_visibility_enabled", True))
+        window = self.app.window
+        return bool(window is None or window.auto_visibility_enabled)
 
     def set_enabled(self, enabled):
         """Apply the automatic-visibility kill switch immediately."""
@@ -55,7 +55,7 @@ class AutoShowController:
             self.cancel()
             self._stop_popup_watch()
             return
-        window = getattr(self.app, "window", None)
+        window = self.app.window
         if window is not None and window.get_visible():
             self.set_window_visible(True)
 
@@ -148,7 +148,7 @@ class AutoShowController:
             return
 
         if active:
-            if not getattr(window, "auto_show_on_focus", False):
+            if not window.auto_show_on_focus:
                 self.cancel_show()
                 return
             self.cancel_hide()
@@ -171,7 +171,7 @@ class AutoShowController:
             self._schedule_hide()
 
     def _should_hide(self, window):
-        return bool(getattr(window, "auto_hide_enabled", True))
+        return bool(window.auto_hide_enabled)
 
     def _schedule_show(self):
         self.cancel_show()
@@ -188,7 +188,7 @@ class AutoShowController:
             not self._enabled()
             or window is None
             or self.app.screen_locked
-            or not getattr(window, "auto_show_on_focus", False)
+            or not window.auto_show_on_focus
             or window.get_visible()
         ):
             return GLib.SOURCE_REMOVE
@@ -215,15 +215,9 @@ class AutoShowController:
             self._popup_open = True
             self._schedule_hide()
             return GLib.SOURCE_REMOVE
-        if self._in_own_activity_settle():
-            # The window is moving/resizing: keep it visible and re-check
-            # after the activity settle interval.
-            self._schedule_hide()
-            return GLib.SOURCE_REMOVE
-        if self._in_ui_settle():
-            # The KWin deactivation caused by the popup can arrive slightly
-            # after the popup has already closed. Keep the keyboard visible
-            # until the focus state has settled.
+        if self._in_own_activity_settle() or self._in_ui_settle():
+            # The window is moving/resizing or a popup just closed: keep the
+            # keyboard visible and re-check after the settle interval.
             self._schedule_hide()
             return GLib.SOURCE_REMOVE
         self._applying = True

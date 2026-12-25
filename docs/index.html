@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Viboard — customizable virtual keyboard for Linux desktops</title>
-  <meta name="description" content="Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, partial KDE Plasma X11/GNOME/X11 support, modifier keys, gestures, word suggestions and XKB layouts.">
+  <meta name="description" content="Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, GNOME Wayland integration through a bundled Shell extension, and partial X11 support. Modifier keys, gestures, word suggestions and XKB layouts included.">
   <meta name="theme-color" content="#0b1219">
   <meta property="og:title" content="Viboard — customizable virtual keyboard for Linux desktops">
-  <meta property="og:description" content="A lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration and partial X11/GNOME support.">
+  <meta property="og:description" content="A lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, GNOME Wayland integration through a bundled extension, and partial X11 support.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://matthew11.github.io/viboard/assets/viboard-main-onboard.png">
   <link rel="icon" href="assets/viboard.svg" type="image/svg+xml">
@@ -38,8 +38,9 @@
           <p class="lead">
             Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux.
             It brings real modifier keys, desktop-aware docking, word suggestions,
-            gesture typing and system XKB layouts to KDE Plasma Wayland, with
-            partial X11 and GNOME integration — without getting in your way.
+            gesture typing and system XKB layouts to KDE Plasma Wayland and GNOME
+            Wayland (through a bundled Shell extension), with partial X11 support —
+            without getting in your way.
           </p>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/matthew11/viboard/releases">
@@ -98,7 +99,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
             </div>
             <h3>Focus-aware visibility</h3>
-            <p>On KDE Plasma, show automatically when a text field gets focus and hide again when focus leaves. On Plasma Wayland, Viboard can also appear above the active session's lock screen.</p>
+            <p>On KDE Plasma and GNOME Wayland (with the bundled extension), show automatically when a text field gets focus and hide again when focus leaves. On Plasma Wayland, Viboard can also appear above the active session's lock screen.</p>
           </article>
 
           <article class="feature-card">
@@ -170,14 +171,14 @@
             <p>Core keyboard, layout detection, docked panel, lock-screen overlay, focus-driven show/hide, KWin window rules and the <code>zwp_input_panel_v1</code> overlay.</p>
           </div>
           <div class="status-item">
-            <span class="status-pill status-partial">Partial</span>
-            <h3>KDE Plasma X11 / GNOME / X11 desktops</h3>
-            <p>Automatic XKB layout detection, XKB configuration and EWMH docked panel are available on X11 sessions. Focus reporting, lock-screen overlay and desktop-specific window rules are not yet available there.</p>
+            <span class="status-pill status-core">Supported with extension</span>
+            <h3>GNOME Wayland</h3>
+            <p>Focus-driven show/hide, window-list cleanup, saved floating geometry, docked panel with workarea struts and resize guide, Overview/app-grid input, a Quick Settings indicator and built-in OSK visibility sync via the bundled <strong>Viboard GNOME Shell Integration</strong> extension. Lock-screen overlay and built-in OSK replacement are deferred; docked mode uses standard GNOME workarea semantics.</p>
           </div>
           <div class="status-item">
-            <span class="status-pill status-core">Partial / Wayland</span>
-            <h3>Generic Wayland sessions</h3>
-            <p>Core keyboard and optional tray icon work through the generic backend; automatic layout detection is desktop-specific. On X11, generic sessions also get XKB import and EWMH docking. Viboard is an early <code>0.x</code> project, starting at <code>0.1.0</code>.</p>
+            <span class="status-pill status-partial">Partial</span>
+            <h3>KDE Plasma X11 / GNOME X11 / Generic sessions</h3>
+            <p>Core keyboard, automatic layout detection, XKB configuration and EWMH docking work on X11, with window-manager-dependent workarea hints. GNOME X11 keeps EWMH docking; focus reporting, lock-screen overlay and desktop-specific window rules are not available on generic X11. Generic Wayland sessions get the core keyboard and optional tray icon, with desktop-specific detection and docking unavailable.</p>
           </div>
         </div>
       </div>

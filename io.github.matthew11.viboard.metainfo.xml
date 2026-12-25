@@ -15,8 +15,9 @@
   <description>
     <p>
       Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux,
-      with full KDE Plasma Wayland integration and partial KDE Plasma X11,
-      GNOME and generic X11 support.
+      with full KDE Plasma Wayland integration, GNOME Wayland integration through
+      a bundled GNOME Shell extension, and partial KDE Plasma X11, GNOME X11 and
+      generic X11 support.
     </p>
     <p>Features include:</p>
     <ul>
@@ -24,8 +25,9 @@
       <li>Configurable header bar with layout, repeat, automatic visibility and opacity controls</li>
       <li>Word suggestions and gesture typing with Hunspell dictionaries</li>
       <li>Automatic XKB layout import and per-language layout packages</li>
-      <li>Docked panel mode on KDE Plasma Wayland and X11 sessions</li>
-      <li>Lock-screen overlay and focus-driven show/hide on KDE Plasma Wayland</li>
+      <li>Docked panel mode on KDE Plasma Wayland, GNOME Wayland (with extension) and X11 sessions</li>
+      <li>Focus-driven show/hide on KDE Plasma Wayland and GNOME Wayland, with a lock-screen overlay on KDE Plasma</li>
+      <li>GNOME Quick Settings indicator, Overview/app-grid support and built-in OSK visibility sync</li>
       <li>Modifier gestures, character alternatives and configurable key repeat</li>
     </ul>
   </description>
@@ -48,6 +50,7 @@
     <keyword>Wayland</keyword>
     <keyword>X11</keyword>
     <keyword>KDE Plasma</keyword>
+    <keyword>GNOME</keyword>
   </keywords>
 
   <url type="homepage">https://github.com/matthew11/viboard</url>

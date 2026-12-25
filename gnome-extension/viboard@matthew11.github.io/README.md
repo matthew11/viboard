@@ -11,6 +11,9 @@ directory:
 ~/.local/share/gnome-shell/extensions/viboard@matthew11.github.io/
 ```
 
+The first installation or an extension update needs one logout/login on GNOME
+Wayland so the Shell loads the new files.
+
 The extension exposes a versioned session-bus service:
 
 - bus name: `io.github.matthew11.Viboard.Shell`
@@ -55,7 +58,9 @@ Phase 4 docked panels are implemented in the extension:
 - `SetDocked` positions the keyboard window on the top or bottom edge of the
   requested monitor connector; the window uses the `DOCK` type hint and the
   extension calls `move_resize_frame`, so CSD shadow offsets cannot shift it
-  away from the edge.
+  away from the edge. When the app owns a backend that manages geometry, it
+  avoids sending a competing client-side height-only resize before
+  `SetDocked`, so shrinking stays anchored to the selected edge.
 - a `St.Widget` chrome actor added with `affectsStruts: true` reserves the
   panel area from the monitor's work area. The strut is released when
   `SetKeyboardVisible(false)` hides the keyboard and restored on the next
@@ -69,9 +74,10 @@ Phase 4 docked panels are implemented in the extension:
 - `ShowResizeGuide` / `HideResizeGuide` drive a thin Shell-owned `St.DrawingArea`
   overlay at the projected panel edge while dragging the resize handle.
 
-Phase 5 (extension `version: 10`, partial) keeps the keyboard reachable and
-clickable above the GNOME Overview / application grid, adds the optional
-Quick Settings indicator and syncs with GNOME's built-in screen keyboard:
+Phase 5 (extension `version: 10`; built-in OSK replacement deferred) keeps the
+keyboard reachable and clickable above the GNOME Overview / application grid,
+adds the optional Quick Settings indicator and syncs with GNOME's built-in
+screen keyboard:
 
 - `Main.overview` `showing` / `shown` temporarily reparent the keyboard window
   actor from `global.window_group` to `Main.layoutManager.uiGroup` directly
@@ -113,17 +119,43 @@ Quick Settings indicator and syncs with GNOME's built-in screen keyboard:
 The extension targets GNOME Shell 45–50 and currently declares only the
 `user` session mode.
 
-## Known limitation: workarea-derived docks/panels
+## Known limitations
 
-Docked Viboard reserves its edge through a Shell workarea strut. Other Shell
-ui that sizes itself from `Main.layoutManager.getWorkAreaForMonitor()` reacts
-to that reduced workarea. In particular, Ubuntu Dock / Dash to Dock configured
-on the left or right edge with `extend-height` (extend to screen edges) enabled
-sets its height to the workarea height, so it shrinks or shifts while Viboard is
-docked. This is expected GNOME workarea semantics; the Viboard extension
-intentionally does not patch private geometry of other extensions. Floating
-Viboard mode (or hiding the keyboard) releases the strut and restores the
-workarea.
+- **Lock-screen overlay:** not implemented. The extension declares only the
+  `user` session mode and intentionally stays out of `unlock-dialog` mode, so
+  GNOME's built-in lock-screen keyboard remains the fallback.
+- **Built-in screen-keyboard replacement:** explicitly replacing GNOME's
+  built-in keyboard (changing its GSettings and restoring it when disabled)
+  is deferred until lock-screen behavior is safely solved. Only visibility sync
+  is implemented: Viboard hides and pauses automatic show while the built-in
+  keyboard is visible.
+- **Graphics backend:** Viboard on GNOME Wayland starts through XWayland
+  (`GDK_BACKEND=x11`, unless already set) for reliable floating placement and
+  the window hints used by the extension. The extension's focus, window
+  management, Overview and docking features have been verified with XWayland
+  windows; key injection via `uinput` is independent of the GDK backend.
+  Native Wayland window placement/window-management integration is not
+  implemented or tested yet, and forcing `GDK_BACKEND=wayland` is unsupported.
+- **Focus reporting coverage:** the extension combines Shell stage text focus,
+  `IBusManager` focus-in/out and `Main.inputMethod` activity. Applications that
+  emit none of those signals may still need manual show/hide from the Quick
+  Settings indicator, tray or `--toggle`.
+- **Window move/resize and focus:** Viboard's own window moves/resizes are
+  suppressed via the app's configure guard and this extension's compositor
+  grab handling, but transient focus reports from third-party compositor
+  features can still depend on the running GNOME version.
+- **GNOME version verification:** the extension targets GNOME Shell 45–50 and
+  has been verified on GNOME Shell 50.1; older versions should be checked on
+  the target system.
+- **Workarea-derived docks/panels:** docked Viboard reserves its edge through a
+  Shell workarea strut. Other Shell UI that sizes itself from
+  `Main.layoutManager.getWorkAreaForMonitor()` reacts to that reduced workarea.
+  In particular, Ubuntu Dock / Dash to Dock configured on the left or right
+  edge with `extend-height` (extend to screen edges) enabled sets its height to
+  the workarea height, so it shrinks or shifts while Viboard is docked. This is
+  expected GNOME workarea semantics; the Viboard extension intentionally does
+  not patch private geometry of other extensions. Floating Viboard mode (or
+  hiding the keyboard) releases the strut and restores the workarea.
 
 ## Manual installation
 

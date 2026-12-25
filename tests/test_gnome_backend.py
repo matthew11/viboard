@@ -262,6 +262,48 @@ def test_gnome_bridge_focus_state_and_callbacks(tmp_path, monkeypatch):
     assert refreshed == [True]
 
 
+def test_gnome_support_install_failure_does_not_enable(
+    tmp_path, monkeypatch
+):
+    _source, destination = configure_paths(tmp_path, monkeypatch)
+    settings = FakeSettings()
+    backend = make_backend(monkeypatch, settings)
+    monkeypatch.setattr(
+        desktop_gnome, "install_extension", lambda *args, **kwargs: False
+    )
+
+    assert backend.install_support_script(force=True) is False
+    assert not destination.exists()
+    assert "viboard@matthew11.github.io" not in settings.values[
+        "enabled-extensions"
+    ]
+    assert settings.writes == []
+
+
+def test_gnome_missing_screen_keyboard_state_clears_suppression(
+    tmp_path, monkeypatch
+):
+    configure_paths(tmp_path, monkeypatch)
+    backend = make_backend(monkeypatch, FakeSettings())
+    bridge = FakeBridge(
+        connected=True,
+        available=True,
+        state={"apiVersion": 1, "extensionVersion": 1},
+        capabilities=("keyboard_visibility_sync",),
+        screen_keyboard_visible=None,
+    )
+    backend._bridge = bridge
+    events = []
+    backend.callbacks = SimpleNamespace(
+        on_capabilities_changed=lambda: None,
+        on_screen_keyboard_changed=events.append,
+    )
+
+    backend._on_bridge_changed(bridge)
+
+    assert events == [False]
+
+
 def test_gnome_export_bundle_and_export_info(tmp_path, monkeypatch):
     configure_paths(tmp_path, monkeypatch)
     backend = make_backend(monkeypatch, FakeSettings())

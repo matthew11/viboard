@@ -9,6 +9,7 @@ class FakeWindow:
     def __init__(self, visible=True):
         self.visible = visible
         self.gnome_indicator_enabled = True
+        self.auto_visibility_enabled = True
         self.events = []
         self.panel_mode = SimpleNamespace(
             update_active_tracking=lambda enabled=False: self.events.append(
@@ -120,12 +121,69 @@ def test_screen_keyboard_visible_hides_and_suppresses_viboard():
     assert refreshed == ["refresh"]
 
 
+def test_capabilities_change_swaps_panel_backend():
+    from viboard.desktop import DesktopCapabilities
+    from viboard.panel import PanelBackend
+
+    class OldBackend(PanelBackend):
+        pass
+
+    class NewBackend(PanelBackend):
+        pass
+
+    class CapabilityWindow(FakeWindow):
+        def __init__(self):
+            super().__init__(visible=True)
+            self.header_ui = SimpleNamespace(
+                sync_capability_controls=lambda: events.append("header")
+            )
+            self.settings_ui = SimpleNamespace(
+                open_settings_dialog=lambda: None,
+                sync_capability_controls=lambda: events.append("settings"),
+            )
+
+    app = make_app()
+    events = []
+    old_backend = OldBackend()
+    panel_mode = SimpleNamespace(
+        panel_backend=old_backend,
+        is_docked=True,
+        release_dock=lambda: events.append("release"),
+        setup_panel_mode=lambda: events.append("setup"),
+    )
+    window = CapabilityWindow()
+    window.panel_mode = panel_mode
+    app.window = window
+    app.desktop = SimpleNamespace(
+        capabilities=DesktopCapabilities(
+            focus_reporting=True, shell_indicator=True
+        ),
+        create_panel_backend=NewBackend,
+        set_shell_indicator_visible=lambda visible: events.append(
+            ("indicator", visible)
+        ),
+        set_keyboard_visible=lambda visible: events.append(
+            ("visible", visible)
+        ),
+    )
+    app.refresh_auto_show = lambda: events.append("refresh")
+
+    app._on_capabilities_changed()
+
+    assert isinstance(app.panel_backend, NewBackend)
+    assert isinstance(panel_mode.panel_backend, NewBackend)
+    assert "release" in events
+    assert "setup" in events
+    assert events.index("release") < events.index("setup")
+
+
 def test_sync_shell_indicator_forwards_window_setting():
     app = make_app()
     window = FakeWindow()
     window.gnome_indicator_enabled = False
     calls = []
     app.desktop = SimpleNamespace(
+        capabilities=SimpleNamespace(shell_indicator=True),
         set_shell_indicator_visible=lambda visible: calls.append(visible)
     )
 

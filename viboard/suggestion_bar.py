@@ -397,8 +397,10 @@ class SuggestionBarController(ControllerBase):
     def is_suggestion_strip_visible(self):
         if not self._suggestion_bar_allowed():
             return False
-        revealer = getattr(self, "suggestion_revealer", None)
-        return bool(revealer is not None and revealer.get_reveal_child())
+        return bool(
+            self.suggestion_revealer is not None
+            and self.suggestion_revealer.get_reveal_child()
+        )
 
     def _scale_metrics(self, scale):
         spacing = max(1, int(round(self.host.BASE_SUGGESTION_SPACING * scale)))
@@ -434,17 +436,17 @@ class SuggestionBarController(ControllerBase):
                 button_height = max(button_height, int(natural))
             except (AttributeError, TypeError, ValueError):
                 continue
-        spacer = getattr(self, "suggestion_height_spacer", None)
+        spacer = self.suggestion_height_spacer
         if spacer is not None:
             spacer.set_target_height(bar_height)
-        bar = getattr(self, "suggestion_bar", None)
+        bar = self.suggestion_bar
         if bar is not None:
             bar.set_spacing(spacing)
             bar.set_margin_start(margin)
             bar.set_margin_end(margin)
             bar.set_margin_top(margin)
             bar.set_margin_bottom(margin_bottom)
-        revealer = getattr(self, "suggestion_revealer", None)
+        revealer = self.suggestion_revealer
         if revealer is not None:
             revealer.queue_resize()
         self.schedule_suggestion_strip_refresh()
@@ -455,12 +457,10 @@ class SuggestionBarController(ControllerBase):
             return False
 
         scale = self.host.grid_ui.get_layout_scale()
-        spacing = max(1, int(round(self.host.BASE_SUGGESTION_SPACING * scale)))
-        margin = max(1, int(round(self.host.BASE_SUGGESTION_MARGIN * scale)))
-        margin_bottom = max(0, int(round(self.host.BASE_SUGGESTION_MARGIN_BOTTOM * scale)))
+        spacing, margin, margin_bottom = self._scale_metrics(scale)
 
         grid = self.host.grid_ui.grid
-        revealer = getattr(self, "suggestion_revealer", None)
+        revealer = self.suggestion_revealer
         if grid is None or revealer is None:
             return False
 
@@ -514,7 +514,7 @@ class SuggestionBarController(ControllerBase):
             return False
 
         self.suggestion_bar_height = bar_height
-        spacer = getattr(self, "suggestion_height_spacer", None)
+        spacer = self.suggestion_height_spacer
         if spacer is not None:
             spacer.set_target_height(bar_height)
             # GtkRevealer does not always invalidate its parent's size cache

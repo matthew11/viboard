@@ -16,6 +16,7 @@ Viboard started as a fork of vboard and has since grown its own feature set and 
 - **Automatic XKB layouts:** only an English ANSI 104 compact fallback is bundled; other languages are imported from the system XKB configuration, with Compact, Full, Full + Numpad and Mini variants generated from Settings and ANSI 104 / ISO 105 arrangement support.
 - **Typing and modifiers:** configurable key-repeat interval and hold priority, a long-press character alternatives popup, configurable single-click/double-click/long-press modifier gestures with a pinned options panel, and Alt Gr/shifted secondary key hints.
 - **KDE Plasma integration:** dockable panel mode with top/bottom placement, workspace reservation, drag resizing and monitor policies; lock-screen overlay above the Plasma lock screen; automatic show/hide driven by KWin text-input focus; `zwp_input_panel_v1` support for Plasma's On-Screen Keyboard applet; KWin window-rule management and a development launcher.
+- **GNOME Shell integration:** bundled `Viboard GNOME Shell Integration` extension with a D-Bus bridge for focus-driven show/hide, window-list/attention cleanup, saved floating geometry, docked panels with workarea struts and resize guide, keyboard visibility above the Overview/app grid, a Quick Settings indicator, and GNOME built-in OSK visibility sync. GNOME lock-screen support and explicit built-in OSK replacement remain deferred.
 - **X11 and generic desktop support:** automatic XKB layout detection and XKB model/options import on X11, EWMH docked panel mode with top/bottom placement and monitor policies, composited window opacity, and a shared display-server abstraction separating X11/Wayland mechanisms from KDE/GNOME/generic desktop integration.
 - **Configurable header and appearance:** separate floating and docked appearance settings; an editable header bar with reorderable widgets on both sides, custom key buttons with alternatives, separators, spacers, opacity-slider options, a theme selector and a configurable title with Pango markup; controls to hide the header, title or close button.
 - **Per-language suggestions:** Hunspell dictionaries are loaded per language, keeping the previous language's word list in memory for instant switching.
@@ -86,6 +87,8 @@ The full suite can also run in parallel with [pytest-xdist](https://pytest-xdist
 ```bash
 python3 -m pytest -n auto
 ```
+
+GUI tests can run headlessly under Xvfb or an isolated `gnome-shell --headless --wayland --virtual-monitor ... --mode=user` session started with `dbus-run-session`; point `DISPLAY`/`XAUTHORITY` at its XWayland display and set `GDK_BACKEND=x11`. The test helpers in `tests/helpers.py` flush pending GTK container resizes and GDK window updates, so allocation and draw assertions do not depend on a live compositor.
 
 With Meson you can run the same suite via `meson test`:
 

@@ -34,6 +34,10 @@ CONTROL_XML = f"""
 """
 
 
+def _error_text(exc):
+    return exc.message if isinstance(exc, GLib.Error) else str(exc)
+
+
 class GnomeControlServer:
     """Export Viboard show/hide/settings/quit controls on the session bus."""
 
@@ -45,6 +49,17 @@ class GnomeControlServer:
         self._registration_id = 0
         self._started = False
         self.last_error = ""
+
+    def _close_owned_connection(self):
+        if not self._owns_connection:
+            return
+        connection = self._connection
+        self._connection = None
+        if connection is not None:
+            try:
+                connection.close_sync(None)
+            except (GLib.Error, AttributeError, TypeError):
+                pass
 
     def start(self):
         if self._started:
@@ -68,8 +83,11 @@ class GnomeControlServer:
                 None,
             )
         except (GLib.Error, AttributeError, TypeError) as exc:
-            self.last_error = str(getattr(exc, "message", exc))
-            self._connection = None if self._owns_connection else connection
+            self.last_error = _error_text(exc)
+            if self._owns_connection:
+                self._close_owned_connection()
+            else:
+                self._connection = connection
             return False
         try:
             self._owner_id = Gio.bus_own_name_on_connection(
@@ -80,13 +98,16 @@ class GnomeControlServer:
                 None,
             )
         except (GLib.Error, AttributeError, TypeError) as exc:
-            self.last_error = str(getattr(exc, "message", exc))
+            self.last_error = _error_text(exc)
             try:
                 connection.unregister_object(self._registration_id)
             except Exception:
                 pass
             self._registration_id = 0
-            self._connection = None if self._owns_connection else connection
+            if self._owns_connection:
+                self._close_owned_connection()
+            else:
+                self._connection = connection
             return False
         self._started = True
         return True
@@ -102,20 +123,8 @@ class GnomeControlServer:
         if self._owner_id:
             Gio.bus_unown_name(self._owner_id)
             self._owner_id = 0
-        if self._owns_connection and connection is not None:
-            try:
-                connection.close_sync(None)
-            except (GLib.Error, AttributeError, TypeError):
-                pass
-            self._connection = None
+        self._close_owned_connection()
         self._started = False
-
-    def _invoke_handler(self, name):
-        handler = getattr(self.host, f"_control_{name}", None)
-        if handler is None:
-            return False
-        result = handler()
-        return True if result is None else bool(result)
 
     def _on_method_call(
         self,
@@ -129,27 +138,26 @@ class GnomeControlServer:
     ):
         try:
             if method_name == "GetVisible":
-                visible = bool(
-                    getattr(self.host, "_control_visible", lambda: False)()
-                )
+                visible = bool(self.host._control_visible())
                 invocation.return_value(GLib.Variant("(b)", [visible]))
                 return
             handlers = {
-                "Show": "show",
-                "Hide": "hide",
-                "Toggle": "toggle",
-                "OpenSettings": "open_settings",
-                "Quit": "quit",
+                "Show": self.host._control_show,
+                "Hide": self.host._control_hide,
+                "Toggle": self.host._control_toggle,
+                "OpenSettings": self.host._control_open_settings,
+                "Quit": self.host._control_quit,
             }
-            handler_name = handlers.get(method_name)
-            if handler_name is None:
+            handler = handlers.get(method_name)
+            if handler is None:
                 invocation.return_dbus_error(
                     "io.github.matthew11.Viboard.Error.UnknownMethod",
                     f"Unknown method: {method_name}",
                 )
                 return
-            ok = self._invoke_handler(handler_name)
-            invocation.return_value(GLib.Variant("(b)", [bool(ok)]))
+            result = handler()
+            ok = True if result is None else bool(result)
+            invocation.return_value(GLib.Variant("(b)", [ok]))
         except Exception as exc:
             invocation.return_dbus_error(
                 "io.github.matthew11.Viboard.Error.Failed",

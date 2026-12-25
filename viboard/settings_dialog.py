@@ -1136,7 +1136,7 @@ class SettingsDialogController(ControllerBase):
             label="Show GNOME Quick Settings indicator"
         )
         gnome_indicator_check.set_active(
-            bool(getattr(self.host, "gnome_indicator_enabled", True))
+            bool(self.host.gnome_indicator_enabled)
         )
         self.settings_gnome_indicator_check = gnome_indicator_check
         gnome_indicator_check.connect(
@@ -1302,7 +1302,7 @@ class SettingsDialogController(ControllerBase):
             GLib.idle_add(self.host.panel_mode.apply_placement_changes, snapshot)
 
     def sync_support_status(self):
-        label = getattr(self, "support_status_label", None)
+        label = self.support_status_label
         if label is None:
             return
         try:
@@ -1331,11 +1331,11 @@ class SettingsDialogController(ControllerBase):
         self.sync_support_status()
 
     def update_gnome_indicator_sensitivity(self):
-        check = getattr(self, "settings_gnome_indicator_check", None)
+        check = self.settings_gnome_indicator_check
         if check is None:
             return
         available = bool(
-            getattr(self.host.desktop.capabilities, "shell_indicator", False)
+            self.host.desktop.capabilities.shell_indicator
         )
         check.set_sensitive(available)
         tooltip = (
@@ -1495,7 +1495,7 @@ class SettingsDialogController(ControllerBase):
         unavailable_tooltip = (
             None if available else AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP
         )
-        group = getattr(self, "settings_auto_visibility_group", None)
+        group = self.settings_auto_visibility_group
         if group is not None:
             group.set_tooltip_text(unavailable_tooltip)
         master = self.settings_auto_visibility_check
@@ -2616,9 +2616,7 @@ class SettingsDialogController(ControllerBase):
                         self.host.lockscreen_height
                     )
             if self.settings_gnome_indicator_check is not None:
-                expected = bool(
-                    getattr(self.host, "gnome_indicator_enabled", True)
-                )
+                expected = bool(self.host.gnome_indicator_enabled)
                 if (
                     self.settings_gnome_indicator_check.get_active()
                     != expected

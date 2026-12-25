@@ -24,6 +24,7 @@ class PanelModeController(ControllerBase):
         super().__init__(host)
         self.panel_backend = panel_backend
         self.is_docked = False
+        self.manages_window_geometry = False
         self.dock_edge = None
         self.current_output_name = None
         self._active_tracking_started = False
@@ -413,6 +414,8 @@ class PanelModeController(ControllerBase):
         if monitor is None:
             return False
         if connector and connector == self.current_output_name:
+            if self.panel_backend.set_monitor(self.host, monitor):
+                self.current_monitor = monitor
             return False
         if self.panel_backend.set_monitor(self.host, monitor):
             self.current_monitor = monitor
@@ -524,13 +527,12 @@ class PanelModeController(ControllerBase):
         self._active_tracking_started = False
         self._initial_dock_geometry_pending = False
         if was_docked and self.panel_backend is not None:
-            close = getattr(self.panel_backend, "close", None)
-            if close is not None:
-                try:
-                    close()
-                except Exception:
-                    pass
+            try:
+                self.panel_backend.close()
+            except Exception:
+                pass
         self.is_docked = False
+        self.manages_window_geometry = False
         self.dock_edge = None
         self.current_monitor = None
         self.current_output_name = None

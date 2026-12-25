@@ -142,7 +142,7 @@ class KeyboardGridController(ControllerBase):
         self.schedule_join_gap_layout()
 
     def get_layout_scale_for_size(self, width, height):
-        if getattr(self.host.layouts, "current_layout_error", None) is not None:
+        if self.host.layouts.current_layout_error is not None:
             return 1.0
         if width <= 1 or height <= 1:
             return 1.0
@@ -153,7 +153,7 @@ class KeyboardGridController(ControllerBase):
                 height / self.host.BASE_WINDOW_HEIGHT,
             ),
         )
-        return min(scale, getattr(self.host, "MAX_LAYOUT_SCALE", 2.0))
+        return min(scale, self.host.MAX_LAYOUT_SCALE)
 
     def get_layout_scale(self):
         width, height = self.host.get_size()
@@ -1067,16 +1067,11 @@ class KeyboardGridController(ControllerBase):
                 or target_window_height >= current_window_height
             ):
                 return False
-            suggestions_ui = getattr(self.host, "suggestions_ui", None)
-            revealer = getattr(
-                suggestions_ui, "suggestion_revealer", None
-            )
+            suggestions_ui = self.host.suggestions_ui
+            revealer = suggestions_ui.suggestion_revealer
             current_revealer_height = 0
-            strip_visible = getattr(
-                suggestions_ui, "is_suggestion_strip_visible", None
-            )
             if revealer is not None and (
-                strip_visible is None or strip_visible()
+                suggestions_ui.is_suggestion_strip_visible()
             ):
                 try:
                     current_revealer_height = max(
@@ -1107,17 +1102,17 @@ class KeyboardGridController(ControllerBase):
                 width, target_height
             )
             target_revealer_height = 0
-            prepare_suggestion = getattr(
-                suggestions_ui, "prepare_for_window_height", None
-            )
-            if prepare_suggestion is not None:
-                try:
-                    target_revealer_height = max(
-                        0,
-                        int(prepare_suggestion(target_available, target_scale)),
-                    )
-                except (AttributeError, TypeError, ValueError, OverflowError):
-                    target_revealer_height = current_revealer_height
+            try:
+                target_revealer_height = max(
+                    0,
+                    int(
+                        suggestions_ui.prepare_for_window_height(
+                            target_available, target_scale
+                        )
+                    ),
+                )
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                target_revealer_height = current_revealer_height
             target_grid_height = max(
                 1, target_available - target_revealer_height
             )

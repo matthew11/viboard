@@ -202,6 +202,56 @@ def test_attach_height_and_monitor_updates_extension():
     assert backend.set_height(object(), 200) is False
 
 
+def test_attach_failure_does_not_apply_dock_hints():
+    class FailingBridge(FakePanelBridge):
+        def set_docked(self, edge, height, connector=""):
+            super().set_docked(edge, height, connector)
+            return False
+
+    bridge = FailingBridge()
+    backend = GnomeShellPanelBackend(bridge)
+    window = FakeWindow()
+    monitor, _connector = backend.resolve_monitor(
+        DOCK_MONITOR_BUILT_IN, None
+    )
+
+    assert backend.attach(window, "bottom", 300, monitor) is False
+    assert window.decorated == []
+    assert window.type_hints == []
+    assert window.keep_above == []
+    assert window.skip_taskbar == []
+    assert window.skip_pager == []
+    assert window.stuck == 0
+    assert backend._window is None
+    assert bridge.monitor_listeners == []
+
+
+def test_monitors_changed_reaches_panel_mode_without_active_policy():
+    from types import SimpleNamespace
+
+    bridge = FakePanelBridge()
+    backend = GnomeShellPanelBackend(bridge)
+    calls = []
+    panel_mode = SimpleNamespace(
+        panel_backend=backend,
+        is_docked=True,
+        on_monitors_changed=lambda: calls.append("changed"),
+    )
+    window = FakeWindow()
+    window.panel_mode = panel_mode
+    monitor, _connector = backend.resolve_monitor(
+        DOCK_MONITOR_BUILT_IN, None
+    )
+
+    assert backend.attach(window, "bottom", 300, monitor) is True
+    assert len(bridge.monitor_listeners) == 1
+    bridge.emit_monitors_changed()
+    assert calls == ["changed"]
+
+    backend.close()
+    assert bridge.monitor_listeners == []
+
+
 def test_resize_guide_uses_projected_height():
     bridge = FakePanelBridge()
     backend = GnomeShellPanelBackend(bridge)

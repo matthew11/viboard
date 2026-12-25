@@ -255,9 +255,10 @@ class TrayController(ControllerBase):
             self.host.panel_mode.update_active_tracking(False)
         else:
             application = self.host.get_application()
-            show_window = getattr(application, "show_normal_window", None)
-            if callable(show_window):
-                show_window(force=True)
+            if application is not None and hasattr(
+                application, "show_normal_window"
+            ):
+                application.show_normal_window(force=True)
             elif self.host.panel_mode.is_docked:
                 self.host.panel_mode.apply_dock_monitor_policy()
                 self.host.show_all()

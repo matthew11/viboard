@@ -117,8 +117,8 @@ class GnomeDesktopBackend(DesktopBackend):
     def _compose_bridge_capabilities(self):
         capabilities = self._base_capabilities
         bridge = self._bridge
-        if bridge is not None and getattr(bridge, "available", False):
-            supported = set(getattr(bridge, "capabilities", ()))
+        if bridge is not None and bridge.available:
+            supported = set(bridge.capabilities)
             capabilities = replace(
                 capabilities,
                 focus_reporting="focus_reporting" in supported,
@@ -145,8 +145,8 @@ class GnomeDesktopBackend(DesktopBackend):
         bridge = self._bridge
         if (
             bridge is not None
-            and getattr(bridge, "available", False)
-            and "panel_docking" in getattr(bridge, "capabilities", ())
+            and bridge.available
+            and "panel_docking" in bridge.capabilities
         ):
             from .panel_gnome import GnomeShellPanelBackend
 
@@ -155,7 +155,7 @@ class GnomeDesktopBackend(DesktopBackend):
 
     def set_keyboard_visible(self, visible):
         bridge = self._bridge
-        if bridge is None or not getattr(bridge, "available", False):
+        if bridge is None or not bridge.available:
             return
         try:
             bridge.set_keyboard_visible(bool(visible))
@@ -166,7 +166,7 @@ class GnomeDesktopBackend(DesktopBackend):
         bridge = self._bridge
         if (
             bridge is None
-            or not getattr(bridge, "available", False)
+            or not bridge.available
             or not self.capabilities.shell_indicator
         ):
             return
@@ -175,46 +175,43 @@ class GnomeDesktopBackend(DesktopBackend):
         except Exception:
             pass
 
-    def _on_bridge_changed(self, _bridge):
-        new_capabilities = self._compose_bridge_capabilities()
-        self.capabilities = new_capabilities
-        self._notify_bridge_screen_keyboard_state(_bridge)
+    def _dispatch_callback(self, name, *args):
         callbacks = self.callbacks
         if callbacks is None:
             return
-        callback = getattr(callbacks, "on_capabilities_changed", None)
+        # Test doubles and older embedders may supply only a subset of the
+        # optional callback fields, so look the callback up dynamically.
+        callback = getattr(callbacks, name, None)
         if callback is not None:
-            callback()
+            callback(*args)
+
+    def _on_bridge_changed(self, _bridge):
+        self.capabilities = self._compose_bridge_capabilities()
+        self._notify_bridge_screen_keyboard_state(_bridge)
+        self._dispatch_callback("on_capabilities_changed")
 
     def _on_bridge_focus_changed(self, active):
-        callbacks = self.callbacks
-        if callbacks is None:
-            return
-        callback = getattr(callbacks, "on_focus_changed", None)
-        if callback is not None:
-            callback(bool(active))
+        self._dispatch_callback("on_focus_changed", bool(active))
 
     def _on_bridge_screen_keyboard_changed(self, visible):
-        callbacks = self.callbacks
-        if callbacks is None:
-            return
-        callback = getattr(callbacks, "on_screen_keyboard_changed", None)
-        if callback is not None:
-            callback(bool(visible))
+        self._dispatch_callback(
+            "on_screen_keyboard_changed", bool(visible)
+        )
 
     def _notify_bridge_screen_keyboard_state(self, bridge):
-        if bridge is None or not getattr(bridge, "available", False):
+        if bridge is None or not bridge.available:
             self._on_bridge_screen_keyboard_changed(False)
             return
-        visible = getattr(bridge, "screen_keyboard_visible", None)
-        if isinstance(visible, bool):
-            self._on_bridge_screen_keyboard_changed(visible)
+        visible = bridge.screen_keyboard_visible
+        self._on_bridge_screen_keyboard_changed(
+            visible if isinstance(visible, bool) else False
+        )
 
     def refresh_focus_state(self, callback):
         bridge = self._bridge
-        if bridge is None or not getattr(bridge, "available", False):
+        if bridge is None or not bridge.available:
             return
-        active = getattr(bridge, "focus_active", None)
+        active = bridge.focus_active
         if isinstance(active, bool):
             callback(active)
 
@@ -222,9 +219,7 @@ class GnomeDesktopBackend(DesktopBackend):
         return self._settings_signal_id is not None
 
     def _on_input_sources_changed(self, _settings, _key):
-        callbacks = self.callbacks
-        if callbacks is not None and callbacks.on_layout_changed is not None:
-            callbacks.on_layout_changed()
+        self._dispatch_callback("on_layout_changed")
 
     @staticmethod
     def _parse_source(source):
@@ -351,9 +346,16 @@ class GnomeDesktopBackend(DesktopBackend):
             return False
         source = get_extension_source_dir()
         destination = get_installed_extension_dir()
+        if (
+            read_extension_metadata(source) is None
+            or not (source / "extension.js").is_file()
+        ):
+            return False
         changed_files = install_extension(
             source, destination, force=force
         )
+        if not extension_files_match(source, destination):
+            return False
         changed_enabled = self._ensure_extension_enabled()
         return bool(changed_files or changed_enabled)
 
@@ -406,17 +408,17 @@ class GnomeDesktopBackend(DesktopBackend):
         bundled_version = get_extension_version(source) or "?"
 
         bridge = self._bridge
-        if bridge is not None and getattr(bridge, "connected", False):
-            state = getattr(bridge, "state", None) or {}
+        if bridge is not None and bridge.connected:
+            state = bridge.state or {}
             loaded_version = str(
                 state.get("extensionVersion", "?")
             )
-            if not getattr(bridge, "available", False):
+            if not bridge.available:
                 return DesktopSupportStatus(
                     "incompatible",
                     f"GNOME Shell extension v{loaded_version} uses an "
                     "unsupported API",
-                    getattr(bridge, "last_error", "")
+                    bridge.last_error
                     or "Update the extension and log out and back in.",
                 )
             if loaded_version != bundled_version:

@@ -128,6 +128,31 @@ def test_control_server_start_and_shutdown(monkeypatch):
     ]
 
 
+def test_control_server_start_failure_closes_owned_connection(
+    monkeypatch,
+):
+    events = []
+
+    class FailingConnection:
+        def register_object(self, *args):
+            raise GLib.Error("register failed")
+
+        def close_sync(self, _cancellable):
+            events.append("close")
+
+    monkeypatch.setattr(
+        gnome_control.Gio,
+        "bus_get_sync",
+        lambda *args: FailingConnection(),
+    )
+    server = GnomeControlServer(FakeHost())
+
+    assert server.start() is False
+    assert "register failed" in server.last_error
+    assert events == ["close"]
+    assert server._connection is None
+
+
 def test_control_server_start_reports_bus_failure(monkeypatch):
     def fail(*_args):
         raise GLib.Error("no session bus")

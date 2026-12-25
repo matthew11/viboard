@@ -148,7 +148,7 @@ def install_extension(source_dir=None, destination_dir=None, force=False):
         os.replace(temporary, destination)
         temporary = None
         return True
-    except OSError as exc:
+    except (OSError, shutil.Error) as exc:
         print(
             f"Warning: could not install GNOME Shell extension to "
             f"{destination} ({exc})."
@@ -167,17 +167,32 @@ def write_extension_archive(source_dir=None, path=None):
         source / "extension.js"
     ).is_file():
         return False
+    temporary = None
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            dir=str(destination.parent),
+        )
+        os.close(fd)
         with zipfile.ZipFile(
-            destination, "w", compression=zipfile.ZIP_DEFLATED
+            temporary, "w", compression=zipfile.ZIP_DEFLATED
         ) as archive:
             for relative in extension_payload_paths(source):
                 archive.write(source / relative, relative.as_posix())
+        os.replace(temporary, destination)
+        temporary = None
     except (OSError, zipfile.BadZipFile) as exc:
         print(
             f"Warning: could not write GNOME extension archive "
             f"{destination} ({exc})."
         )
         return False
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
     return True

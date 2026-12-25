@@ -19,6 +19,7 @@ It supports many themes, as you can see below:
 - [Project status](#project-status)
 - [Support and maturity](#support-and-maturity)
   - [Compatibility matrix](#compatibility-matrix)
+  - [Known limitations](#known-limitations)
 - [Installation](#installation)
   - [Install from the Debian package (Debian/Ubuntu)](#install-from-the-debian-package-debianubuntu)
   - [Build and install from source](#build-and-install-from-source)
@@ -39,7 +40,7 @@ It supports many themes, as you can see below:
 - [License](#license)
 
 ## Overview
-Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. KDE Plasma Wayland has full desktop integration; GNOME Wayland has focus-driven visibility, window handling, docked panels and Overview/app-grid support via the bundled GNOME Shell extension; KDE Plasma X11, GNOME X11 and generic X11 sessions have partial support (layout detection, XKB configuration and EWMH docking), and the GNOME lock-screen overlay is not implemented. It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
+Viboard is a lightweight, customizable virtual keyboard designed for Linux desktop systems. KDE Plasma Wayland has full desktop integration; GNOME Wayland has focus-driven visibility, window handling, docked panels, Overview/app-grid input, a Quick Settings indicator and built-in-OSK visibility sync via the bundled GNOME Shell extension; KDE Plasma X11, GNOME X11 and generic X11 sessions have partial support (layout detection, XKB configuration and EWMH docking). The GNOME lock-screen overlay and explicit replacement of GNOME's built-in screen keyboard are not implemented (replacement is deferred). It provides a full on-screen keyboard with modifier keys such as Ctrl, Alt, and Super (Meta/Win), which makes it especially useful for:
 
 - Touchscreen devices without physical keyboards
 - Systems with malfunctioning physical keyboards
@@ -53,7 +54,7 @@ The keyboard supports customizable colors, opacity settings, and can be easily m
 - **Persistent settings**: Configuration is saved between sessions
 - **Modifier key support**: Provide Ctrl, Alt, Tab and Super (Meta/Win) keys
 - **Configurable modifier gestures**: Single click, double click and long press can each apply one key, lock, turn off, or open the modifier options panel
-- **Desktop compatibility**: Full native integration on KDE Plasma Wayland; GNOME Wayland integration through the bundled GNOME Shell extension (focus-driven visibility, window handling, docked panel, Overview/app-grid input); partial support on KDE Plasma X11, GNOME X11 and generic X11 sessions (automatic layout detection, XKB configuration and EWMH docking)
+- **Desktop compatibility**: Full native integration on KDE Plasma Wayland; GNOME Wayland integration through the bundled GNOME Shell extension (focus-driven visibility, window handling, docked panel, Overview/app-grid input, Quick Settings indicator and built-in-OSK visibility sync); partial support on KDE Plasma X11, GNOME X11 and generic X11 sessions (automatic layout detection, XKB configuration and EWMH docking)
 - **Docked panel mode**: On KDE Plasma Wayland, GNOME Wayland (with the extension) and X11 sessions, dock the keyboard to the top or bottom edge so it reserves workspace like a system panel (layer-shell on Plasma Wayland, a GNOME Shell strut with monitor policies and resize guide on GNOME Wayland, EWMH struts on X11; X11 workarea support depends on the window manager)
 - **Hold for repetitive key presses**: Keep holding a key to repeat it; repeat can be disabled and its interval tuned in Settings
 - **Word suggestions**: Offers completions from an installed Hunspell dictionary while you type with viboard
@@ -147,7 +148,7 @@ This table summarizes the current support status. Detailed behavior for each are
 
 - ✅ — **Available:** implemented and available in this environment.
 - ◐ — **Environment-dependent:** implemented, but subject to a runtime/platform condition (for example a compositing manager or window-manager EWMH support).
-- 🚧 — **Not implemented yet:** planned or feasible within Viboard's KDE Plasma/GNOME integration targets (for example GNOME visibility sync/OSK integration); this is an implementation gap, not an environment limitation.
+- 🚧 — **Not implemented yet:** planned or feasible within Viboard's KDE Plasma/GNOME integration targets (for example replacing GNOME's built-in screen keyboard); this is an implementation gap, not an environment limitation.
 - ❌ — **Not supported:** the environment/protocol does not normally provide it (it would require a compositor/desktop-specific extension or relies on a KDE/Wayland-only protocol), or it lies outside the planned integration targets. KDE Plasma and GNOME are the only planned desktop integration targets; Generic Wayland and Generic X11 are best-effort only.
 
 | Feature | KDE Plasma Wayland | KDE Plasma X11 | GNOME Wayland | GNOME X11 | Generic Wayland | Generic X11 |
@@ -185,6 +186,17 @@ This table summarizes the current support status. Detailed behavior for each are
 18. No standard lock-screen/input-panel API on generic Wayland/X11 and generic desktop support is not planned.
 
 On X11, window opacity requires a running compositing manager (for example `picom` or `xcompmgr`). Without one, X11 cannot blend translucent windows and the keyboard remains opaque even if an opacity value is configured. Docked mode on X11 uses EWMH dock windows and `_NET_WM_STRUT_PARTIAL`; reserving workspace space depends on the window manager honoring those hints.
+
+### Known limitations
+
+- **GNOME lock-screen overlay:** not implemented. The extension intentionally stays in the `user` session mode instead of `unlock-dialog`, and GNOME's built-in lock-screen keyboard remains the fallback.
+- **GNOME built-in screen-keyboard replacement:** deferred until lock-screen safety is solved. While GNOME's built-in keyboard is visible, Viboard hides and pauses automatic show; it does not yet disable or replace GNOME's keyboard through GSettings.
+- **GNOME Wayland graphics backend:** Viboard currently starts through XWayland (`GDK_BACKEND=x11`, set unless the environment already specifies `GDK_BACKEND`). XWayland is currently relied on for client-side floating placement (`window.move()`), saved-position restore, and the window properties/hints used by the Shell extension. Key injection still uses `uinput` and is independent of the GDK backend. Native Wayland window placement/window-management integration is not implemented or tested yet, and forcing `GDK_BACKEND=wayland` is unsupported; systems without XWayland cannot use the current GNOME Wayland default.
+- **GNOME workarea-derived docks/panels:** docked Viboard reserves space with a Shell workarea strut, so other Shell UI that sizes itself from the work area (for example Ubuntu Dock / Dash to Dock with `extend-height`) may shrink or shift while Viboard is docked. This is standard GNOME workarea behavior; floating mode or hiding Viboard restores the work area.
+- **GNOME focus-reporting coverage:** automatic show/hide relies on Shell stage key focus, `IBusManager` focus-in/out and `Main.inputMethod` activity. Applications that emit none of those signals may still require the Quick Settings indicator, tray or `--toggle` **Show** action.
+- **GNOME extension installation/update:** the extension is installed per user; the first installation or an extension update needs one logout/login on GNOME Wayland before the Shell loads it. The extension targets GNOME Shell 45–50 and has been verified on GNOME Shell 50.1.
+- **GNOME X11:** keeps the EWMH docked-panel fallback and has no lock-screen overlay; the extension can still be enabled for focus and window-list cleanup.
+- **X11 and sandbox limits:** X11 focus reporting and workspace reservation depend on the desktop/window manager; Flatpak/Snap sessions cannot install host integration directly and must use the exported desktop-support bundle.
 
 ## Installation
 

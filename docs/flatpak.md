@@ -57,8 +57,9 @@ Flathub, replace it with a pinned Git or archive source.
   Shell extension bridge with `--talk-name=io.github.matthew11.Viboard.Shell`.
   The extension itself is host-side and is installed/exported outside the
   Flatpak sandbox.
-- **Scope:** the Flatpak build targets KDE Plasma Wayland, matching Viboard's
-  current supported scope.
+- **Scope:** the Flatpak build primarily targets KDE Plasma Wayland. GNOME
+  Wayland integration requires the host-side GNOME Shell extension to be
+  installed outside the Flatpak sandbox; it is not installed by the Flatpak.
 
 The manifest and metadata have not yet been built in a Flatpak sandbox; test
 them on a Plasma system before publishing.
