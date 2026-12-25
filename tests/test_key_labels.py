@@ -178,12 +178,10 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
 
     keyboard.grid_ui.update_key_labels()
     keyboard.show_all()
-    for _ in range(200):
-        Gtk.main_iteration_do(False)
+    pump()
 
     keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
-    for _ in range(50):
-        Gtk.main_iteration_do(False)
+    pump()
 
     draw_states = []
 
@@ -204,11 +202,7 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
 
     keyboard.connect("draw", on_draw)
     keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_OFF)
-
-    for _ in range(200):
-        Gtk.main_iteration_do(False)
-        if draw_states and not Gtk.events_pending():
-            break
+    pump()
 
     assert draw_states
     # The first frame after the update must already use the fitted fonts; no

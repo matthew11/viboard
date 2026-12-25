@@ -85,6 +85,9 @@ class GnomeDesktopBackend(DesktopBackend):
             self._bridge = GnomeBridge(
                 on_changed=self._on_bridge_changed,
                 on_focus_changed=self._on_bridge_focus_changed,
+                on_screen_keyboard_changed=(
+                    self._on_bridge_screen_keyboard_changed
+                ),
             )
             self._bridge.start()
         except Exception:
@@ -122,6 +125,7 @@ class GnomeDesktopBackend(DesktopBackend):
                 keyboard_visibility_sync=(
                     "keyboard_visibility_sync" in supported
                 ),
+                shell_indicator="shell_indicator" in supported,
                 docked_panel=(
                     capabilities.docked_panel
                     or "panel_docking" in supported
@@ -132,6 +136,7 @@ class GnomeDesktopBackend(DesktopBackend):
                 capabilities,
                 focus_reporting=False,
                 keyboard_visibility_sync=False,
+                shell_indicator=False,
                 docked_panel=self._base_capabilities.docked_panel,
             )
         return capabilities
@@ -157,9 +162,23 @@ class GnomeDesktopBackend(DesktopBackend):
         except Exception:
             pass
 
+    def set_shell_indicator_visible(self, visible):
+        bridge = self._bridge
+        if (
+            bridge is None
+            or not getattr(bridge, "available", False)
+            or not self.capabilities.shell_indicator
+        ):
+            return
+        try:
+            bridge.set_indicator_visible(bool(visible))
+        except Exception:
+            pass
+
     def _on_bridge_changed(self, _bridge):
         new_capabilities = self._compose_bridge_capabilities()
         self.capabilities = new_capabilities
+        self._notify_bridge_screen_keyboard_state(_bridge)
         callbacks = self.callbacks
         if callbacks is None:
             return
@@ -174,6 +193,22 @@ class GnomeDesktopBackend(DesktopBackend):
         callback = getattr(callbacks, "on_focus_changed", None)
         if callback is not None:
             callback(bool(active))
+
+    def _on_bridge_screen_keyboard_changed(self, visible):
+        callbacks = self.callbacks
+        if callbacks is None:
+            return
+        callback = getattr(callbacks, "on_screen_keyboard_changed", None)
+        if callback is not None:
+            callback(bool(visible))
+
+    def _notify_bridge_screen_keyboard_state(self, bridge):
+        if bridge is None or not getattr(bridge, "available", False):
+            self._on_bridge_screen_keyboard_changed(False)
+            return
+        visible = getattr(bridge, "screen_keyboard_visible", None)
+        if isinstance(visible, bool):
+            self._on_bridge_screen_keyboard_changed(visible)
 
     def refresh_focus_state(self, callback):
         bridge = self._bridge

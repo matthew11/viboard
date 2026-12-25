@@ -329,6 +329,30 @@ def test_apply_dock_height_forces_gdk_window_resize(make_keyboard):
     assert keyboard.get_size_request() == (-1, 180)
 
 
+def test_apply_dock_height_leaves_geometry_to_managing_backend(make_keyboard):
+    backend = FakePanelBackend()
+    backend.manages_window_geometry = True
+    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    resized = []
+
+    class FakeGdkWindow:
+        def resize(self, width, height):
+            resized.append((width, height))
+
+    keyboard.get_window = lambda: FakeGdkWindow()
+    keyboard.get_size = lambda: (1024, 310)
+
+    keyboard.dock_height = 300
+    keyboard.panel_mode.apply_dock_height()
+
+    # The backend (GNOME Shell extension / EWMH X11) moves and resizes the
+    # whole geometry. A client-side height-only resize first races with that
+    # request and can leave the window at the old top (gap at the bottom).
+    assert resized == []
+    assert backend.height == 300
+    assert keyboard.get_size_request() == (-1, 300)
+
+
 def test_apply_dock_monitor_policy_moves_the_panel(make_keyboard):
     backend = FakePanelBackend()
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)

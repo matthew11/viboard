@@ -623,6 +623,55 @@ def test_settings_appearance_font_controls_edit_modes_independently(keyboard):
     pump()
 
 
+def test_settings_gnome_indicator_toggle_requires_extension_support(
+    keyboard, monkeypatch
+):
+    from viboard.desktop import DesktopCapabilities
+
+    calls = []
+    monkeypatch.setattr(
+        keyboard.desktop,
+        "set_shell_indicator_visible",
+        lambda visible: calls.append(visible),
+        raising=False,
+    )
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        shell_indicator=False
+    )
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    check = keyboard.settings_ui.settings_gnome_indicator_check
+    assert check is not None
+    assert check.get_active() is True
+    assert check.get_sensitive() is False
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+    keyboard.desktop.capabilities = DesktopCapabilities(
+        shell_indicator=True
+    )
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+    check = keyboard.settings_ui.settings_gnome_indicator_check
+    assert check.get_sensitive() is True
+    assert "Requires the Viboard GNOME Shell Integration" in (
+        check.get_tooltip_text()
+    )
+
+    check.set_active(False)
+    pump()
+    assert keyboard.gnome_indicator_enabled is False
+    assert calls == [False]
+    assert (
+        keyboard.config["settings"]["gnome_indicator_enabled"] is False
+    )
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_settings_support_status_shows_backend_state(keyboard):
     from viboard.desktop import (
         DesktopCapabilities,

@@ -236,6 +236,7 @@ def test_gnome_backend_keeps_partial_support_behind_capabilities():
     assert backend.capabilities.lockscreen_overlay is False
     assert backend.capabilities.docked_panel is False
     assert backend.capabilities.keyboard_visibility_sync is False
+    assert backend.capabilities.shell_indicator is False
     assert backend._parse_source(("xkb", "us+intl")) == ("us", "intl")
     assert backend._parse_source(("ibus", "mozc")) is None
     assert backend.theme_css_fixups() == "background-image: none;"

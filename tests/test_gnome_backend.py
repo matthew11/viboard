@@ -38,6 +38,7 @@ class FakeBridge:
         capabilities=(),
         focus_active=None,
         last_error="",
+        screen_keyboard_visible=None,
     ):
         self.connected = connected
         self.available = available
@@ -45,6 +46,12 @@ class FakeBridge:
         self.capabilities = tuple(capabilities)
         self.focus_active = focus_active
         self.last_error = last_error
+        self.screen_keyboard_visible = screen_keyboard_visible
+        self.indicator_calls = []
+
+    def set_indicator_visible(self, visible):
+        self.indicator_calls.append(bool(visible))
+        return True
 
 
 def make_extension_source(tmp_path, version=1):
@@ -171,18 +178,58 @@ def test_gnome_bridge_capabilities_trigger_callback(tmp_path, monkeypatch):
         connected=True,
         available=True,
         state={"apiVersion": 1, "extensionVersion": 1},
-        capabilities=("focus_reporting",),
+        capabilities=(
+            "focus_reporting",
+            "keyboard_visibility_sync",
+            "shell_indicator",
+        ),
     )
     backend._bridge = bridge
 
     backend._on_bridge_changed(bridge)
 
     assert backend.capabilities.focus_reporting is True
+    assert backend.capabilities.keyboard_visibility_sync is True
+    assert backend.capabilities.shell_indicator is True
     assert calls == ["changed"]
+    backend.set_shell_indicator_visible(False)
+    assert bridge.indicator_calls == [False]
     bridge.available = False
     bridge.capabilities = ()
     backend._on_bridge_changed(bridge)
     assert backend.capabilities.focus_reporting is False
+    assert backend.capabilities.keyboard_visibility_sync is False
+    assert backend.capabilities.shell_indicator is False
+
+
+def test_gnome_bridge_screen_keyboard_state_and_callback(
+    tmp_path, monkeypatch
+):
+    configure_paths(tmp_path, monkeypatch)
+    backend = make_backend(monkeypatch, FakeSettings())
+    bridge = FakeBridge(
+        connected=True,
+        available=True,
+        state={"apiVersion": 1, "extensionVersion": 1},
+        capabilities=("focus_reporting", "keyboard_visibility_sync"),
+        screen_keyboard_visible=True,
+    )
+    backend._bridge = bridge
+    events = []
+    backend.callbacks = SimpleNamespace(
+        on_capabilities_changed=lambda: None,
+        on_screen_keyboard_changed=events.append,
+    )
+
+    backend._on_bridge_changed(bridge)
+    assert events == [True]
+
+    backend._on_bridge_screen_keyboard_changed(False)
+    assert events == [True, False]
+
+    bridge.available = False
+    backend._on_bridge_changed(bridge)
+    assert events[-1] is False
 
 
 def test_gnome_bridge_focus_state_and_callbacks(tmp_path, monkeypatch):

@@ -9,6 +9,10 @@ HIDE_DELAY_MS = 250
 # popups (combo dropdown, menu, dialog) closes. The KWin active=false signal
 # caused by the popup can be processed after the popup is already gone.
 UI_SETTLE_MS = 500
+# How long a focus loss keeps being ignored after the user moves or resizes
+# the keyboard window itself. Compositors can report a transient focus loss
+# while an own window is being grabbed/moved.
+OWN_ACTIVITY_SETTLE_MS = 500
 POPUP_WATCH_INTERVAL_MS = 100
 
 
@@ -22,6 +26,7 @@ class AutoShowController:
         self._applying = False
         self._popup_open = False
         self._last_popup_closed_at = None
+        self._last_own_activity_at = None
         self._popup_watch_id = None
 
     @property
@@ -82,6 +87,17 @@ class AutoShowController:
             self._popup_watch_id = None
         self._popup_open = False
         self._last_popup_closed_at = None
+        self._last_own_activity_at = None
+
+    def notify_own_activity(self):
+        """Note direct interaction with the keyboard's own window.
+
+        Dragging or resizing the window can make a compositor report a
+        transient text-focus loss. Treat it like a popup interaction so the
+        keyboard does not disappear while the user is moving it.
+        """
+        self._last_own_activity_at = GLib.get_monotonic_time()
+        self.cancel_hide()
 
     def _watch_popups(self):
         if self._popup_watch_id is None:
@@ -100,6 +116,13 @@ class AutoShowController:
             self._last_popup_closed_at is not None
             and GLib.get_monotonic_time() - self._last_popup_closed_at
             < UI_SETTLE_MS * 1000
+        )
+
+    def _in_own_activity_settle(self):
+        return (
+            self._last_own_activity_at is not None
+            and GLib.get_monotonic_time() - self._last_own_activity_at
+            < OWN_ACTIVITY_SETTLE_MS * 1000
         )
 
     def cancel_show(self):
@@ -134,11 +157,14 @@ class AutoShowController:
             return
 
         self.cancel_show()
-        if self._has_open_popup() or self._in_ui_settle():
+        if (
+            self._has_open_popup()
+            or self._in_ui_settle()
+            or self._in_own_activity_settle()
+        ):
             # The focus loss was caused by one of the keyboard's own popups
-            # (or arrived right after one closed), not by the text field.
-            # Discard it instead of scheduling a hide: the popup's focus grab
-            # would otherwise hide the keyboard as soon as the menu closes.
+            # or by moving/resizing the keyboard itself, not by the text
+            # field. Discard it instead of scheduling a hide.
             self.cancel_hide()
             return
         if self._should_hide(window):
@@ -187,6 +213,11 @@ class AutoShowController:
             # temporarily take focus away from the text field. Retry until
             # the popup closes; a returning focus cancels this timer.
             self._popup_open = True
+            self._schedule_hide()
+            return GLib.SOURCE_REMOVE
+        if self._in_own_activity_settle():
+            # The window is moving/resizing: keep it visible and re-check
+            # after the activity settle interval.
             self._schedule_hide()
             return GLib.SOURCE_REMOVE
         if self._in_ui_settle():

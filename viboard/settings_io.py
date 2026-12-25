@@ -90,6 +90,9 @@ class SettingsIOController(ControllerBase):
         self.host.tray_icon_enabled = self._read_bool(
             settings, "tray_icon_enabled", True
         )
+        self.host.gnome_indicator_enabled = self._read_bool(
+            settings, "gnome_indicator_enabled", True
+        )
         self.host.layout_lock = self._read_bool(
             settings, "layout_lock", False
         )
@@ -400,6 +403,7 @@ class SettingsIOController(ControllerBase):
             "text_prediction_enabled": self.host.suggestions_ui.text_prediction_enabled,
             "start_minimized": self.host.start_minimized,
             "tray_icon_enabled": self.host.tray_icon_enabled,
+            "gnome_indicator_enabled": self.host.gnome_indicator_enabled,
             "layout_lock": self.host.layout_lock,
             "sandbox_kwin_rule_notice_seen": (
                 self.host.sandbox_kwin_rule_notice_seen

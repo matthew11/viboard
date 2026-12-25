@@ -64,6 +64,16 @@ DOCKING_UNAVAILABLE_TOOLTIP = (
     "compositor with layer-shell support or an X11 window manager with EWMH "
     "dock/strut support; the window will stay floating."
 )
+GNOME_INDICATOR_TOOLTIP = (
+    "Show a Viboard toggle in GNOME Quick Settings to show or hide the "
+    "keyboard, open Settings, or quit Viboard. Requires the Viboard GNOME "
+    "Shell Integration extension."
+)
+GNOME_INDICATOR_UNAVAILABLE_TOOLTIP = (
+    "The GNOME Quick Settings indicator is unavailable because the Viboard "
+    "GNOME Shell Integration extension is not active. Install/update it under "
+    "Desktop support and log out and back in."
+)
 
 
 def auto_visibility_available(host):

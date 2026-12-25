@@ -114,22 +114,67 @@ def write_broken_test_layout(config_dir):
     return path
 
 
+def _flush_widget_tree(widget, depth=0):
+    from gi.repository import Gtk
+
+    if depth > 16 or not isinstance(widget, Gtk.Container):
+        return
+    try:
+        if not widget.get_realized() or not widget.get_visible():
+            return
+        widget.check_resize()
+
+        def visit(child, _user_data=None):
+            _flush_widget_tree(child, depth + 1)
+
+        widget.forall(visit)
+    except Exception:
+        # Some toplevels/children (menus, transient popups) may disappear
+        # while iterating; ignore them and keep pumping the others.
+        return
+
+
+def _flush_gtk_windows():
+    """Complete pending GTK layout and X11 drawing work.
+
+    Without a live compositor, queued resize/draw idle work can otherwise stay
+    pending even though ``Gtk.events_pending()`` reports no events. Forcing the
+    container resize pass and flushing GDK window updates keeps allocation and
+    draw assertions deterministic in isolated headless sessions as well.
+    """
+    from gi.repository import Gtk
+
+    for window in Gtk.Window.list_toplevels():
+        if not window.get_realized():
+            continue
+        try:
+            if window.get_visible():
+                _flush_widget_tree(window)
+            gdk_window = window.get_window()
+            if gdk_window is not None and window.get_mapped():
+                gdk_window.process_updates(True)
+        except Exception:
+            # Ignore toplevels that vanish during the flush pass.
+            continue
+
+
 def pump():
     """Run pending GTK main-loop iterations so idle callbacks and allocation run."""
     from gi.repository import Gtk
 
+    for _ in range(3):
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        _flush_gtk_windows()
     while Gtk.events_pending():
         Gtk.main_iteration()
 
 
 def pump_until(predicate, timeout_ms=1000):
     """Pump GTK until ``predicate()`` is true or the timeout expires."""
-    from gi.repository import Gtk
-
     deadline = time.monotonic() + timeout_ms / 1000.0
     while True:
-        while Gtk.events_pending():
-            Gtk.main_iteration()
+        pump()
         if predicate():
             return True
         if time.monotonic() >= deadline:

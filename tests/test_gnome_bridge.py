@@ -117,6 +117,17 @@ class FakeConnection:
             None,
         )
 
+    def emit_screen_keyboard(self, visible):
+        subscription = self._subscription("ScreenKeyboardChanged")
+        subscription["callback"](
+            self,
+            BUS_NAME,
+            OBJECT_PATH,
+            INTERFACE,
+            "ScreenKeyboardChanged",
+            GLib.Variant("(b)", [bool(visible)]),
+        )
+
     def call(
         self,
         bus_name,
@@ -278,10 +289,11 @@ def test_bridge_shutdown_unsubscribes_and_clears_state():
 
     bridge.shutdown()
 
-    assert set(connection.unsubscribed) == {1, 2, 3, 4}
+    assert set(connection.unsubscribed) == {1, 2, 3, 4, 5}
     assert bridge.state is None
     assert bridge.available is False
     assert bridge.focus_active is None
+    assert bridge.screen_keyboard_visible is None
 
 
 @pytest.mark.parametrize(
@@ -294,6 +306,8 @@ def test_bridge_shutdown_unsubscribes_and_clears_state():
         '{"apiVersion": 1, "capabilities": "focus"}',
         '{"apiVersion": 1, "focus": "bad"}',
         '{"apiVersion": 1, "focus": {"active": "yes"}}',
+        '{"apiVersion": 1, "screenKeyboard": "bad"}',
+        '{"apiVersion": 1, "screenKeyboard": {"visible": "yes"}}',
     ],
 )
 def test_parse_state_rejects_invalid_payloads(text):
@@ -329,6 +343,7 @@ def test_bridge_panel_methods_and_signals():
             "SetDocked": (True, "ok"),
             "ClearDocked": (True, "ok"),
             "SetKeyboardVisible": (True, "ok"),
+            "SetIndicatorVisible": (True, "ok"),
             "ShowResizeGuide": (True, "ok"),
             "HideResizeGuide": (True, "ok"),
         },
@@ -351,6 +366,7 @@ def test_bridge_panel_methods_and_signals():
     assert bridge.get_active_monitor() == "DP-1"
     assert bridge.set_docked("bottom", 300, "DP-1") is True
     assert bridge.set_keyboard_visible(True) is True
+    assert bridge.set_indicator_visible(False) is True
     assert bridge.show_resize_guide("bottom", 340, "DP-1") is True
     assert bridge.hide_resize_guide() is True
     assert bridge.clear_docked() is True
@@ -366,3 +382,28 @@ def test_bridge_panel_methods_and_signals():
     connection.emit_monitors_changed()
     assert active == ["eDP-1"]
     assert changed == [True]
+
+
+def test_bridge_tracks_and_forwards_screen_keyboard_state():
+    changes = []
+    connection = FakeConnection(
+        state_json(
+            screenKeyboard={"visible": True, "enabled": True},
+        )
+    )
+    bridge = GnomeBridge(
+        on_screen_keyboard_changed=changes.append,
+        connection=connection,
+    )
+    bridge.start()
+
+    assert bridge.screen_keyboard_visible is True
+    assert bridge.state["screenKeyboard"]["visible"] is True
+
+    connection.emit_screen_keyboard(False)
+    assert bridge.screen_keyboard_visible is False
+    assert bridge.state["screenKeyboard"]["visible"] is False
+    assert changes == [False]
+
+    connection.emit_screen_keyboard(True)
+    assert changes == [False, True]

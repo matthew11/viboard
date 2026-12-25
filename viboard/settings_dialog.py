@@ -22,6 +22,8 @@ from .ui_availability import (
     AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
     DOCKING_TOOLTIP,
     DOCKING_UNAVAILABLE_TOOLTIP,
+    GNOME_INDICATOR_TOOLTIP,
+    GNOME_INDICATOR_UNAVAILABLE_TOOLTIP,
     LOCKSCREEN_HEIGHT_TOOLTIP,
     LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP,
     SUPPORT_EXPORT_TOOLTIP,
@@ -149,6 +151,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_opacity_scale = None
         self.support_button = None
         self.support_status_label = None
+        self.settings_gnome_indicator_check = None
         self.window_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
@@ -1129,6 +1132,19 @@ class SettingsDialogController(ControllerBase):
             dock_hint.set_sensitive(False)
             system_page.attach(dock_hint, 0, 7, 2, 1)
 
+        gnome_indicator_check = Gtk.CheckButton(
+            label="Show GNOME Quick Settings indicator"
+        )
+        gnome_indicator_check.set_active(
+            bool(getattr(self.host, "gnome_indicator_enabled", True))
+        )
+        self.settings_gnome_indicator_check = gnome_indicator_check
+        gnome_indicator_check.connect(
+            "toggled", self.on_settings_gnome_indicator_toggled
+        )
+        self.update_gnome_indicator_sensitivity()
+        system_page.attach(gnome_indicator_check, 0, 8, 2, 1)
+
         modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
         typing_page.attach(modifier_section, 0, 4, 2, 1)
         for row, (gesture, label) in enumerate(
@@ -1266,6 +1282,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_opacity_scale = None
         self.support_button = None
         self.support_status_label = None
+        self.settings_gnome_indicator_check = None
         self.window_rule_button = None
         self.language_combo = None
         self.portrait_layout_combo = None
@@ -1310,7 +1327,23 @@ class SettingsDialogController(ControllerBase):
 
     def sync_capability_controls(self):
         self.update_auto_visibility_sensitivity()
+        self.update_gnome_indicator_sensitivity()
         self.sync_support_status()
+
+    def update_gnome_indicator_sensitivity(self):
+        check = getattr(self, "settings_gnome_indicator_check", None)
+        if check is None:
+            return
+        available = bool(
+            getattr(self.host.desktop.capabilities, "shell_indicator", False)
+        )
+        check.set_sensitive(available)
+        tooltip = (
+            GNOME_INDICATOR_TOOLTIP
+            if available
+            else GNOME_INDICATOR_UNAVAILABLE_TOOLTIP
+        )
+        check.set_tooltip_text(tooltip)
 
     def _support_dialog_parent(self):
         return (
@@ -1596,6 +1629,11 @@ class SettingsDialogController(ControllerBase):
         if self._syncing_display_controls:
             return
         self.host.set_dock_resize_handle_height(widget.get_value())
+
+    def on_settings_gnome_indicator_toggled(self, widget):
+        if self._syncing_display_controls:
+            return
+        self.host.set_gnome_indicator_enabled(widget.get_active())
 
     def on_settings_dock_monitor_changed(self, widget):
         policy = widget.get_active_id()
@@ -2577,6 +2615,16 @@ class SettingsDialogController(ControllerBase):
                     self.settings_lockscreen_height.set_value(
                         self.host.lockscreen_height
                     )
+            if self.settings_gnome_indicator_check is not None:
+                expected = bool(
+                    getattr(self.host, "gnome_indicator_enabled", True)
+                )
+                if (
+                    self.settings_gnome_indicator_check.get_active()
+                    != expected
+                ):
+                    self.settings_gnome_indicator_check.set_active(expected)
+            self.update_gnome_indicator_sensitivity()
             if self.settings_window_mode_combo is not None:
                 if (
                     self.settings_window_mode_combo.get_active_id()

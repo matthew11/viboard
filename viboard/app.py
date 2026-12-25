@@ -42,7 +42,10 @@ class ViboardApplication(Gio.Application):
         self._normal_visibility_before_lock = False
         self._language_poll_id = None
         self._startup_active_guard_until = 0
+        self._last_configure_signature = None
         self._viboard_held = False
+        self._control_server = None
+        self._screen_keyboard_visible = False
         self.auto_show = AutoShowController(self)
         self.dictionaries = DictionaryService()
 
@@ -79,8 +82,17 @@ class ViboardApplication(Gio.Application):
                 on_screen_locked_changed=self.set_screen_locked,
                 on_layout_changed=self._on_layout_changed,
                 on_capabilities_changed=self._on_capabilities_changed,
+                on_screen_keyboard_changed=self._on_screen_keyboard_changed,
             )
         )
+        if getattr(self.desktop, "name", "") == "gnome":
+            try:
+                from .gnome_control import GnomeControlServer
+
+                self._control_server = GnomeControlServer(self)
+                self._control_server.start()
+            except Exception:
+                self._control_server = None
         if not self._screen_locked:
             self._startup_active_guard_until = (
                 GLib.get_monotonic_time() + 1_000_000
@@ -127,6 +139,13 @@ class ViboardApplication(Gio.Application):
             except Exception:
                 pass
         self.dictionaries.dispose()
+        control_server = getattr(self, "_control_server", None)
+        self._control_server = None
+        if control_server is not None:
+            try:
+                control_server.shutdown()
+            except Exception:
+                pass
         if self._language_poll_id is not None:
             GLib.source_remove(self._language_poll_id)
             self._language_poll_id = None
@@ -161,12 +180,57 @@ class ViboardApplication(Gio.Application):
         sync = getattr(settings_ui, "sync_capability_controls", None)
         if sync is not None:
             sync()
+        self._sync_shell_indicator(window)
+        set_keyboard_visible = getattr(
+            self.desktop, "set_keyboard_visible", None
+        )
+        if set_keyboard_visible is not None:
+            set_keyboard_visible(window.get_visible())
         self.refresh_auto_show()
 
     def _on_focus_changed(self, active):
         self._apply_focus_active(active)
 
+    def _on_screen_keyboard_changed(self, visible):
+        visible = bool(visible)
+        if visible == getattr(self, "_screen_keyboard_visible", False):
+            return
+        self._screen_keyboard_visible = visible
+        if visible:
+            self.auto_show.cancel()
+            window = getattr(self, "window", None)
+            if (
+                window is not None
+                and window.get_visible()
+                and not self._screen_locked
+            ):
+                window.hide()
+                window.panel_mode.update_active_tracking(False)
+                window.tray.update_tray_menu()
+            return
+        if not self._screen_locked:
+            self.refresh_auto_show()
+
+    def _sync_shell_indicator(self, window=None):
+        window = window if window is not None else getattr(self, "window", None)
+        if window is None:
+            return
+        capabilities = getattr(self.desktop, "capabilities", None)
+        if capabilities is not None and not getattr(
+            capabilities, "shell_indicator", False
+        ):
+            return
+        setter = getattr(self.desktop, "set_shell_indicator_visible", None)
+        if setter is None:
+            return
+        try:
+            setter(bool(getattr(window, "gnome_indicator_enabled", True)))
+        except Exception:
+            pass
+
     def _focus_following_enabled(self):
+        if getattr(self, "_screen_keyboard_visible", False):
+            return False
         window = getattr(self, "window", None)
         return bool(getattr(window, "auto_visibility_enabled", True))
 
@@ -203,6 +267,7 @@ class ViboardApplication(Gio.Application):
         current = getattr(self, "window", None)
         if current is not None and window is not current:
             return
+        self._last_configure_signature = None
         if not self.auto_show.applying:
             self.auto_show.cancel_hide()
 
@@ -210,6 +275,7 @@ class ViboardApplication(Gio.Application):
         current = getattr(self, "window", None)
         if current is not None and window is not current:
             return
+        self._last_configure_signature = None
         if not self.auto_show.applying:
             self.auto_show.cancel_show()
 
@@ -217,6 +283,7 @@ class ViboardApplication(Gio.Application):
         current = getattr(self, "window", None)
         if current is not None and window is not current:
             return False
+        self._last_configure_signature = None
         self.auto_show.set_window_visible(True)
         self.desktop.set_keyboard_visible(True)
         return False
@@ -225,8 +292,30 @@ class ViboardApplication(Gio.Application):
         current = getattr(self, "window", None)
         if current is not None and window is not current:
             return False
+        self._last_configure_signature = None
         self.auto_show.set_window_visible(False)
         self.desktop.set_keyboard_visible(False)
+        return False
+
+    def _on_normal_window_configure(self, window, event):
+        current = getattr(self, "window", None)
+        if current is not None and window is not current:
+            return False
+        if not window.get_visible() or not window.get_mapped():
+            self._last_configure_signature = None
+            return False
+        signature = (
+            window.pos_x,
+            window.pos_y,
+            window.width,
+            window.height,
+        )
+        previous = getattr(self, "_last_configure_signature", None)
+        self._last_configure_signature = signature
+        if previous is not None and signature != previous:
+            # Moving/resizing our own window is direct user interaction and
+            # can transiently clear text focus on some compositors.
+            self.auto_show.notify_own_activity()
         return False
 
     def set_screen_locked(self, locked):
@@ -275,10 +364,14 @@ class ViboardApplication(Gio.Application):
         )
         window.connect("destroy", self.on_window_destroy)
         window.connect("configure-event", window.on_resize)
+        window.connect(
+            "configure-event", self._on_normal_window_configure
+        )
         window.connect("show", self._on_normal_window_shown)
         window.connect("hide", self._on_normal_window_hidden)
         window.connect("map-event", self._on_normal_window_mapped)
         window.connect("unmap-event", self._on_normal_window_unmapped)
+        self._sync_shell_indicator(window)
         return window
 
     def get_or_create_normal_window(self, backend=None, keyboard_settings=None):
@@ -343,6 +436,64 @@ class ViboardApplication(Gio.Application):
         window.hide()
         window.panel_mode.update_active_tracking(False)
         window.tray.update_tray_menu()
+
+    def _control_show(self):
+        if self._screen_locked:
+            return False
+        window = self.get_or_create_normal_window()
+        if not window.get_visible():
+            self.show_normal_window(force=True)
+        else:
+            window.present()
+        return bool(window.get_visible())
+
+    def _control_hide(self):
+        window = getattr(self, "window", None)
+        if window is None or not window.get_visible():
+            return True
+        window.hide()
+        window.panel_mode.update_active_tracking(False)
+        window.tray.update_tray_menu()
+        return True
+
+    def _control_toggle(self):
+        window = getattr(self, "window", None)
+        if window is not None and window.get_visible():
+            return self._control_hide()
+        return self._control_show()
+
+    def _control_open_settings(self):
+        window = getattr(self, "window", None)
+        if window is None:
+            window = self.ensure_window()
+        opener = getattr(
+            getattr(window, "settings_ui", None),
+            "open_settings_dialog",
+            None,
+        )
+        if opener is None:
+            return False
+        opener()
+        return True
+
+    def _control_quit(self):
+        GLib.idle_add(self._quit_from_control)
+        return True
+
+    def _quit_from_control(self):
+        window = getattr(self, "window", None)
+        if window is not None:
+            try:
+                window.tray.on_tray_quit(None)
+                return False
+            except Exception:
+                pass
+        self.quit()
+        return False
+
+    def _control_visible(self):
+        window = getattr(self, "window", None)
+        return bool(window is not None and window.get_visible())
 
     def rebuild_normal_window(self):
         """Recreate the normal window so a placement change takes effect.

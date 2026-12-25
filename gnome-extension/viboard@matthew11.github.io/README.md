@@ -23,20 +23,22 @@ The extension exposes a versioned session-bus service:
   - `SetDocked(edge, height, connector) -> (ok, info)`
   - `ClearDocked() -> (ok, info)`
   - `SetKeyboardVisible(visible) -> (ok, info)`
+  - `SetIndicatorVisible(visible) -> (ok, info)`
   - `ShowResizeGuide(edge, target_height, connector) -> (ok, info)`
   - `HideResizeGuide() -> (ok, info)`
 - signals: `FocusChanged(active)`, `MonitorsChanged`,
-  `ActiveMonitorChanged(connector)`
+  `ActiveMonitorChanged(connector)`, `ScreenKeyboardChanged(visible)`
 
-The extension advertises the `focus_reporting`, `window_management` and
-`panel_docking` capabilities.
+The extension advertises the `focus_reporting`, `window_management`,
+`panel_docking`, `keyboard_visibility_sync` and `shell_indicator`
+capabilities.
 
 Phase 2 focus reporting combines Shell stage text focus, `IBusManager`
 focus-in/out and `Main.inputMethod` text-input activity inside the Shell.
 Focus-loss transitions are briefly debounced (120 ms) to avoid hiding the
 keyboard during transient focus-out/focus-in pairs when a window or field is
-focused; transitions that belong to Viboard's own windows and dialogs are
-ignored.
+focused; transitions that belong to Viboard's own windows, dialogs and
+window move/resize grabs (plus a short post-grab settle period) are ignored.
 
 Phase 3 window management tracks Viboard's keyboard windows (identified by the
 `viboard-keyboard` / `viboard-lockscreen` window role or the Viboard
@@ -67,8 +69,9 @@ Phase 4 docked panels are implemented in the extension:
 - `ShowResizeGuide` / `HideResizeGuide` drive a thin Shell-owned `St.DrawingArea`
   overlay at the projected panel edge while dragging the resize handle.
 
-Phase 5 (extension `version: 8`, partial) keeps the keyboard reachable and
-clickable above the GNOME Overview / application grid:
+Phase 5 (extension `version: 10`, partial) keeps the keyboard reachable and
+clickable above the GNOME Overview / application grid, adds the optional
+Quick Settings indicator and syncs with GNOME's built-in screen keyboard:
 
 - `Main.overview` `showing` / `shown` temporarily reparent the keyboard window
   actor from `global.window_group` to `Main.layoutManager.uiGroup` directly
@@ -89,6 +92,23 @@ clickable above the GNOME Overview / application grid:
   extension disable restore the actor to its original position in
   `global.window_group`, and restore the Overview modal grab if the Overview is
   still open.
+- the optional GNOME Quick Settings indicator appears while Viboard is running
+  and enabled (`gnome_indicator_enabled`, sent through `SetIndicatorVisible`).
+  It uses a `SystemIndicator` and `QuickMenuToggle` in Quick Settings: the
+  toggle shows/hides Viboard, while its menu offers Settings and Quit. The
+  extension calls Viboard's session-bus control interface
+  (`io.github.matthew11.Viboard.Control`) and watches its name so the indicator
+  disappears when Viboard is not running.
+- GNOME built-in screen-keyboard visibility sync: the extension watches
+  `Main.keyboard` `visibility-changed` and
+  `org.gnome.desktop.a11y.applications screen-keyboard-enabled`, includes
+  `screenKeyboard` in `GetState` and emits `ScreenKeyboardChanged(visible)`.
+  When the built-in GNOME OSK is visible Viboard hides and suppresses automatic
+  show until it closes, avoiding two keyboards at once.
+- explicitly replacing GNOME's built-in screen keyboard (changing its GSettings
+  and restoring it when disabled) is deferred for now: it should not be
+  offered until lock-screen behavior is safely solved, to avoid locking users
+  out of their session.
 
 The extension targets GNOME Shell 45–50 and currently declares only the
 `user` session mode.

@@ -496,8 +496,13 @@ class PanelModeController(ControllerBase):
         # not shrink when that minimum is lowered, so explicitly resize the
         # GDK window as well.  Without this the panel can grow but never
         # shrink, and the saved height diverges from the visible height.
+        # Backends that manage the geometry themselves (the GNOME Shell
+        # extension and EWMH X11) already move and resize the whole frame.
+        # Sending an extra client-side height-only resize first races with
+        # that request and can leave the window at the old top position (a
+        # visible gap at the bottom after shrinking).
         gdk_window = self.host.get_window()
-        if gdk_window is not None:
+        if gdk_window is not None and not self.manages_window_geometry:
             width = self.get_dock_window_width()
             if width > 1:
                 gdk_window.resize(width, target_height)

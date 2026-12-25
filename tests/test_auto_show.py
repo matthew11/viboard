@@ -262,6 +262,63 @@ def test_focus_loss_after_keyboard_popup_closes_is_ignored(monkeypatch):
     assert window.visible is False
 
 
+def test_focus_loss_while_window_is_being_moved_is_ignored(monkeypatch):
+    enable_focus(monkeypatch)
+    controller, app, window = make_controller(
+        visible=True, auto_hide=True
+    )
+
+    controller.notify_own_activity()
+    controller.handle_active(False)
+    pump_timeouts()
+
+    assert app.hidden == 0
+    assert window.visible is True
+    assert controller._hide_timer_id is None
+
+    # Once the move/resize settle window has elapsed, normal focus loss
+    # hides the keyboard again.
+    controller._last_own_activity_at -= (
+        auto_show_module.OWN_ACTIVITY_SETTLE_MS + 1
+    ) * 1000
+    controller.handle_active(False)
+    pump_timeouts()
+
+    assert app.hidden == 1
+    assert window.visible is False
+
+
+def test_notify_own_activity_cancels_pending_hide(monkeypatch):
+    enable_focus(monkeypatch)
+    controller, app, window = make_controller(
+        visible=True, auto_hide=True
+    )
+
+    controller.handle_active(False)
+    assert controller._hide_timer_id is not None
+
+    controller.notify_own_activity()
+    pump_timeouts()
+
+    assert controller._hide_timer_id is None
+    assert app.hidden == 0
+    assert window.visible is True
+
+
+def test_hide_is_postponed_inside_own_activity_settle(monkeypatch):
+    enable_focus(monkeypatch)
+    controller, app, window = make_controller(
+        visible=True, auto_hide=True
+    )
+    controller.notify_own_activity()
+
+    controller._hide_now()
+
+    assert app.hidden == 0
+    assert controller._hide_timer_id is not None
+    controller.cancel_hide()
+
+
 def test_hide_is_postponed_inside_ui_settle(monkeypatch):
     enable_focus(monkeypatch)
     controller, app, window = make_controller(

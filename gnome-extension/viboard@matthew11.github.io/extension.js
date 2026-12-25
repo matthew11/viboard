@@ -11,13 +11,21 @@ import St from 'gi://St';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as IBusManager from 'resource:///org/gnome/shell/misc/ibusManager.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const BUS_NAME = 'io.github.matthew11.Viboard.Shell';
 const OBJECT_PATH = '/io/github/matthew11/Viboard/Shell';
 const INTERFACE = 'io.github.matthew11.Viboard.Shell1';
 const API_VERSION = 1;
+const CONTROL_BUS_NAME = 'io.github.matthew11.Viboard.Control';
+const CONTROL_OBJECT_PATH = '/io/github/matthew11/Viboard/Control';
+const CONTROL_INTERFACE = 'io.github.matthew11.Viboard.Control1';
+const A11Y_APPLICATIONS_SCHEMA = 'org.gnome.desktop.a11y.applications';
+const SCREEN_KEYBOARD_ENABLED_KEY = 'screen-keyboard-enabled';
 const FOCUS_LOSS_DELAY_MS = 120;
+const OWN_WINDOW_SETTLE_MS = 500;
 const RESIZE_GUIDE_HEIGHT = 6;
 const INTERNAL_CONNECTOR_PREFIXES = ['edp', 'lvds', 'dsi'];
 const VIBOARD_APP_ID_PREFIX = 'io.github.matthew11.viboard';
@@ -54,6 +62,11 @@ const IFACE_XML = `
       <arg type="b" direction="out" name="ok"/>
       <arg type="s" direction="out" name="info"/>
     </method>
+    <method name="SetIndicatorVisible">
+      <arg type="b" direction="in" name="visible"/>
+      <arg type="b" direction="out" name="ok"/>
+      <arg type="s" direction="out" name="info"/>
+    </method>
     <method name="ShowResizeGuide">
       <arg type="s" direction="in" name="edge"/>
       <arg type="i" direction="in" name="targetHeight"/>
@@ -71,6 +84,9 @@ const IFACE_XML = `
     <signal name="MonitorsChanged"/>
     <signal name="ActiveMonitorChanged">
       <arg name="connector" type="s"/>
+    </signal>
+    <signal name="ScreenKeyboardChanged">
+      <arg name="visible" type="b"/>
     </signal>
   </interface>
 </node>`;
@@ -126,6 +142,9 @@ export default class ViboardExtension extends Extension {
         this._stageTextFocus = false;
         this._inputMethodFocus = false;
         this._ownWindowFocused = false;
+        this._ownWindowGrab = false;
+        this._ownWindowSettleTimerId = 0;
+        this._ownWindowSettleUntil = 0;
         this._emittedActive = false;
         this._panel = null;
         this._panelStrutActor = null;
@@ -145,13 +164,24 @@ export default class ViboardExtension extends Extension {
         this._overviewFocusDummy = null;
         this._overviewShellFocus = null;
         this._restoringOverviewFocus = false;
+        this._indicatorEnabled = true;
+        this._appRunning = false;
+        this._controlWatcherId = 0;
+        this._indicator = null;
+        this._indicatorToggle = null;
+        this._indicatorIcon = null;
+        this._screenKeyboardSettings = null;
+        this._lastScreenKeyboardVisible = false;
 
         this._connectFocusSignals();
         this._connectWindowTracking();
+        this._connectScreenKeyboardSignals();
+        this._watchControlName();
         this._stageTextFocus = isTextActor(global.stage.key_focus);
         this._inputMethodFocus = this._hasInputMethodFocus();
         this._emittedActive = this._computeRawFocusActive();
         this._lastActiveConnector = this._getActiveMonitorConnector();
+        this._lastScreenKeyboardVisible = this._isScreenKeyboardVisible();
         this._exportDbus(this._generation);
     }
 
@@ -161,7 +191,10 @@ export default class ViboardExtension extends Extension {
         this._cancelOverviewGrabRelease();
         this._restoreKeyboardWindowActor();
         this._destroyOverviewFocusDummy();
+        this._destroyIndicator();
+        this._unwatchControlName();
         this._cancelFocusLossTimer();
+        this._cancelOwnWindowSettle();
         this._destroyResizeGuide();
         this._clearPanelState();
         for (const [object, id] of this._signals) {
@@ -186,6 +219,9 @@ export default class ViboardExtension extends Extension {
         this._stageTextFocus = false;
         this._inputMethodFocus = false;
         this._ownWindowFocused = false;
+        this._ownWindowGrab = false;
+        this._ownWindowSettleTimerId = 0;
+        this._ownWindowSettleUntil = 0;
         this._emittedActive = false;
         this._panel = null;
         this._panelStrutActor = null;
@@ -205,6 +241,14 @@ export default class ViboardExtension extends Extension {
         this._overviewFocusDummy = null;
         this._overviewShellFocus = null;
         this._restoringOverviewFocus = false;
+        this._indicatorEnabled = true;
+        this._appRunning = false;
+        this._controlWatcherId = 0;
+        this._indicator = null;
+        this._indicatorToggle = null;
+        this._indicatorIcon = null;
+        this._screenKeyboardSettings = null;
+        this._lastScreenKeyboardVisible = false;
         if (this._dbusConnection && this._dbusId) {
             try {
                 this._dbusConnection.unregister_object(this._dbusId);
@@ -235,6 +279,10 @@ export default class ViboardExtension extends Extension {
     _connectFocusSignals() {
         this._connect(global.display, 'notify::focus-window',
             () => this._onFocusWindowChanged());
+        this._connect(global.display, 'grab-op-begin',
+            (_display, window) => this._onWindowGrabChanged(window, true));
+        this._connect(global.display, 'grab-op-end',
+            (_display, window) => this._onWindowGrabChanged(window, false));
         this._connect(global.stage, 'notify::key-focus',
             () => this._onStageKeyFocusChanged());
         this._connect(global.stage, 'notify::key-focus',
@@ -275,6 +323,213 @@ export default class ViboardExtension extends Extension {
                 this._inputMethodFocus = this._hasInputMethodFocus();
                 this._syncFocusState('ibus-focus-out');
             });
+        }
+    }
+
+    _connectScreenKeyboardSignals() {
+        this._connect(Main.keyboard, 'visibility-changed',
+            () => this._emitScreenKeyboardChanged('visibility'));
+        try {
+            const settings = new Gio.Settings({
+                schema_id: A11Y_APPLICATIONS_SCHEMA,
+            });
+            this._screenKeyboardSettings = settings;
+            this._connect(settings,
+                `changed::${SCREEN_KEYBOARD_ENABLED_KEY}`,
+                () => this._emitScreenKeyboardChanged('setting', true));
+        } catch (_e) {
+            this._screenKeyboardSettings = null;
+        }
+    }
+
+    _isScreenKeyboardVisible() {
+        try {
+            return Boolean(Main.keyboard?.visible);
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _isScreenKeyboardEnabled() {
+        try {
+            return Boolean(
+                this._screenKeyboardSettings?.get_boolean(
+                    SCREEN_KEYBOARD_ENABLED_KEY));
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _emitScreenKeyboardChanged(reason, force = false) {
+        if (!this._enabled)
+            return;
+        const visible = this._isScreenKeyboardVisible();
+        if (!force && visible === this._lastScreenKeyboardVisible)
+            return;
+        this._lastScreenKeyboardVisible = visible;
+        this._emitSignal('ScreenKeyboardChanged',
+            new GLib.Variant('(b)', [visible]));
+    }
+
+    _watchControlName() {
+        if (this._controlWatcherId)
+            return;
+        try {
+            this._controlWatcherId = Gio.bus_watch_name(
+                Gio.BusType.SESSION,
+                CONTROL_BUS_NAME,
+                Gio.BusNameWatcherFlags.NONE,
+                () => this._onControlNameAppeared(),
+                () => this._onControlNameVanished());
+        } catch (error) {
+            console.debug(
+                `Viboard: could not watch app control name: ${error.message}`);
+            this._controlWatcherId = 0;
+        }
+    }
+
+    _unwatchControlName() {
+        if (this._controlWatcherId) {
+            try {
+                Gio.bus_unwatch_name(this._controlWatcherId);
+            } catch (_e) {
+                // Already unwatched during Shell shutdown.
+            }
+            this._controlWatcherId = 0;
+        }
+        this._appRunning = false;
+    }
+
+    _onControlNameAppeared() {
+        this._appRunning = true;
+        this._syncIndicator();
+    }
+
+    _onControlNameVanished() {
+        this._appRunning = false;
+        this._syncIndicator();
+    }
+
+    _callViboardControl(method) {
+        try {
+            Gio.DBus.session.call(
+                CONTROL_BUS_NAME,
+                CONTROL_OBJECT_PATH,
+                CONTROL_INTERFACE,
+                method,
+                null,
+                new GLib.VariantType('(b)'),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                null,
+                (connection, result) => {
+                    try {
+                        connection.call_finish(result);
+                    } catch (_e) {
+                        // The app may exit (Quit) before replying.
+                    }
+                });
+        } catch (error) {
+            console.debug(
+                `Viboard: control call ${method} failed: ${error.message}`);
+        }
+    }
+
+    _ensureIndicator() {
+        if (this._indicator)
+            return true;
+        try {
+            const quickSettings = Main.panel?.statusArea?.quickSettings;
+            if (!quickSettings ||
+                typeof quickSettings.addExternalIndicator !== 'function')
+                return false;
+            const indicator = new QuickSettings.SystemIndicator();
+            const icon = new St.Icon({
+                icon_name: 'input-keyboard-symbolic',
+                style_class: 'system-status-icon',
+            });
+            indicator.add_child(icon);
+            indicator.visible = true;
+            const toggle = new QuickSettings.QuickMenuToggle({
+                title: 'Viboard',
+                iconName: 'input-keyboard-symbolic',
+            });
+            toggle.menu.setHeader(
+                new Gio.ThemedIcon({name: 'input-keyboard-symbolic'}),
+                'Viboard',
+                'On-screen keyboard');
+            const settingsItem = new PopupMenu.PopupMenuItem('Settings');
+            settingsItem.connect('activate',
+                () => this._callViboardControl('OpenSettings'));
+            toggle.menu.addMenuItem(settingsItem);
+            toggle.menu.addMenuItem(
+                new PopupMenu.PopupSeparatorMenuItem());
+            const quitItem = new PopupMenu.PopupMenuItem('Quit Viboard');
+            quitItem.connect('activate',
+                () => this._callViboardControl('Quit'));
+            toggle.menu.addMenuItem(quitItem);
+            toggle.connect('clicked',
+                () => this._callViboardControl('Toggle'));
+            indicator.quickSettingsItems.push(toggle);
+            quickSettings.addExternalIndicator(indicator);
+            this._indicator = indicator;
+            this._indicatorIcon = icon;
+            this._indicatorToggle = toggle;
+            return true;
+        } catch (error) {
+            console.debug(
+                `Viboard: could not create Quick Settings indicator: ` +
+                `${error.message}`);
+            this._indicator = null;
+            this._indicatorIcon = null;
+            this._indicatorToggle = null;
+            return false;
+        }
+    }
+
+    _destroyIndicator() {
+        const indicator = this._indicator;
+        this._indicator = null;
+        this._indicatorIcon = null;
+        this._indicatorToggle = null;
+        if (!indicator)
+            return;
+        try {
+            for (const item of indicator.quickSettingsItems ?? []) {
+                try {
+                    item.destroy();
+                } catch (_e) {
+                    // Item may already be gone.
+                }
+            }
+            indicator.quickSettingsItems = [];
+            indicator.destroy();
+        } catch (_e) {
+            // Indicator may already be gone during Shell shutdown.
+        }
+    }
+
+    _syncIndicator() {
+        const shouldShow = Boolean(
+            this._enabled && this._indicatorEnabled && this._appRunning);
+        if (!shouldShow) {
+            this._destroyIndicator();
+            return;
+        }
+        if (!this._ensureIndicator())
+            return;
+        try {
+            const visible = Boolean(this._keyboardVisible);
+            this._indicator.visible = true;
+            if (this._indicatorIcon)
+                this._indicatorIcon.visible = true;
+            if (this._indicatorToggle) {
+                this._indicatorToggle.checked = visible;
+                this._indicatorToggle.subtitle =
+                    visible ? 'Visible' : 'Hidden';
+            }
+        } catch (_e) {
+            // Keep the indicator alive even if its label update fails.
         }
     }
 
@@ -1154,6 +1409,64 @@ export default class ViboardExtension extends Extension {
             this._inputMethodFocus);
     }
 
+    _isOwnWindow(window) {
+        if (!window)
+            return false;
+        return isViboardWindow(window) ||
+            this._isViboardKeyboardWindow(window);
+    }
+
+    _ownWindowInteractionActive() {
+        if (this._ownWindowGrab)
+            return true;
+        return this._ownWindowSettleUntil > 0 &&
+            GLib.get_monotonic_time() < this._ownWindowSettleUntil;
+    }
+
+    _cancelOwnWindowSettle() {
+        if (this._ownWindowSettleTimerId) {
+            GLib.source_remove(this._ownWindowSettleTimerId);
+            this._ownWindowSettleTimerId = 0;
+        }
+        this._ownWindowSettleUntil = 0;
+    }
+
+    _scheduleOwnWindowSettle() {
+        this._cancelOwnWindowSettle();
+        this._ownWindowSettleUntil =
+            GLib.get_monotonic_time() + OWN_WINDOW_SETTLE_MS * 1000;
+        this._ownWindowSettleTimerId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, OWN_WINDOW_SETTLE_MS, () => {
+                this._ownWindowSettleTimerId = 0;
+                this._ownWindowSettleUntil = 0;
+                this._syncFocusState('own-window-grab-end');
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _onWindowGrabChanged(window, began) {
+        if (!this._enabled || !this._isOwnWindow(window))
+            return;
+        if (began) {
+            this._cancelOwnWindowSettle();
+            this._ownWindowGrab = true;
+            this._cancelFocusLossTimer();
+            if (!Main.sessionMode?.isLocked && Boolean(this._keyboardVisible) &&
+                !this._emittedActive) {
+                // A compositor grab (moving/resizing our own window) can
+                // briefly clear text focus before Mutter reports focus on the
+                // grabbed window. Keep the keyboard shown while the grab is
+                // active instead of treating it as a real focus loss.
+                this._setFocusActive(true, 'own-window-grab');
+            }
+            return;
+        }
+        if (!this._ownWindowGrab)
+            return;
+        this._ownWindowGrab = false;
+        this._scheduleOwnWindowSettle();
+    }
+
     _onFocusWindowChanged() {
         this._emitActiveMonitorChanged();
         const window = global.display.focus_window;
@@ -1189,6 +1502,8 @@ export default class ViboardExtension extends Extension {
     _onSessionModeUpdated() {
         if (Main.sessionMode?.isLocked) {
             this._cancelFocusLossTimer();
+            this._cancelOwnWindowSettle();
+            this._ownWindowGrab = false;
             this._ownWindowFocused = false;
             this._setFocusActive(false, 'session-locked');
             return;
@@ -1205,7 +1520,7 @@ export default class ViboardExtension extends Extension {
             this._setFocusActive(false, reason);
             return;
         }
-        if (this._ownWindowFocused) {
+        if (this._ownWindowFocused || this._ownWindowInteractionActive()) {
             this._cancelFocusLossTimer();
             return;
         }
@@ -1223,6 +1538,7 @@ export default class ViboardExtension extends Extension {
                 GLib.PRIORITY_DEFAULT, FOCUS_LOSS_DELAY_MS, () => {
                     this._focusTimerId = 0;
                     if (!this._enabled || this._ownWindowFocused ||
+                        this._ownWindowInteractionActive() ||
                         Main.sessionMode?.isLocked)
                         return GLib.SOURCE_REMOVE;
                     if (!this._computeRawFocusActive())
@@ -1277,10 +1593,22 @@ export default class ViboardExtension extends Extension {
                 'focus_reporting',
                 'window_management',
                 'panel_docking',
+                'keyboard_visibility_sync',
+                'shell_indicator',
             ],
             focus: {
                 active: Boolean(this._emittedActive),
                 locked: Boolean(Main.sessionMode?.isLocked),
+            },
+            screenKeyboard: {
+                visible: this._isScreenKeyboardVisible(),
+                enabled: this._isScreenKeyboardEnabled(),
+            },
+            indicator: {
+                enabled: Boolean(this._indicatorEnabled),
+                appRunning: Boolean(this._appRunning),
+                visible: Boolean(this._indicator),
+                keyboardVisible: Boolean(this._keyboardVisible),
             },
             monitors: this._monitorList(),
             panel: this._panel ? {
@@ -1361,8 +1689,18 @@ export default class ViboardExtension extends Extension {
                 }
                 this._syncPanelStrut();
                 this._syncKeyboardOverviewLayer();
+                this._syncIndicator();
                 invocation.return_value(GLib.Variant.new(
                     '(bs)', [true, `visible=${this._keyboardVisible}`]));
+                return;
+            }
+            case 'SetIndicatorVisible': {
+                const [visible] = parameters.deepUnpack();
+                this._indicatorEnabled = Boolean(visible);
+                this._syncIndicator();
+                invocation.return_value(GLib.Variant.new(
+                    '(bs)',
+                    [true, `indicator=${this._indicatorEnabled}`]));
                 return;
             }
             case 'ShowResizeGuide': {

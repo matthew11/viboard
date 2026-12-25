@@ -100,6 +100,7 @@ class VirtualKeyboard(Gtk.Window):
     style_variant = shared_setting("style_variant")
     start_minimized = shared_setting("start_minimized")
     tray_icon_enabled = shared_setting("tray_icon_enabled")
+    gnome_indicator_enabled = shared_setting("gnome_indicator_enabled")
     layout_lock = shared_setting("layout_lock")
     sandbox_kwin_rule_notice_seen = shared_setting(
         "sandbox_kwin_rule_notice_seen"
@@ -228,6 +229,7 @@ class VirtualKeyboard(Gtk.Window):
             self.style_variant = "onboard"
             self.start_minimized = False
             self.tray_icon_enabled = True
+            self.gnome_indicator_enabled = True
             self.sandbox_kwin_rule_notice_seen = False
             self.key_repeat_enabled = True
             self.key_repeat_interval_ms = self.KEY_REPEAT_DEFAULT_INTERVAL_MS
@@ -633,6 +635,25 @@ class VirtualKeyboard(Gtk.Window):
 
 
 
+
+    def set_gnome_indicator_enabled(self, enabled, sync_controls=True):
+        if self.lockscreen_mode:
+            return
+        enabled = bool(enabled)
+        if enabled == self.gnome_indicator_enabled:
+            return
+        self.gnome_indicator_enabled = enabled
+        self.settings_io.save_settings()
+        setter = getattr(
+            self.desktop, "set_shell_indicator_visible", None
+        )
+        if setter is not None:
+            try:
+                setter(enabled)
+            except Exception:
+                pass
+        if sync_controls:
+            self.settings_ui.sync_display_controls()
 
     def set_start_minimized(self, enabled):
         enabled = bool(enabled)

@@ -99,6 +99,15 @@ def read_settings(settings=None, languages=None):
     return host
 
 
+def test_gnome_indicator_setting_defaults_and_roundtrips():
+    assert read_settings().gnome_indicator_enabled is True
+    assert (
+        read_settings({"gnome_indicator_enabled": False})
+        .gnome_indicator_enabled
+        is False
+    )
+
+
 FULL_CONFIG = """\
 [DEFAULT]
 appearance = {"floating":{"style_variant":"enhanced","bg_color":"10, 20, 30","opacity":"0.75","show_altgr_values":true,"show_shifted_values":"non_letters","key_font_family":"Noto Sans"}}

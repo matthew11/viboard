@@ -36,6 +36,7 @@ class DesktopCapabilities:
     lockscreen_overlay: bool = False
     docked_panel: bool = False
     keyboard_visibility_sync: bool = False
+    shell_indicator: bool = False
 
     # Backwards-compatible read-only aliases for the old KWin-specific names.
     @property
@@ -91,6 +92,7 @@ class DesktopCallbacks:
     on_screen_locked_changed: Optional[Callable[[bool], None]] = None
     on_layout_changed: Optional[Callable[[], None]] = None
     on_capabilities_changed: Optional[Callable[[], None]] = None
+    on_screen_keyboard_changed: Optional[Callable[[bool], None]] = None
 
 
 class DesktopBackend(ABC):
@@ -197,6 +199,9 @@ class DesktopBackend(ABC):
 
     def set_keyboard_visible(self, visible):
         """Synchronize desktop keyboard state with window visibility."""
+
+    def set_shell_indicator_visible(self, visible):
+        """Enable/disable the desktop shell's optional Viboard indicator."""
 
     def deactivate_keyboard(self, ignore=True):
         """Mark the on-screen keyboard inactive."""

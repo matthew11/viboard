@@ -31,6 +31,7 @@ class GnomeBridge:
         self,
         on_changed=None,
         on_focus_changed=None,
+        on_screen_keyboard_changed=None,
         connection=None,
     ):
         self.on_changed: Optional[Callable[["GnomeBridge"], None]] = (
@@ -39,6 +40,9 @@ class GnomeBridge:
         self.on_focus_changed: Optional[Callable[[bool], None]] = (
             on_focus_changed
         )
+        self.on_screen_keyboard_changed: Optional[
+            Callable[[bool], None]
+        ] = on_screen_keyboard_changed
         self._connection = connection
         self._owns_connection = connection is None
         self._running = False
@@ -46,6 +50,7 @@ class GnomeBridge:
         self._focus_subscription_id = None
         self._monitors_subscription_id = None
         self._active_monitor_subscription_id = None
+        self._screen_keyboard_subscription_id = None
         self._active_monitor_listeners = []
         self._monitors_changed_listeners = []
         self._generation = 0
@@ -54,6 +59,7 @@ class GnomeBridge:
         self.connected = False
         self.available = False
         self.focus_active = None
+        self.screen_keyboard_visible = None
         self.last_error = ""
 
     @property
@@ -149,6 +155,21 @@ class GnomeBridge:
             )
         except GLib.Error:
             self._active_monitor_subscription_id = None
+        try:
+            self._screen_keyboard_subscription_id = (
+                self._connection.signal_subscribe(
+                    BUS_NAME,
+                    INTERFACE,
+                    "ScreenKeyboardChanged",
+                    OBJECT_PATH,
+                    None,
+                    Gio.DBusSignalFlags.NONE,
+                    self._on_screen_keyboard_changed_signal,
+                    None,
+                )
+            )
+        except GLib.Error:
+            self._screen_keyboard_subscription_id = None
         self._running = True
         self.refresh_sync()
         return True
@@ -167,6 +188,7 @@ class GnomeBridge:
                 self._focus_subscription_id,
                 self._monitors_subscription_id,
                 self._active_monitor_subscription_id,
+                self._screen_keyboard_subscription_id,
             ):
                 if subscription_id is None:
                     continue
@@ -178,6 +200,7 @@ class GnomeBridge:
         self._focus_subscription_id = None
         self._monitors_subscription_id = None
         self._active_monitor_subscription_id = None
+        self._screen_keyboard_subscription_id = None
         self._active_monitor_listeners = []
         self._monitors_changed_listeners = []
         if self._owns_connection:
@@ -186,8 +209,10 @@ class GnomeBridge:
         self.connected = False
         self.available = False
         self.focus_active = None
+        self.screen_keyboard_visible = None
         self.on_changed = None
         self.on_focus_changed = None
+        self.on_screen_keyboard_changed = None
 
     def refresh(self):
         """Request the current state from the extension."""
@@ -254,6 +279,9 @@ class GnomeBridge:
         self.connected = True
         self.available = bool(compatible)
         self.focus_active = self._extract_focus_active(state)
+        self.screen_keyboard_visible = self._extract_screen_keyboard_visible(
+            state
+        )
         if compatible:
             self.last_error = ""
         else:
@@ -316,6 +344,11 @@ class GnomeBridge:
     def set_keyboard_visible(self, visible):
         parameters = GLib.Variant("(b)", [bool(visible)])
         result = self._call_sync("SetKeyboardVisible", parameters, "(bs)")
+        return bool(result and result[0])
+
+    def set_indicator_visible(self, visible):
+        parameters = GLib.Variant("(b)", [bool(visible)])
+        result = self._call_sync("SetIndicatorVisible", parameters, "(bs)")
         return bool(result and result[0])
 
     def show_resize_guide(self, edge, target_height, connector=""):
@@ -392,6 +425,18 @@ class GnomeBridge:
                 raise ValueError(
                     "extension focus.active must be a boolean"
                 )
+        if "screenKeyboard" in state:
+            screen_keyboard = state["screenKeyboard"]
+            if not isinstance(screen_keyboard, dict):
+                raise ValueError(
+                    "extension screenKeyboard state must be an object"
+                )
+            if "visible" in screen_keyboard and not isinstance(
+                screen_keyboard["visible"], bool
+            ):
+                raise ValueError(
+                    "extension screenKeyboard.visible must be a boolean"
+                )
         return state
 
     @staticmethod
@@ -401,6 +446,16 @@ class GnomeBridge:
             return None
         active = focus.get("active")
         return active if isinstance(active, bool) else None
+
+    @staticmethod
+    def _extract_screen_keyboard_visible(state):
+        screen_keyboard = (
+            state.get("screenKeyboard") if isinstance(state, dict) else None
+        )
+        if not isinstance(screen_keyboard, dict):
+            return None
+        visible = screen_keyboard.get("visible")
+        return visible if isinstance(visible, bool) else None
 
     def _on_focus_changed_signal(
         self,
@@ -471,6 +526,34 @@ class GnomeBridge:
             except Exception:
                 pass
 
+    def _on_screen_keyboard_changed_signal(
+        self,
+        _connection,
+        _sender_name,
+        _object_path,
+        _interface_name,
+        _signal_name,
+        parameters,
+        _user_data=None,
+    ):
+        if not self._running:
+            return
+        try:
+            unpacked = parameters.unpack()
+            visible = bool(unpacked[0])
+        except (ValueError, TypeError, IndexError):
+            return
+        self.screen_keyboard_visible = visible
+        if isinstance(self.state, dict):
+            screen_keyboard = self.state.get("screenKeyboard")
+            if not isinstance(screen_keyboard, dict):
+                screen_keyboard = {}
+                self.state["screenKeyboard"] = screen_keyboard
+            screen_keyboard["visible"] = visible
+        callback = self.on_screen_keyboard_changed
+        if callback is not None:
+            callback(visible)
+
     def _on_name_owner_changed(
         self,
         _connection,
@@ -507,6 +590,7 @@ class GnomeBridge:
         self.connected = False
         self.available = False
         self.focus_active = None
+        self.screen_keyboard_visible = None
         self.last_error = reason
         if changed:
             self._notify_changed()

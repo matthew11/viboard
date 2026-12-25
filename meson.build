@@ -44,6 +44,7 @@ install_data(
     'viboard/display_server.py',
     'viboard/gesture.py',
     'viboard/gnome_bridge.py',
+    'viboard/gnome_control.py',
     'viboard/gnome_extension.py',
     'viboard/gtk.py',
     'viboard/header_bar.py',
