@@ -439,3 +439,50 @@ def test_tray_disabled_hint_only_suggests_supported_auto_show(keyboard):
     )
     detail = keyboard.tray.get_tray_disabled_hint_detail()
     assert "Show automatically when a text field is focused" in detail
+
+
+def test_about_dialog_is_non_modal_and_non_blocking(keyboard):
+    dialog = keyboard.tray.create_about_dialog()
+    assert dialog.get_modal() is False
+    dialog.destroy()
+
+    keyboard.tray.on_tray_about()
+    pump()
+    opened = keyboard.tray.about_dialog
+    assert opened is not None
+    assert opened.get_visible() is True
+    assert opened.get_modal() is False
+
+    # Opening About again presents the existing non-modal window.
+    keyboard.tray.on_tray_about()
+    pump()
+    assert keyboard.tray.about_dialog is opened
+
+    opened.destroy()
+    pump()
+    assert keyboard.tray.about_dialog is None
+
+
+def test_about_dialog_custom_buttons_keep_dialog_open(
+    keyboard, monkeypatch
+):
+    opened = []
+    monkeypatch.setattr(
+        keyboard.tray,
+        "open_url",
+        lambda url: opened.append(url) or True,
+    )
+    keyboard.tray.on_tray_about()
+    pump()
+    dialog = keyboard.tray.about_dialog
+    assert dialog is not None
+
+    dialog.response(keyboard.tray.ABOUT_HOMEPAGE_RESPONSE)
+    dialog.response(keyboard.tray.ABOUT_REPORT_BUGS_RESPONSE)
+    pump()
+    assert opened == [APP_HOMEPAGE_URL, APP_ISSUE_TRACKER_URL]
+    assert keyboard.tray.about_dialog is dialog
+
+    dialog.response(Gtk.ResponseType.DELETE_EVENT)
+    pump()
+    assert keyboard.tray.about_dialog is None

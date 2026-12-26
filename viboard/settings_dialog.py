@@ -33,18 +33,26 @@ from .ui_availability import (
     VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP,
     docking_available,
 )
+from .appearance import (
+    APPEARANCE_DOCKED_LANDSCAPE,
+    APPEARANCE_DOCKED_PORTRAIT,
+    APPEARANCE_FLOATING_LANDSCAPE,
+    APPEARANCE_FLOATING_PORTRAIT,
+    APPEARANCE_LOCKSCREEN_LANDSCAPE,
+    APPEARANCE_LOCKSCREEN_PORTRAIT,
+    APPEARANCE_MODES,
+    is_lockscreen_profile,
+)
 from .header_layout import (
     HEADER_HEIGHT_MAX,
     HEADER_HEIGHT_MIN,
     HEADER_HEIGHT_STEP,
     HEADER_ITEM_REGISTRY,
-    HEADER_LAYOUT_DOCKED,
-    HEADER_LAYOUT_FLOATING,
     HEADER_SECTION_LEFT,
     HEADER_SECTION_RIGHT,
     HEADER_SECTIONS,
     get_item_option,
-    header_layout_mode,
+    header_item_lockscreen_allowed,
 )
 from .keymaps import DEFAULT_KEY_MAP
 from .panel import (
@@ -71,6 +79,28 @@ from .xkb_layouts import (
     STYLES,
     normalize_arrangement,
 )
+
+
+# The stack switcher labels use compact orientation glyphs so the six profile
+# tabs fit comfortably.  Dropdowns and confirmation dialogs use the full
+# descriptive names where there is enough room.
+APPEARANCE_PROFILE_PAGES = (
+    (APPEARANCE_FLOATING_PORTRAIT, "Floating ▯"),
+    (APPEARANCE_FLOATING_LANDSCAPE, "Floating ▭"),
+    (APPEARANCE_DOCKED_PORTRAIT, "Docked ▯"),
+    (APPEARANCE_DOCKED_LANDSCAPE, "Docked ▭"),
+    (APPEARANCE_LOCKSCREEN_PORTRAIT, "Lock screen ▯"),
+    (APPEARANCE_LOCKSCREEN_LANDSCAPE, "Lock screen ▭"),
+)
+APPEARANCE_PROFILE_LABELS = {
+    APPEARANCE_FLOATING_PORTRAIT: "Floating · Portrait",
+    APPEARANCE_FLOATING_LANDSCAPE: "Floating · Landscape",
+    APPEARANCE_DOCKED_PORTRAIT: "Docked · Portrait",
+    APPEARANCE_DOCKED_LANDSCAPE: "Docked · Landscape",
+    APPEARANCE_LOCKSCREEN_PORTRAIT: "Lock screen · Portrait",
+    APPEARANCE_LOCKSCREEN_LANDSCAPE: "Lock screen · Landscape",
+}
+APPEARANCE_PROFILE_SHORT_LABELS = dict(APPEARANCE_PROFILE_PAGES)
 
 
 def header_key_suggestion_display(value, label=None):
@@ -101,6 +131,8 @@ def header_key_completion_match(
 
 class SettingsDialogController(ControllerBase):
     """Builds and synchronizes the settings dialog."""
+
+    PROFILE_PREVIEW_RETURN_RESPONSE = 100
 
     def __init__(self, host):
         super().__init__(host)
@@ -136,6 +168,11 @@ class SettingsDialogController(ControllerBase):
         self.settings_header_options_boxes = {}
         self.settings_header_option_controls = {}
         self.settings_header_alternative_editors = {}
+        self.header_copy_combo = None
+        self.header_copy_button = None
+        self.header_preview_revealer = None
+        self.header_preview_bar = None
+        self.header_preview_label = None
         self.settings_modifier_action_combos = {}
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
@@ -165,15 +202,22 @@ class SettingsDialogController(ControllerBase):
         self.appearance_shifted_combos = {}
         self.appearance_font_buttons = {}
         self.appearance_font_reset_buttons = {}
+        self.appearance_copy_combo = None
+        self.appearance_copy_button = None
+        self.appearance_preview_revealer = None
+        self.appearance_preview_bar = None
+        self.appearance_preview_label = None
         self.settings_appearance_mode_stack = None
         self.settings_appearance_mode_switcher = None
-        self._placement_snapshot = None
         self._syncing_hold_controls = False
         self._syncing_display_controls = False
         self._syncing_layout_items = False
         self._syncing_row_visibility = False
         self._syncing_header_controls = False
         self._syncing_header_options = False
+        self._syncing_preview_controls = False
+        self._suppress_auto_preview = False
+        self._disposing = False
 
     def create_settings_page(self):
         page = Gtk.Grid(column_spacing=12, row_spacing=10)
@@ -337,14 +381,20 @@ class SettingsDialogController(ControllerBase):
         )
         height_box.pack_start(height_spin, False, False, 0)
         height_box.pack_start(Gtk.Label(label="px"), False, False, 0)
+        lockscreen_profile = is_lockscreen_profile(mode)
         show_header_check = Gtk.CheckButton(label="Show header")
         show_header_check.set_active(
-            self.host.header_ui.get_header_enabled(mode)
+            True
+            if lockscreen_profile
+            else self.host.header_ui.get_header_enabled(mode)
         )
         show_header_check.set_tooltip_text(
-            "Show the header in this mode. When disabled, the header and "
-            "its controls are hidden."
+            "The lock screen header cannot be disabled."
+            if lockscreen_profile
+            else "Show the header in this mode. When disabled, the header "
+            "and its controls are hidden."
         )
+        show_header_check.set_sensitive(not lockscreen_profile)
         show_header_check.connect(
             "toggled",
             self.on_settings_header_enabled_toggled,
@@ -356,11 +406,16 @@ class SettingsDialogController(ControllerBase):
         page.attach(height_box, 1, 1, 1, 1)
         show_close_check = Gtk.CheckButton(label="Show close button")
         show_close_check.set_active(
-            self.host.header_ui.get_header_show_close(mode)
+            True
+            if lockscreen_profile
+            else self.host.header_ui.get_header_show_close(mode)
         )
         show_close_check.set_tooltip_text(
-            "Show the window close button in this mode's header."
+            "The lock screen close button cannot be hidden."
+            if lockscreen_profile
+            else "Show the window close button in this mode's header."
         )
+        show_close_check.set_sensitive(not lockscreen_profile)
         show_close_check.connect(
             "toggled",
             self.on_settings_header_show_close_toggled,
@@ -572,13 +627,14 @@ class SettingsDialogController(ControllerBase):
         if self.settings_dialog is not None:
             self.settings_dialog.present()
             return
+        self._suppress_auto_preview = True
 
         dialog = Gtk.Dialog(
             title=f"Options for {APP_DISPLAY_NAME}",
-            transient_for=self.dialog_parent(),
-            # Keep settings non-modal: the keyboard stays interactive for live
-            # preview, and a modal grab would block the lock-screen overlay
-            # window while the screen is locked.
+            # The Settings window is owned by the application, not the
+            # keyboard window, so it keeps its state and stays visible across
+            # floating/docked window rebuilds.  Keep it non-modal so preview
+            # remains interactive.
             modal=False,
         )
         dialog.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -637,7 +693,9 @@ class SettingsDialogController(ControllerBase):
             "Viboard; without a tray icon, launch Viboard again or run "
             "`viboard --toggle` to show it."
         )
-        tray_icon_check.connect("toggled", self.host.tray.on_settings_tray_icon_toggled)
+        tray_icon_check.connect(
+            "toggled", self.on_settings_tray_icon_toggled
+        )
         general_page.attach(tray_icon_check, 0, 3, 2, 1)
         self.settings_tray_icon_check = tray_icon_check
 
@@ -914,31 +972,58 @@ class SettingsDialogController(ControllerBase):
         )
         appearance_mode_stack.set_transition_duration(120)
         appearance_mode_stack.set_hexpand(True)
-        for mode, mode_label in (
-            (HEADER_LAYOUT_FLOATING, "Floating"),
-            (HEADER_LAYOUT_DOCKED, "Docked"),
-        ):
+        for mode, mode_label in APPEARANCE_PROFILE_PAGES:
             appearance_mode_stack.add_titled(
                 self.create_appearance_mode_page(mode), mode, mode_label
             )
         appearance_mode_switcher = Gtk.StackSwitcher()
         appearance_mode_switcher.set_stack(appearance_mode_stack)
         appearance_mode_switcher.set_halign(Gtk.Align.START)
+        self.set_profile_switcher_tooltips(appearance_mode_switcher)
+        (
+            self.appearance_preview_revealer,
+            self.appearance_preview_bar,
+            self.appearance_preview_label,
+        ) = self.create_preview_banner()
         appearance_page.pack_start(
             appearance_mode_switcher, False, False, 0
         )
-        appearance_page.pack_start(appearance_mode_stack, False, False, 0)
+        appearance_page.pack_start(
+            self.appearance_preview_revealer, False, False, 0
+        )
+        appearance_page.pack_start(
+            appearance_mode_stack, True, True, 0
+        )
         self.settings_appearance_mode_stack = appearance_mode_stack
         self.settings_appearance_mode_switcher = appearance_mode_switcher
+        (
+            appearance_copy_bar,
+            self.appearance_copy_combo,
+            self.appearance_copy_button,
+        ) = self.create_copy_bar(
+            "Copy appearance",
+            "Source profile for copying the appearance settings. "
+            "The header settings are copied separately.",
+            "Copy the selected profile's appearance settings here. "
+            "Header settings are not changed.",
+            self.on_settings_appearance_copy_clicked,
+        )
+        self.appearance_copy_combo.connect(
+            "changed", self.on_appearance_copy_combo_changed
+        )
+        appearance_mode_stack.connect(
+            "notify::visible-child",
+            self.on_appearance_mode_stack_changed,
+        )
+        appearance_page.pack_end(
+            appearance_copy_bar, False, False, 0
+        )
 
         header_mode_stack = Gtk.Stack()
         header_mode_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         header_mode_stack.set_transition_duration(120)
         header_mode_stack.set_hexpand(True)
-        for mode, mode_label in (
-            (HEADER_LAYOUT_FLOATING, "Floating"),
-            (HEADER_LAYOUT_DOCKED, "Docked"),
-        ):
+        for mode, mode_label in APPEARANCE_PROFILE_PAGES:
             header_mode_stack.add_titled(
                 self.create_header_mode_page(mode), mode, mode_label
             )
@@ -946,6 +1031,7 @@ class SettingsDialogController(ControllerBase):
         header_mode_switcher = Gtk.StackSwitcher()
         header_mode_switcher.set_stack(header_mode_stack)
         header_mode_switcher.set_halign(Gtk.Align.START)
+        self.set_profile_switcher_tooltips(header_mode_switcher)
 
         header_scroller = Gtk.ScrolledWindow()
         header_scroller.set_policy(
@@ -965,12 +1051,40 @@ class SettingsDialogController(ControllerBase):
         header_hint.set_line_wrap(True)
         header_hint.set_sensitive(False)
 
+        (
+            self.header_preview_revealer,
+            self.header_preview_bar,
+            self.header_preview_label,
+        ) = self.create_preview_banner()
         header_page.pack_start(header_mode_switcher, False, False, 0)
+        header_page.pack_start(
+            self.header_preview_revealer, False, False, 0
+        )
         header_page.pack_start(header_scroller, True, True, 0)
         header_page.pack_start(header_hint, False, False, 0)
 
         self.settings_header_mode_stack = header_mode_stack
         self.settings_header_mode_switcher = header_mode_switcher
+        (
+            header_copy_bar,
+            self.header_copy_combo,
+            self.header_copy_button,
+        ) = self.create_copy_bar(
+            "Copy header",
+            "Source profile for copying the header configuration. "
+            "Appearance settings are copied separately.",
+            "Copy the selected profile's header here. "
+            "Appearance settings are not changed.",
+            self.on_settings_header_copy_clicked,
+        )
+        self.header_copy_combo.connect(
+            "changed", self.on_header_copy_combo_changed
+        )
+        header_mode_stack.connect(
+            "notify::visible-child",
+            self.on_header_mode_stack_changed,
+        )
+        header_page.pack_end(header_copy_bar, False, False, 0)
 
         support_label = Gtk.Label(label="Desktop support", xalign=0)
         if capabilities.support_install:
@@ -1196,11 +1310,6 @@ class SettingsDialogController(ControllerBase):
         dialog.set_default_size(640, 520)
 
         self.settings_dialog = dialog
-        self._placement_snapshot = (
-            self.host.window_mode,
-            self.host.dock_height,
-            self.host.dock_monitor,
-        )
         self.host.tray.sync_tray_icon_controls()
         self.sync_hold_controls()
         self.sync_modifier_action_controls()
@@ -1213,25 +1322,45 @@ class SettingsDialogController(ControllerBase):
         # Gtk.Stack does not keep a pre-realize visible-child override once the
         # dialog is shown, so select the active mode after realization. Use a
         # zero-duration first switch to avoid a visible cross-fade on open.
-        if self.settings_header_mode_stack is not None:
-            self.settings_header_mode_stack.set_transition_duration(0)
-            self.settings_header_mode_stack.set_visible_child_name(
-                header_layout_mode(self.host.window_mode)
-            )
-            self.settings_header_mode_stack.set_transition_duration(120)
-        if self.settings_appearance_mode_stack is not None:
-            self.settings_appearance_mode_stack.set_transition_duration(0)
-            self.settings_appearance_mode_stack.set_visible_child_name(
-                header_layout_mode(self.host.window_mode)
-            )
-            self.settings_appearance_mode_stack.set_transition_duration(120)
+        self._suppress_auto_preview = True
+        try:
+            active_profile = self.host.appearance_ui.active_mode()
+            if self.settings_header_mode_stack is not None:
+                self.settings_header_mode_stack.set_transition_duration(0)
+                self.settings_header_mode_stack.set_visible_child_name(
+                    active_profile
+                )
+                self.settings_header_mode_stack.set_transition_duration(120)
+            if self.settings_appearance_mode_stack is not None:
+                self.settings_appearance_mode_stack.set_transition_duration(0)
+                self.settings_appearance_mode_stack.set_visible_child_name(
+                    active_profile
+                )
+                self.settings_appearance_mode_stack.set_transition_duration(120)
+            self.refresh_copy_controls()
+        finally:
+            self._suppress_auto_preview = False
+        self.set_profile_switcher_tooltips(
+            self.settings_header_mode_switcher
+        )
+        self.set_profile_switcher_tooltips(
+            self.settings_appearance_mode_switcher
+        )
+        self.sync_preview_controls()
 
     def on_settings_dialog_response(self, dialog, response_id):
         dialog.destroy()
 
+    def dispose(self):
+        """Destroy the dialog without restoring a preview during app shutdown."""
+        self._disposing = True
+        dialog = self.settings_dialog
+        if dialog is not None:
+            dialog.destroy()
+        self._disposing = False
+
     def on_settings_dialog_destroy(self, dialog):
-        snapshot = self._placement_snapshot
-        self._placement_snapshot = None
+        disposing = self._disposing
         self.settings_dialog = None
         self.settings_gesture_check = None
         self.settings_visual_feedback_check = None
@@ -1264,6 +1393,11 @@ class SettingsDialogController(ControllerBase):
         self.settings_header_options_boxes = {}
         self.settings_header_option_controls = {}
         self.settings_header_alternative_editors = {}
+        self.header_copy_combo = None
+        self.header_copy_button = None
+        self.header_preview_revealer = None
+        self.header_preview_bar = None
+        self.header_preview_label = None
         self.settings_modifier_action_combos = {}
         self.settings_modifier_long_press_delay = None
         self.settings_notebook = None
@@ -1296,10 +1430,24 @@ class SettingsDialogController(ControllerBase):
         self.appearance_shifted_combos = {}
         self.appearance_font_buttons = {}
         self.appearance_font_reset_buttons = {}
+        self.appearance_copy_combo = None
+        self.appearance_copy_button = None
+        self.appearance_preview_revealer = None
+        self.appearance_preview_bar = None
+        self.appearance_preview_label = None
         self.settings_appearance_mode_stack = None
         self.settings_appearance_mode_switcher = None
-        if snapshot is not None:
-            GLib.idle_add(self.host.panel_mode.apply_placement_changes, snapshot)
+        self._syncing_preview_controls = False
+        self._suppress_auto_preview = False
+        if (
+            not disposing
+            and not getattr(self.host, "exiting", False)
+            and self.host.appearance_ui.preview_active()
+        ):
+            self.host.appearance_ui.end_preview(
+                restore_mode=True,
+                show=False,
+            )
 
     def sync_support_status(self):
         label = self.support_status_label
@@ -1346,11 +1494,7 @@ class SettingsDialogController(ControllerBase):
         check.set_tooltip_text(tooltip)
 
     def _support_dialog_parent(self):
-        return (
-            None
-            if self.host.panel_mode.is_docked
-            else (self.settings_dialog or self.host)
-        )
+        return self.settings_dialog
 
     def choose_support_export_path(self):
         info = self.host.desktop.get_support_export_info()
@@ -1455,6 +1599,31 @@ class SettingsDialogController(ControllerBase):
         dialog.run()
         dialog.destroy()
         self.sync_support_status()
+
+    def rebind_host(self, host):
+        """Point the persistent Settings dialog at a rebuilt keyboard window."""
+        self.host = host
+        if self.settings_dialog is None:
+            return
+        self.sync_support_status()
+        self.sync_capability_controls()
+        self.sync_display_controls()
+        self.sync_gesture_controls()
+        self.sync_visual_feedback_controls()
+        self.sync_hold_controls()
+        self.sync_modifier_action_controls()
+        self.sync_appearance_controls()
+        self.sync_header_controls()
+        self.refresh_header_editor()
+        self.refresh_settings_comboboxes()
+        self.refresh_row_visibility_controls()
+        self.host.tray.sync_tray_icon_controls()
+        self.host.header_ui.sync_layout_lock_controls()
+        self.refresh_copy_controls()
+        self.sync_preview_controls()
+
+    def on_settings_tray_icon_toggled(self, widget):
+        self.host.tray.on_settings_tray_icon_toggled(widget)
 
     def on_settings_prediction_toggled(self, widget):
         self.host.suggestions_ui.set_text_prediction_enabled(widget.get_active())
@@ -1595,6 +1764,302 @@ class SettingsDialogController(ControllerBase):
             return
         self.host.appearance_ui.set_key_font_family(mode, "")
 
+    def set_profile_switcher_tooltips(self, switcher):
+        if switcher is None:
+            return
+        buttons = switcher.get_children()
+        for button, (profile, _label) in zip(
+            buttons, APPEARANCE_PROFILE_PAGES
+        ):
+            button.set_tooltip_text(APPEARANCE_PROFILE_LABELS[profile])
+
+    def create_preview_banner(self):
+        revealer = Gtk.Revealer()
+        revealer.set_transition_type(
+            Gtk.RevealerTransitionType.SLIDE_DOWN
+        )
+        revealer.set_reveal_child(False)
+        bar = Gtk.InfoBar()
+        bar.set_message_type(Gtk.MessageType.INFO)
+        bar.set_show_close_button(False)
+        label = Gtk.Label(xalign=0)
+        label.set_line_wrap(True)
+        content = bar.get_content_area()
+        content.pack_start(label, True, True, 0)
+        bar.add_button(
+            "Return to current profile",
+            self.PROFILE_PREVIEW_RETURN_RESPONSE,
+        )
+        bar.connect("response", self.on_preview_banner_response)
+        revealer.add(bar)
+        return revealer, bar, label
+
+    def create_copy_bar(
+        self,
+        title,
+        combo_tooltip,
+        copy_tooltip,
+        copy_callback,
+    ):
+        """Build a bottom profile bar separated from the settings."""
+        container = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6
+        )
+        container.set_margin_top(8)
+        separator = Gtk.Separator(
+            orientation=Gtk.Orientation.HORIZONTAL
+        )
+        container.pack_start(separator, False, False, 0)
+        frame = Gtk.Frame(label=title)
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6
+        )
+        box.set_border_width(6)
+        label = Gtk.Label(label="Copy from", xalign=0)
+        combo = Gtk.ComboBoxText()
+        combo.set_hexpand(True)
+        combo.set_tooltip_text(combo_tooltip)
+        copy_button = Gtk.Button(label="Copy")
+        copy_button.set_tooltip_text(copy_tooltip)
+        copy_button.connect("clicked", copy_callback)
+        box.pack_start(label, False, False, 0)
+        box.pack_start(combo, True, True, 0)
+        box.pack_start(copy_button, False, False, 0)
+        frame.add(box)
+        container.pack_start(frame, False, False, 0)
+        return container, combo, copy_button
+
+    def populate_copy_combo(self, combo, target):
+        if combo is None or target not in APPEARANCE_MODES:
+            return
+        previous = combo.get_active_id()
+        source_ids = [
+            source for source in APPEARANCE_MODES if source != target
+        ]
+        combo.remove_all()
+        for source in source_ids:
+            combo.append(source, APPEARANCE_PROFILE_LABELS[source])
+        combo.set_active_id(
+            previous if previous in source_ids else source_ids[0]
+        )
+
+    def update_copy_action_state(self, combo, button, stack):
+        if combo is None or button is None or stack is None:
+            return
+        target = stack.get_visible_child_name()
+        source = combo.get_active_id()
+        button.set_sensitive(
+            source in APPEARANCE_MODES
+            and source != target
+            and target in APPEARANCE_MODES
+        )
+
+    def refresh_copy_controls(self):
+        appearance_target = (
+            self.settings_appearance_mode_stack.get_visible_child_name()
+            if self.settings_appearance_mode_stack is not None
+            else None
+        )
+        header_target = (
+            self.settings_header_mode_stack.get_visible_child_name()
+            if self.settings_header_mode_stack is not None
+            else None
+        )
+        self.populate_copy_combo(
+            self.appearance_copy_combo, appearance_target
+        )
+        self.populate_copy_combo(self.header_copy_combo, header_target)
+        self.update_copy_action_state(
+            self.appearance_copy_combo,
+            self.appearance_copy_button,
+            self.settings_appearance_mode_stack,
+        )
+        self.update_copy_action_state(
+            self.header_copy_combo,
+            self.header_copy_button,
+            self.settings_header_mode_stack,
+        )
+
+    def sync_profile_pages(self, profile):
+        if profile not in APPEARANCE_MODES:
+            return
+        previous = self._suppress_auto_preview
+        self._suppress_auto_preview = True
+        try:
+            for stack in (
+                self.settings_appearance_mode_stack,
+                self.settings_header_mode_stack,
+            ):
+                if (
+                    stack is not None
+                    and stack.get_visible_child_name() != profile
+                ):
+                    stack.set_visible_child_name(profile)
+            self.refresh_copy_controls()
+        finally:
+            self._suppress_auto_preview = previous
+
+    def sync_preview_controls(self):
+        if (
+            self.appearance_preview_revealer is None
+            and self.header_preview_revealer is None
+        ):
+            return
+        override = getattr(
+            self.host, "appearance_profile_override", None
+        )
+        preview_active = override in APPEARANCE_MODES
+        self._syncing_preview_controls = True
+        try:
+            if preview_active:
+                label = APPEARANCE_PROFILE_LABELS[override]
+                markup = (
+                    "<b>Previewing: "
+                    + GLib.markup_escape_text(label)
+                    + "</b>\nClose Settings or hide the keyboard to return, "
+                    "or press Return to current profile."
+                )
+                for revealer, widget_label in (
+                    (
+                        self.appearance_preview_revealer,
+                        self.appearance_preview_label,
+                    ),
+                    (
+                        self.header_preview_revealer,
+                        self.header_preview_label,
+                    ),
+                ):
+                    if widget_label is not None:
+                        widget_label.set_markup(markup)
+                    if revealer is not None:
+                        revealer.set_reveal_child(True)
+            else:
+                for revealer in (
+                    self.appearance_preview_revealer,
+                    self.header_preview_revealer,
+                ):
+                    if revealer is not None:
+                        revealer.set_reveal_child(False)
+                if not self._suppress_auto_preview:
+                    self.sync_profile_pages(
+                        self.host.appearance_ui.active_mode()
+                    )
+            if self.settings_dialog is not None:
+                self.settings_dialog.set_title(
+                    f"Options for {APP_DISPLAY_NAME} — Preview: "
+                    f"{APPEARANCE_PROFILE_LABELS[override]}"
+                    if preview_active
+                    else f"Options for {APP_DISPLAY_NAME}"
+                )
+        finally:
+            self._syncing_preview_controls = False
+
+    def on_preview_banner_response(self, bar, response):
+        if self._syncing_preview_controls:
+            return
+        if response == self.PROFILE_PREVIEW_RETURN_RESPONSE:
+            self.host.appearance_ui.end_preview(
+                restore_mode=True,
+                show=False,
+            )
+            self.sync_preview_controls()
+
+    def on_appearance_copy_combo_changed(self, combo):
+        self.update_copy_action_state(
+            combo,
+            self.appearance_copy_button,
+            self.settings_appearance_mode_stack,
+        )
+
+    def on_header_copy_combo_changed(self, combo):
+        self.update_copy_action_state(
+            combo,
+            self.header_copy_button,
+            self.settings_header_mode_stack,
+        )
+
+    def on_appearance_mode_stack_changed(self, stack, pspec):
+        self.on_profile_mode_stack_changed(stack)
+
+    def on_header_mode_stack_changed(self, stack, pspec):
+        self.on_profile_mode_stack_changed(stack)
+
+    def on_profile_mode_stack_changed(self, stack):
+        if self._suppress_auto_preview:
+            return
+        profile = stack.get_visible_child_name()
+        if profile not in APPEARANCE_MODES:
+            return
+        other = (
+            self.settings_header_mode_stack
+            if stack is self.settings_appearance_mode_stack
+            else self.settings_appearance_mode_stack
+        )
+        self._suppress_auto_preview = True
+        try:
+            if (
+                other is not None
+                and other.get_visible_child_name() != profile
+            ):
+                other.set_visible_child_name(profile)
+            self.refresh_copy_controls()
+        finally:
+            self._suppress_auto_preview = False
+        self.host.appearance_ui.preview_profile(profile)
+        self.sync_preview_controls()
+
+    def confirm_profile_copy(self, target_label, kind):
+        dialog = Gtk.MessageDialog(
+            transient_for=self.settings_dialog,
+            modal=True,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text=f"Copy {kind} settings to {target_label}?",
+        )
+        dialog.set_default_response(Gtk.ResponseType.NO)
+        dialog.format_secondary_text(
+            f"The selected profile's {kind} settings will replace this "
+            "profile's settings. The other settings of this profile are "
+            "kept."
+        )
+        response = dialog.run()
+        dialog.destroy()
+        return response == Gtk.ResponseType.YES
+
+    def on_settings_appearance_copy_clicked(self, widget):
+        stack = self.settings_appearance_mode_stack
+        target = stack.get_visible_child_name() if stack is not None else None
+        combo = self.appearance_copy_combo
+        source = combo.get_active_id() if combo is not None else None
+        if (
+            target not in APPEARANCE_MODES
+            or source is None
+            or source == target
+        ):
+            return
+        if not self.confirm_profile_copy(
+            APPEARANCE_PROFILE_LABELS[target], "appearance"
+        ):
+            return
+        self.host.appearance_ui.copy_appearance(source, target)
+
+    def on_settings_header_copy_clicked(self, widget):
+        stack = self.settings_header_mode_stack
+        target = stack.get_visible_child_name() if stack is not None else None
+        combo = self.header_copy_combo
+        source = combo.get_active_id() if combo is not None else None
+        if (
+            target not in APPEARANCE_MODES
+            or source is None
+            or source == target
+        ):
+            return
+        if not self.confirm_profile_copy(
+            APPEARANCE_PROFILE_LABELS[target], "header"
+        ):
+            return
+        self.host.appearance_ui.copy_header(source, target)
+
     def on_settings_key_repeat_interval_changed(self, widget):
         self.host.input.set_key_repeat_interval(widget.get_value())
 
@@ -1607,8 +2072,14 @@ class SettingsDialogController(ControllerBase):
     def on_settings_window_mode_changed(self, widget):
         mode = widget.get_active_id()
         if mode in WINDOW_MODES and mode != self.host.window_mode:
+            self.host.appearance_ui.clear_profile_override(apply=False)
             self.host.window_mode = mode
             self.host.settings_io.save_settings()
+            application = self.host.get_application()
+            if application is not None and hasattr(
+                application, "rebuild_normal_window"
+            ):
+                application.rebuild_normal_window()
 
     def on_settings_dock_height_changed(self, widget):
         height = self.host.settings_io.clamp_dock_height(
@@ -1621,9 +2092,6 @@ class SettingsDialogController(ControllerBase):
             self.host.panel_mode.apply_dock_height()
         else:
             self.host.settings_io.save_settings()
-        if self._placement_snapshot is not None:
-            mode, _old_height, monitor = self._placement_snapshot
-            self._placement_snapshot = (mode, height, monitor)
 
     def on_settings_dock_resize_handle_height_changed(self, widget):
         if self._syncing_display_controls:
@@ -1640,6 +2108,8 @@ class SettingsDialogController(ControllerBase):
         if policy in DOCK_MONITOR_POLICIES and policy != self.host.dock_monitor:
             self.host.dock_monitor = policy
             self.host.settings_io.save_settings()
+            if self.host.panel_mode.is_docked:
+                self.host.panel_mode.apply_dock_monitor_policy()
 
     def on_settings_header_height_changed(self, widget, mode):
         if self._syncing_header_controls:
@@ -1649,10 +2119,16 @@ class SettingsDialogController(ControllerBase):
     def on_settings_header_enabled_toggled(self, widget, mode):
         if self._syncing_header_controls:
             return
+        if is_lockscreen_profile(mode):
+            self.sync_header_controls()
+            return
         self.host.header_ui.set_header_enabled(mode, widget.get_active())
 
     def on_settings_header_show_close_toggled(self, widget, mode):
         if self._syncing_header_controls:
+            return
+        if is_lockscreen_profile(mode):
+            self.sync_header_controls()
             return
         self.host.header_ui.set_header_show_close(
             mode, widget.get_active()
@@ -2192,6 +2668,14 @@ class SettingsDialogController(ControllerBase):
                 menu_item.set_tooltip_text(description)
             if not multiple and item_id in present_ids:
                 menu_item.set_sensitive(False)
+            if (
+                is_lockscreen_profile(mode)
+                and not header_item_lockscreen_allowed(item_id)
+            ):
+                menu_item.set_sensitive(False)
+                menu_item.set_tooltip_text(
+                    "Not available on the lock screen."
+                )
             menu_item.connect(
                 "activate",
                 self.on_settings_header_item_add,
@@ -2439,11 +2923,7 @@ class SettingsDialogController(ControllerBase):
         )
         language = self.host.layouts.language_label()
         dialog = Gtk.MessageDialog(
-            transient_for=(
-                None
-                if self.host.panel_mode.is_docked
-                else (self.settings_dialog or self.host)
-            ),
+            transient_for=self.settings_dialog,
             modal=True,
             message_type=Gtk.MessageType.WARNING,
             buttons=Gtk.ButtonsType.NONE,
@@ -2539,7 +3019,7 @@ class SettingsDialogController(ControllerBase):
             return
         self._syncing_display_controls = True
         try:
-            for mode in (HEADER_LAYOUT_FLOATING, HEADER_LAYOUT_DOCKED):
+            for mode in APPEARANCE_MODES:
                 visual = self.host.appearance_ui.get_visual(mode)
                 theme_combo = self.appearance_theme_combos.get(mode)
                 if theme_combo is not None:
@@ -2690,14 +3170,3 @@ class SettingsDialogController(ControllerBase):
         finally:
             self._syncing_hold_controls = False
         self.host.tray.sync_tray_items()
-
-    def dialog_parent(self):
-        """Return a transient parent for child dialogs.
-
-        GTK3 on Wayland derives popup placement from the transient-for chain.
-        Making a dialog transient for a layer-shell surface therefore makes
-        its combo-box menus appear relative to the panel instead of the
-        dialog. Docked windows use an unparented dialog so the menus anchor to
-        the dialog itself.
-        """
-        return None if self.host.panel_mode.is_docked else self.host

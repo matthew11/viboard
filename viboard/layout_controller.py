@@ -440,6 +440,12 @@ class LayoutController(ControllerBase):
             return False
 
         self.current_orientation = orientation
+        # The appearance profile follows the physical screen orientation even
+        # when the layout itself is locked.
+        appearance_ui = getattr(self.host, "appearance_ui", None)
+        if appearance_ui is not None:
+            appearance_ui.clear_profile_override(apply=False)
+            appearance_ui.apply_active_profile()
         if self.host.layout_lock:
             return False
         self.apply_orientation_layout()

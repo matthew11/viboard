@@ -142,6 +142,7 @@ class VirtualKeyboard(Gtk.Window):
         panel_backend=None,
         dictionaries=None,
         desktop_backend=None,
+        settings_ui=None,
     ):
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
         # ViboardApplication is a Gio.Application (not Gtk.Application) to
@@ -184,7 +185,11 @@ class VirtualKeyboard(Gtk.Window):
             self, panel_backend=panel_backend
         )
         self.header_ui = HeaderController(self)
-        self.settings_ui = SettingsDialogController(self)
+        self.settings_ui = (
+            settings_ui
+            if settings_ui is not None
+            else SettingsDialogController(self)
+        )
         self.suggestions_ui = SuggestionBarController(self)
         self.language_detector = LanguageDetectionController(self)
         self.layouts = LayoutController(self)
@@ -207,6 +212,10 @@ class VirtualKeyboard(Gtk.Window):
 
         self.connect("delete-event", self.on_delete_event)
         self.connect("destroy", self.on_destroy)
+        self.connect("hide", self.on_window_hide)
+        self.connect("button-press-event", self.on_background_button_press)
+        self.connect("focus-in-event", self.on_window_focus_in)
+        self.connect("focus-out-event", self.on_window_focus_out)
         self.connect("map-event", self.panel_mode.on_map_keep_above)
         self.connect("map-event", self.on_map_preload_suggestions)
         self.connect("window-state-event", self.panel_mode.on_window_state_changed)
@@ -219,6 +228,9 @@ class VirtualKeyboard(Gtk.Window):
         self.config_pos_y = 0
         self.position_saved = False
         self._position_save_id = None
+        self.appearance_profile_override = None
+        self.appearance_preview_original_mode = None
+        self._suppress_hide_preview_cleanup = False
         self.set_position(Gtk.WindowPosition.NONE)
 
         self.keyboard_settings = keyboard_settings or KeyboardSettings()
@@ -266,8 +278,8 @@ class VirtualKeyboard(Gtk.Window):
                     "Warning: Could not read local window settings "
                     f"({exc}). Using default values."
                 )
-        self.appearance_ui.sync_live_from_store()
         self.layouts.current_orientation = self.layouts.get_screen_orientation()
+        self.appearance_ui.sync_live_from_store()
         self.layouts.keyboard_layout = self.layouts.resolve_layout_for_orientation(
             self.language, self.layouts.current_orientation
         )
@@ -275,7 +287,6 @@ class VirtualKeyboard(Gtk.Window):
             "variant", "default"
         )
         if self.lockscreen_mode:
-            self.theme.opacity = "1.00"
             self.suggestions_ui.text_prediction_enabled = False
             self.input.gesture_enabled = False
             self.input.gesture_visual_feedback_enabled = False
@@ -284,7 +295,7 @@ class VirtualKeyboard(Gtk.Window):
         if self.width != 0:
             self.set_default_size(self.width, self.height)
 
-        if self.header_ui.header is not None:
+        if self.header_ui.header is not None and not self.lockscreen_mode:
             self.set_titlebar(self.header_ui.header)
         self.set_name("viboard-main")
         self.set_default_icon_name(self.tray.get_app_icon_name())
@@ -306,12 +317,21 @@ class VirtualKeyboard(Gtk.Window):
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(content)
+        if self.lockscreen_mode:
+            # The shared header is used on the lock screen too.  Like docked
+            # layer-shell surfaces it lives inside the content box because a
+            # Gtk.HeaderBar installed via set_titlebar() is not guaranteed to
+            # be drawn on the overlay surface.
+            self.header_ui.create_settings()
+            self.header_ui.use_content_header(True)
         # Only packed into the content box by PanelModeController when the
         # window is actually docked.
         self.dock_resize_handle = DockResizeHandle(
             self, self.dock_resize_handle_height
         )
 
+        self.focus_warning_banner = WarningBanner()
+        content.pack_start(self.focus_warning_banner, False, False, 0)
         self.warning_banner = WarningBanner()
         content.pack_start(self.warning_banner, False, False, 0)
         self.theme_warning_banner = WarningBanner()
@@ -355,25 +375,6 @@ class VirtualKeyboard(Gtk.Window):
             self.suggestions_ui.suggestion_revealer, False, False, 0
         )
         self.suggestions_ui.update_suggestion_bar_visibility()
-        if self.lockscreen_mode:
-            self.lockscreen_bar = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=4
-            )
-            self.lockscreen_bar.set_name("lockscreen-bar")
-            self.lockscreen_bar.set_margin_start(3)
-            self.lockscreen_bar.set_margin_end(3)
-            self.lockscreen_bar.set_margin_top(3)
-            self.lockscreen_bar.set_margin_bottom(1)
-            close_button = Gtk.Button(label="✕")
-            close_button.set_name("lockscreen-close-button")
-            close_button.set_tooltip_text("Close keyboard")
-            close_button.set_hexpand(False)
-            close_button.set_valign(Gtk.Align.CENTER)
-            close_button.set_size_request(28, 24)
-            close_button.connect("clicked", self.on_lockscreen_close_clicked)
-            self.lockscreen_bar.pack_end(close_button, False, False, 0)
-            self.lockscreen_close_button = close_button
-            content.pack_start(self.lockscreen_bar, False, False, 0)
         content.pack_start(grid_overlay, True, True, 0)
 
         grid = Gtk.Grid()
@@ -550,6 +551,67 @@ class VirtualKeyboard(Gtk.Window):
         self.set_visual(visual)
         self.composited_x11_transparency = True
 
+    def on_window_focus_in(self, widget, event):
+        banner = getattr(self, "focus_warning_banner", None)
+        if banner is None:
+            return False
+        banner.show_warning(
+            "Viboard received keyboard focus",
+            detail=(
+                "An on-screen keyboard must never take focus from the text "
+                "field, or keystrokes may go to Viboard instead of your "
+                "application. The only expected case is that desktop support "
+                "(KDE window rule / GNOME Shell extension) is not working "
+                "yet. Repair it in Settings → System → Desktop support, then "
+                "restart Viboard if needed."
+            ),
+            dismissible=False,
+        )
+        return False
+
+    def on_window_focus_out(self, widget, event):
+        banner = getattr(self, "focus_warning_banner", None)
+        if banner is not None and banner.is_showing():
+            banner.hide_warning()
+        return False
+
+    WINDOW_DRAG_BLOCKING_TYPES = (
+        Gtk.Button,
+        Gtk.Entry,
+        Gtk.Range,
+        Gtk.ComboBox,
+        Gtk.TextView,
+    )
+
+    def _event_target_widget(self, event):
+        return Gtk.get_event_widget(event)
+
+    def _widget_blocks_window_drag(self, widget):
+        current = widget
+        while current is not None and current is not self:
+            if isinstance(current, self.WINDOW_DRAG_BLOCKING_TYPES):
+                return True
+            current = current.get_parent()
+        return False
+
+    def on_background_button_press(self, widget, event):
+        if getattr(event, "type", None) != Gdk.EventType.BUTTON_PRESS:
+            return False
+        if getattr(event, "button", None) != 1:
+            return False
+        if self.lockscreen_mode or self.panel_mode.is_docked:
+            return False
+        target = self._event_target_widget(event)
+        if target is None or self._widget_blocks_window_drag(target):
+            return False
+        self.begin_move_drag(
+            1,
+            int(round(event.x_root)),
+            int(round(event.y_root)),
+            int(event.time),
+        )
+        return True
+
     def on_delete_event(self, widget, event):
         if self.exiting:
             return False
@@ -565,6 +627,25 @@ class VirtualKeyboard(Gtk.Window):
         self.tray.update_tray_menu()
         return True
 
+
+    def on_window_hide(self, widget):
+        if (
+            self.lockscreen_mode
+            or self.exiting
+            or self._suppress_hide_preview_cleanup
+        ):
+            return
+        if not self.appearance_ui.preview_active():
+            return
+        GLib.idle_add(self._discard_preview_after_hide)
+
+    def _discard_preview_after_hide(self):
+        if not self.exiting and self.appearance_ui.preview_active():
+            self.appearance_ui.end_preview(
+                restore_mode=True,
+                show=False,
+            )
+        return False
 
     def on_lockscreen_close_clicked(self, widget=None):
         if self.on_lockscreen_close_callback is not None:
@@ -716,16 +797,17 @@ class VirtualKeyboard(Gtk.Window):
         key labels are shown.  This is not a data copy: it re-applies the
         already-shared values to this window's own widgets.
         """
+        orientation = self.layouts.get_screen_orientation()
+        if orientation != self.layouts.current_orientation:
+            self.layouts.refresh_orientation()
         target = self.layouts.resolve_layout_for_orientation(
             self.language, self.layouts.current_orientation
         )
         if target != self.layouts.keyboard_layout:
             self.layouts._apply_layout(target)
-        else:
-            self.grid_ui.update_key_labels()
         for key_event in self.grid_ui.modifier_buttons:
             self.input._update_modifier_button(key_event)
-        self.theme.apply_css()
+        self.appearance_ui.apply_active_profile(sync_controls=False)
 
 
 

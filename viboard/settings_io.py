@@ -11,7 +11,14 @@ from .constants import (
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
 )
-from .appearance import dump_appearance, parse_appearance
+from .appearance import (
+    APPEARANCE_MODES,
+    APPEARANCE_FLOATING,
+    APPEARANCE_DOCKED,
+    appearance_mode,
+    dump_appearance,
+    parse_appearance,
+)
 from .key_templates import DEFAULT_ARRANGEMENT, normalize_arrangement
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
@@ -150,10 +157,19 @@ class SettingsIOController(ControllerBase):
             except (TypeError, ValueError):
                 appearance_raw = {}
         self.host.appearance = dump_appearance(
-            parse_appearance(appearance_raw)
+            parse_appearance(
+                appearance_raw,
+                lockscreen_source_mode=appearance_mode(
+                    self.host.window_mode
+                ),
+            )
         )
         if isinstance(appearance_raw, dict):
-            for mode in ("floating", "docked"):
+            for mode in (
+                *APPEARANCE_MODES,
+                APPEARANCE_FLOATING,
+                APPEARANCE_DOCKED,
+            ):
                 entry = appearance_raw.get(mode)
                 if not isinstance(entry, dict):
                     continue
@@ -513,6 +529,17 @@ class SettingsIOController(ControllerBase):
 
     def save_settings(self):
         if self.host.lockscreen_mode:
+            # The overlay shares live settings with the normal window but
+            # must not persist its own full-screen height/position as the
+            # normal window geometry.  Delegate persistence to that window.
+            application = self.host.get_application()
+            normal_window = getattr(application, "window", None)
+            if (
+                normal_window is not None
+                and not getattr(normal_window, "lockscreen_mode", False)
+                and normal_window is not self.host
+            ):
+                normal_window.settings_io.save_settings()
             return
 
         data = {

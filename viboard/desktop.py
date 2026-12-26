@@ -34,6 +34,9 @@ class DesktopCapabilities:
     support_install: bool = False
     support_export: bool = False
     lockscreen_overlay: bool = False
+    # Capabilities offered on the lock screen.  Surface-opening widgets are
+    # disabled unless the lock-screen backend explicitly advertises them.
+    lockscreen_features: frozenset = frozenset()
     docked_panel: bool = False
     keyboard_visibility_sync: bool = False
     shell_indicator: bool = False

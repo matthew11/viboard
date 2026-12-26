@@ -152,7 +152,7 @@ def test_dock_settings_save_round_trip(make_keyboard, isolated_home):
     keyboard.dock_resize_handle_height = 24
     keyboard.dock_monitor = "last_used"
     keyboard.dock_last_output = "DP-1"
-    keyboard.header_ui.set_header_show_close("docked", False)
+    keyboard.header_ui.set_header_show_close("docked_portrait", False)
     keyboard.settings_io.save_settings()
 
     with open(isolated_home / "settings.json", encoding="utf-8") as config_file:
@@ -163,9 +163,16 @@ def test_dock_settings_save_round_trip(make_keyboard, isolated_home):
     assert settings["dock_resize_handle_height"] == 24
     assert settings["dock_monitor"] == "last_used"
     assert settings["dock_last_output"] == "DP-1"
-    assert set(settings["appearance"]) == {"floating", "docked"}
+    assert set(settings["appearance"]) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
     assert (
-        settings["appearance"]["docked"]["header"]["show_close"] is False
+        settings["appearance"]["docked_portrait"]["header"]["show_close"] is False
     )
 
 
@@ -401,18 +408,18 @@ def test_docked_header_can_be_toggled_without_rebuilding(make_keyboard):
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
     header_ui = keyboard.header_ui
 
-    assert header_ui.get_header_enabled("docked") is True
+    assert header_ui.get_header_enabled("docked_portrait") is True
     assert header_ui._content_header is True
     assert header_ui.header.get_parent() is keyboard.get_child()
 
-    header_ui.set_header_enabled("docked", False)
-    assert header_ui.get_header_enabled("docked") is False
+    header_ui.set_header_enabled("docked_portrait", False)
+    assert header_ui.get_header_enabled("docked_portrait") is False
     assert header_ui._content_header is False
     assert header_ui.header.get_parent() is None
     assert keyboard.get_titlebar() is None
 
-    header_ui.set_header_enabled("docked", True)
-    assert header_ui.get_header_enabled("docked") is True
+    header_ui.set_header_enabled("docked_portrait", True)
+    assert header_ui.get_header_enabled("docked_portrait") is True
     assert header_ui._content_header is True
     assert header_ui.header.get_parent() is keyboard.get_child()
     children = keyboard.get_child().get_children()
@@ -445,12 +452,12 @@ def test_docked_header_toggle_keeps_resize_handle_at_inner_edge(
     assert children[0] is handle
     assert children[1] is header
 
-    bottom.header_ui.set_header_enabled("docked", False)
+    bottom.header_ui.set_header_enabled("docked_portrait", False)
     pump()
     assert header.get_parent() is None
     assert content.get_children()[0] is handle
 
-    bottom.header_ui.set_header_enabled("docked", True)
+    bottom.header_ui.set_header_enabled("docked_portrait", True)
     pump()
     assert header.get_parent() is content
     children = content.get_children()
@@ -467,10 +474,10 @@ def test_docked_header_toggle_keeps_resize_handle_at_inner_edge(
     assert top_content.get_children()[0] is top_header
     assert top_content.get_children()[-1] is top_handle
 
-    top.header_ui.set_header_enabled("docked", False)
+    top.header_ui.set_header_enabled("docked_portrait", False)
     pump()
     assert top_content.get_children()[-1] is top_handle
-    top.header_ui.set_header_enabled("docked", True)
+    top.header_ui.set_header_enabled("docked_portrait", True)
     pump()
     assert top_header.get_parent() is top_content
     assert top_content.get_children()[0] is top_header
@@ -495,15 +502,12 @@ def test_docked_opacity_icon_respects_show_icon_option(make_keyboard):
     assert header_ui.opacity_icon.get_visible() is False
 
 
-def test_docked_settings_dialog_has_no_layer_surface_transient(
-    make_keyboard,
-):
+def test_docked_settings_dialog_is_independent_top_level(make_keyboard):
     backend = FakePanelBackend()
     keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    assert keyboard.settings_ui.dialog_parent() is None
     assert keyboard.settings_ui.settings_dialog.get_transient_for() is None
     assert keyboard.settings_ui.settings_dialog.get_modal() is False
 
@@ -511,12 +515,11 @@ def test_docked_settings_dialog_has_no_layer_surface_transient(
     pump()
 
 
-def test_floating_settings_dialog_keeps_window_as_transient(keyboard):
+def test_floating_settings_dialog_is_independent_top_level(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    assert keyboard.settings_ui.dialog_parent() is keyboard
-    assert keyboard.settings_ui.settings_dialog.get_transient_for() is keyboard
+    assert keyboard.settings_ui.settings_dialog.get_transient_for() is None
     assert keyboard.settings_ui.settings_dialog.get_modal() is False
 
     keyboard.settings_ui.settings_dialog.destroy()

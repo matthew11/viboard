@@ -43,6 +43,23 @@ def normalize_header_height(value):
     return max(HEADER_HEIGHT_MIN, min(HEADER_HEIGHT_MAX, height))
 
 
+HEADER_FEATURE_POPUP_SURFACES = "popup_surfaces"
+HEADER_FEATURE_NEW_WINDOWS = "new_windows"
+HEADER_FEATURE_EXTERNAL_URIS = "external_uris"
+HEADER_FEATURE_WINDOW_DOCKING = "window_docking"
+HEADER_FEATURE_FOCUS_DRIVEN_VISIBILITY = "focus_driven_visibility"
+
+NORMAL_HEADER_FEATURES = frozenset(
+    {
+        HEADER_FEATURE_POPUP_SURFACES,
+        HEADER_FEATURE_NEW_WINDOWS,
+        HEADER_FEATURE_EXTERNAL_URIS,
+        HEADER_FEATURE_WINDOW_DOCKING,
+        HEADER_FEATURE_FOCUS_DRIVEN_VISIBILITY,
+    }
+)
+
+
 HEADER_ITEM_REGISTRY = {
     "layout_lock": {
         "label": "Layout lock",
@@ -61,30 +78,38 @@ HEADER_ITEM_REGISTRY = {
         "description": "Show and hide on text input focus",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
+        "lockscreen_allowed": False,
+        "requires": (HEADER_FEATURE_FOCUS_DRIVEN_VISIBILITY,),
     },
     "dock_bottom": {
         "label": "Dock to bottom",
         "description": "Dock the keyboard to the bottom screen edge",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
+        "lockscreen_allowed": False,
+        "requires": (HEADER_FEATURE_WINDOW_DOCKING,),
     },
     "dock_top": {
         "label": "Dock to top",
         "description": "Dock the keyboard to the top screen edge",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
+        "lockscreen_allowed": False,
+        "requires": (HEADER_FEATURE_WINDOW_DOCKING,),
     },
     "layout_selector": {
         "label": "Layout selector",
         "description": "Choose the active keyboard layout",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
+        "requires": (HEADER_FEATURE_POPUP_SURFACES,),
     },
     "theme_selector": {
         "label": "Theme selector",
         "description": "Choose the keyboard colour theme",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
+        "requires": (HEADER_FEATURE_POPUP_SURFACES,),
     },
     "reload_layout": {
         "label": "Reload layout",
@@ -180,6 +205,12 @@ HEADER_ITEM_REGISTRY = {
         "description": "Open the Viboard menu",
         "sections": {HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT},
         "allow_multiple": False,
+        "lockscreen_allowed": False,
+        "requires": (
+            HEADER_FEATURE_POPUP_SURFACES,
+            HEADER_FEATURE_NEW_WINDOWS,
+            HEADER_FEATURE_EXTERNAL_URIS,
+        ),
     },
     "title": {
         "label": "Title",
@@ -266,6 +297,37 @@ HEADER_ITEM_SECTIONS = {
     item_id: spec["sections"]
     for item_id, spec in HEADER_ITEM_REGISTRY.items()
 }
+
+
+def header_item_lockscreen_allowed(item_id):
+    """Return whether an item may ever be configured on the lock screen."""
+    spec = HEADER_ITEM_REGISTRY.get(item_id)
+    if spec is None:
+        return False
+    return bool(spec.get("lockscreen_allowed", True))
+
+
+def header_item_requirements(item_id):
+    """Return the capability tags needed to render an item."""
+    spec = HEADER_ITEM_REGISTRY.get(item_id)
+    if spec is None:
+        return frozenset()
+    return frozenset(spec.get("requires", ()))
+
+
+def header_item_available(
+    item_id, lockscreen=False, lockscreen_features=()
+):
+    """Return whether an item can be rendered in the current context."""
+    if item_id not in HEADER_ITEM_REGISTRY:
+        return False
+    if lockscreen:
+        if not header_item_lockscreen_allowed(item_id):
+            return False
+        features = frozenset(lockscreen_features or ())
+    else:
+        features = NORMAL_HEADER_FEATURES
+    return header_item_requirements(item_id) <= features
 
 
 def normalize_option_value(descriptor, value):
@@ -367,8 +429,8 @@ def _item(item_id):
     return {"id": item_id, "options": {}}
 
 
-def default_header_mode_layout():
-    return {
+def default_header_mode_layout(lockscreen=False):
+    layout = {
         "enabled": True,
         "show_close": True,
         "height": HEADER_HEIGHT_DEFAULT,
@@ -384,6 +446,22 @@ def default_header_mode_layout():
         "center": [_item("title")],
         "right": [_item("opacity"), _item("menu")],
     }
+    if lockscreen:
+        return _filter_lockscreen_layout(layout)
+    return layout
+
+
+def _filter_lockscreen_layout(layout):
+    for section in HEADER_SECTIONS:
+        entries = layout.get(section)
+        if isinstance(entries, list):
+            layout[section] = [
+                entry
+                for entry in entries
+                if isinstance(entry, dict)
+                and header_item_lockscreen_allowed(entry.get("id"))
+            ]
+    return layout
 
 
 def header_layout_mode(window_mode):
@@ -447,8 +525,8 @@ def _normalize_section(entries, section, seen):
     return normalized
 
 
-def normalize_header_mode(raw):
-    default = default_header_mode_layout()
+def normalize_header_mode(raw, lockscreen=False):
+    default = default_header_mode_layout(lockscreen=lockscreen)
     if not isinstance(raw, dict):
         return default
     layout = {
@@ -465,4 +543,10 @@ def normalize_header_mode(raw):
         # show_close) from accidentally removing every control.
         entries = raw[section] if section in raw else default[section]
         layout[section] = _normalize_section(entries, section, seen)
+    if lockscreen:
+        # The lock-screen header and its close button are mandatory so the
+        # overlay always has a visible way to dismiss the keyboard.
+        layout["enabled"] = True
+        layout["show_close"] = True
+        _filter_lockscreen_layout(layout)
     return layout

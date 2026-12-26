@@ -9,11 +9,11 @@ The Settings dialog is organized into six tabs:
 - **General** – text prediction, touch typing, visual feedback, tray icon, start minimized and automatic visibility
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
-- **Appearance** – per-mode background theme, opacity, Alt Gr values, shifted values and keyboard font, with Floating and Docked pages
-- **Header** – per-mode minimum height and the floating/docked header item editor
+- **Appearance** – per-profile background theme, opacity, Alt Gr values, shifted values and keyboard font, with four window-mode/orientation pages
+- **Header** – per-profile minimum height and the header item editor for each window-mode/orientation combination
 - **System** – desktop support installation and status, GNOME Quick Settings indicator, window placement/docking and lock-screen height (controls are disabled with a tooltip when unavailable on the session)
 
-The header opacity slider and theme selector edit the active mode's appearance; the corresponding controls on the **Appearance** tab stay in sync. **Lock Layout** is also available in **Settings → Layout**.
+The header opacity slider and theme selector edit the active profile's appearance; the corresponding controls on the **Appearance** tab stay in sync. **Lock Layout** is also available in **Settings → Layout**.
 
 The **Hide rows** section on the Layout tab lists the rows that the active layout marks as hideable. Each row has a checkbox: checking it hides the row from the keyboard, unchecking it shows the row again. The section stays visible even when the layout has no hideable rows, but it shows a disabled hint explaining that the active layout cannot hide any rows. Row visibility is stored per layout in `settings.json`, under the language's `layout_states` entry.
 
@@ -27,8 +27,9 @@ The **Show Tray Icon** option in **Settings → General** controls whether viboa
 
 - Closing the normal window only hides it; viboard keeps running in the background.
 - The process exits only through an explicit **Quit** action (header menu or tray menu) or a termination signal (`SIGINT`, `SIGTERM`, `SIGHUP`).
-- The lock-screen ✕ is an explicit exception: it closes viboard completely so KWin can launch it again from the lock screen.
+- Closing the keyboard from the lock-screen header (built-in close button or **Close** widget) is an explicit exception: it closes viboard completely so KWin can launch it again from the lock screen.
 - Closing the window and toggling the tray icon are independent: hiding the tray icon does not make window close quit the application.
+- If the keyboard window receives keyboard focus for any reason, a non-dismissible warning strip explains that an on-screen keyboard must not take focus from the text field, and that the only expected cause is missing or not-yet-working desktop support (KDE window rule or GNOME Shell extension). The only recommended fix is repairing it in **Settings → System → Desktop support** and restarting Viboard if needed. The strip hides again when the keyboard loses focus.
 - `viboard --toggle` shows or hides a running instance.
 - `viboard --enable-tray` re-enables the tray icon as a failsafe if it was disabled. Run `viboard --help` for the command-line summary.
 
@@ -66,7 +67,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
 }
 ```
 
-- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, GNOME Quick Settings indicator (`gnome_indicator_enabled`), start minimized, language, generated-layout arrangement (`xkb_arrangement`, `iso105` by default or `ansi104`) and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-mode appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display, keyboard font family and the header layout for both floating and docked modes.
+- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, GNOME Quick Settings indicator (`gnome_indicator_enabled`), start minimized, language, generated-layout arrangement (`xkb_arrangement`, `iso105` by default or `ansi104`) and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-profile appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display, keyboard font family and the header layout for the floating/docked modes in portrait and landscape orientation.
 - **`languages`** groups everything tied to a language.
   - **`layout_preferences`** stores the portrait and landscape layout choices.
   - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
@@ -102,11 +103,20 @@ On KDE Plasma Wayland the monitor lookup uses KWin's D-Bus information; on GNOME
 
 ### Appearance
 
-Floating and docked modes have separate appearance settings. Each mode stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, keyboard font (`key_font_family`), and its header configuration under `settings.appearance.<mode>`:
+There are six appearance profiles, one for each combination of window mode and screen orientation:
+
+- `floating_portrait` – floating window on a portrait monitor
+- `floating_landscape` – floating window on a landscape monitor
+- `docked_portrait` – docked panel on a portrait monitor
+- `docked_landscape` – docked panel on a landscape monitor
+- `lockscreen_portrait` – lock-screen overlay on a portrait monitor
+- `lockscreen_landscape` – lock-screen overlay on a landscape monitor
+
+The screen orientation is the same monitor geometry used to select the portrait and landscape keyboard layouts. The profile follows screen rotation even when **Lock Layout** keeps the keyboard layout unchanged. Each profile stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, keyboard font (`key_font_family`), and its header configuration under `settings.appearance.<profile>`:
 
 ```json
 "appearance": {
-  "floating": {
+  "floating_portrait": {
     "style_variant": "onboard",
     "bg_color": "0,0,0",
     "opacity": "0.90",
@@ -122,7 +132,39 @@ Floating and docked modes have separate appearance settings. Each mode stores it
       "right": ["opacity", "menu"]
     }
   },
-  "docked": {
+  "floating_landscape": {
+    "style_variant": "onboard",
+    "bg_color": "0,0,0",
+    "opacity": "0.90",
+    "show_altgr_values": false,
+    "show_shifted_values": "off",
+    "key_font_family": "",
+    "header": {
+      "enabled": true,
+      "show_close": true,
+      "height": 48,
+      "left": ["layout_lock", "key_repeat", "auto_visibility", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    }
+  },
+  "docked_portrait": {
+    "style_variant": "enhanced",
+    "bg_color": "51,65,85",
+    "opacity": "0.95",
+    "show_altgr_values": true,
+    "show_shifted_values": "non_letters",
+    "key_font_family": "Noto Sans",
+    "header": {
+      "enabled": true,
+      "show_close": true,
+      "height": 52,
+      "left": ["layout_lock", "layout_selector"],
+      "center": ["title"],
+      "right": ["opacity", "menu"]
+    }
+  },
+  "docked_landscape": {
     "style_variant": "enhanced",
     "bg_color": "51,65,85",
     "opacity": "0.95",
@@ -141,29 +183,42 @@ Floating and docked modes have separate appearance settings. Each mode stores it
 }
 ```
 
-**Settings → Appearance** has **Floating** and **Docked** pages, and the page matching the active window mode opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox, Shifted values combo and Keyboard font control for that mode. Changes to the active mode's page apply immediately to the live keyboard; changes to the other mode are saved and take effect when switching modes. The lock-screen overlay follows the active mode's theme and key-label settings, while its opacity remains forced to `1.00`.
+Older configuration files with only `floating` and `docked` entries are migrated on read: each legacy entry seeds both orientation profiles of that window mode, so the existing look is kept after upgrading. Missing lock-screen profiles are seeded from the matching normal profile for the current window mode while keeping the lock screen's historical fully opaque appearance (`opacity: "1.00"`). A newer profile entry takes precedence over the legacy entry for that window mode.
+
+**Settings → Appearance** has six pages, including **Lock screen ↕** and **Lock screen ↔** (the compact tab labels use ▯ for portrait and ▭ for landscape with full-name tooltips; dropdowns and confirmation dialogs keep the full names). The page matching the active window/profile opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox, Shifted values combo and Keyboard font control for that profile. Changes to the active profile apply immediately to the live keyboard; changes to another profile are saved and take effect when that window mode/orientation becomes active. The lock-screen overlay has its own configurable appearance, including a configurable opacity. Text prediction and swipe typing remain disabled there.
 
 The **Keyboard font** control applies to key labels (primary, Shift and Alt Gr) and to the long-press alternatives popup. It stores only the font family; key sizes keep using the existing dynamic scaling and fit-to-key behavior. An empty `key_font_family` uses the system/GTK theme default font. Choose a font with the picker or press **Default** to return to the system font. If a selected font does not contain a character used by the active layout, Pango falls back to another installed font for that glyph. The header, suggestions and settings dialog keep the system UI font.
 
+At the bottom of the Appearance tab, in a separate bar below a divider, a **Copy appearance** section has a **Copy from** selector and a **Copy** button. **Copy** copies only the visual appearance settings (theme, opacity, Alt Gr/shifted display and keyboard font) from the selected profile into the currently displayed profile; the target profile's header is left unchanged. A confirmation dialog warns before the appearance settings are replaced. When the target profile is active, the copied appearance is applied immediately; otherwise it is saved for later. The header is copied separately from the Header tab.
+
+**Profile selection is live preview.** Opening the Settings dialog selects the current active profile without changing anything. Switching to another profile in the Appearance or Header tab automatically activates that profile as a one-off preview: the keyboard is shown if hidden, the profile's appearance and header apply immediately, and the other profile tab follows the same selection. For floating and docked profiles the normal window also switches to that window mode: a floating profile switches to floating, a docked profile switches to docked (keeping the current top/bottom edge when already docked, otherwise docking to the bottom), and a lock-screen profile previews in docked-bottom mode on the desktop to match the real bottom-anchored overlay. Selecting the original automatic profile again, closing the Settings dialog, hiding the keyboard, or pressing the preview banner's **Return to current profile** button discards the preview and restores the window mode that was active before the preview started. Orientation changes, explicit docking/floating changes, window rebuilds and screen lock/unlock also clear the preview. The Settings window is application-owned and independent of the keyboard window (no transient parent). It stays open with the same tab/profile selection and the same dialog instance across floating/docked window rebuilds; Window placement changes also apply immediately while it is open. While a preview is active, both Appearance and Header tabs show a clearly styled info banner reading **Previewing: …** (and the dialog title includes **Preview: …**); the banner is hidden when the current automatic profile is shown. When previewing a lock-screen profile on the desktop, the normal window renders the complete allowed header using desktop capabilities; the real lock-screen overlay still filters backend-dependent widgets as described below.
+
 ### Header layout
 
-Each mode's header configuration lives under `settings.appearance.<mode>.header`. The example above shows the default header for both modes. `height` is a minimum height in pixels. It accepts values between 16 and 400, defaults to 48, and is stored separately for the two modes. The bar is never shorter than the configured value; GTK grows it further when its controls need more room. Removing header items lowers the natural content height, which lets the configured minimum take effect. The header height setting does not use `0`; set `enabled` to `false` to hide the header for a mode.
+Each profile's header configuration lives under `settings.appearance.<profile>.header`. `height` is a minimum height in pixels. It accepts values between 16 and 400, defaults to 48, and is stored separately for each of the six profiles. The bar is never shorter than the configured value; GTK grows it further when its controls need more room. Removing header items lowers the natural content height, which lets the configured minimum take effect. The header height setting does not use `0`; set `enabled` to `false` to hide the header for a profile.
 
-The menu button follows the header bar's actual height, so it stays a square, touch-friendly target in both modes even when the content makes the bar taller than the configured minimum.
+The menu button follows the header bar's actual height, so it stays a square, touch-friendly target in every profile even when the content makes the bar taller than the configured minimum.
 
-**Settings → Header** has two pages, **Floating** and **Docked**, each with its own minimum height. The page matching the active window mode opens first. Both values are always editable, including while the other mode is active, and are applied when that mode is shown. Each page also has a **Show header** checkbox that enables or disables the header for that mode; disabling the active mode's header removes it immediately, and re-enabling it restores it without rebuilding the window. Keep in mind that hiding the header also hides its menu, so the tray icon or an already open settings dialog is needed to bring it back.
+**Settings → Header** has six pages, including **Lock screen ↕** and **Lock screen ↔**, each with its own minimum height. The page matching the active window/profile opens first. All values are always editable, including while another profile is active, and are applied when that profile is shown. The toplevel window title remains `Viboard` even when the header or its visible title is disabled, so desktop window rules (keep above, no focus, skip taskbar) keep matching. Each page also has a **Show header** checkbox that enables or disables the header for that profile; disabling the active profile's header removes it immediately, and re-enabling it restores it without rebuilding the window. In floating mode a hidden minimal CSD titlebar remains registered so the compositor keeps the window's resize borders and corners available while the visible header is off; it takes no visible space above the keys. The floating keyboard window can also be moved by starting a primary-button drag on any non-interactive background area (margins, gaps or labels); starting a drag on a button or other interactive control still belongs to that widget. Docked and lock-screen surfaces are not movable this way. For the lock-screen profiles this checkbox is disabled and the header is always shown. Keep in mind that hiding the header also hides its menu, so the tray icon or an already open settings dialog is needed to bring it back.
 
-Each page also has a **Show title** checkbox and a **Title text** field for the title in the centre of the header. The text is stored per mode as the `title` item's `options` under `center` (`{"id": "title", "options": {"text": "..."}}`); leaving it empty uses the application name. The title text accepts Pango markup, for example `<b>bold</b>`, `<i>italic</i>`, `<u>underlined</u>` or `<span foreground="#34c5c7" size="large">coloured</span>`; plain emoji and Unicode characters work as before. If the markup is invalid, the field falls back to showing the text literally instead of failing to render. Hiding the title keeps the custom text stored, so it returns when the title is shown again. The title can also be hidden by removing the `title` item from `center`; toggling **Show title** back on restores it.
+Each page also has a **Show title** checkbox and a **Title text** field for the title in the centre of the header. The text is stored per profile as the `title` item's `options` under `center` (`{"id": "title", "options": {"text": "..."}}`); leaving it empty uses the application name. The title text accepts Pango markup, for example `<b>bold</b>`, `<i>italic</i>`, `<u>underlined</u>` or `<span foreground="#34c5c7" size="large">coloured</span>`; plain emoji and Unicode characters work as before. If the markup is invalid, the field falls back to showing the text literally instead of failing to render. Hiding the title keeps the custom text stored, so it returns when the title is shown again. The title can also be hidden by removing the `title` item from `center`; toggling **Show title** back on restores it.
 
-The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, reload layout, close, opacity slider, menu, **Key**, separator and spacer. Stateful controls can appear only once per mode; **Key**, **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
+The same pages contain side-by-side **Left side** and **Right side** item editors. Both lists are shown in visual left-to-right order. Each row has **↑** / **↓** to move the item within its side, **↔** to move it to the other side, and **✕** to remove it. **Add widget** lists the entries from the header registry: layout lock, key repeat, automatic visibility, dock to bottom, dock to top, layout selector, theme selector, reload layout, close, opacity slider, menu, **Key**, separator and spacer. Stateful controls can appear only once per profile; **Key**, **Separator** and **Spacer** can be added repeatedly. Changes are applied to the live header and saved immediately. The centre title is fixed for now and is not part of the left/right editor.
 
 **Dock to bottom** and **Dock to top** are optional toggle buttons and are not part of the default header. Adding one and clicking it docks the keyboard to that screen edge; clicking the active toggle again returns to floating mode. Clicking the other toggle moves the panel to the opposite edge. The active dock toggle is shown in the checked header-button style.
 
-The optional **Theme selector** shows the current theme's short name (for example **Onboard** for **Onboard Droid Theme**, or **Black**) and opens a radio menu with every available theme preset; the **Settings → Appearance** theme combo shows the full preset name. It is not part of the default header. Selecting a theme applies it immediately to the active mode, updates the matching Floating or Docked theme combo on the **Settings → Appearance** tab and is stored under `settings.appearance.<mode>`. The opacity slider in the header likewise changes the active mode's opacity only.
+The optional **Theme selector** shows the current theme's short name (for example **Onboard** for **Onboard Droid Theme**, or **Black**) and opens a radio menu with every available theme preset; the **Settings → Appearance** theme combo shows the full preset name. It is not part of the default header. Selecting a theme applies it immediately to the active profile, updates the matching profile theme combo on the **Settings → Appearance** tab and is stored under `settings.appearance.<profile>`. The opacity slider in the header likewise changes the active profile's opacity only.
 
 The optional **Reload layout** widget is an icon button that reloads the active layout file from disk, rebuilding the keys without restarting Viboard. Its `rediscover_layouts` boolean option (default `false`) additionally rescans the language layout directories, so newly added or removed layout files appear in the layout selector in the same action. Changes are applied and saved immediately. It is not part of the default header.
 
-The built-in window close button is a `Gtk.HeaderBar` window control: it cannot be moved into the left/right item lists, but it can be hidden per mode with the **Show close button** checkbox above the editors. Hiding it also frees the theme-dependent window-control slot in the header. The registry also provides an optional **Close** widget, which is not part of the default header: it can be placed on either side, reordered like any other item, and calls the same window-close behaviour. Use it together with the checkbox if you want to move the close action into the editable header layout.
+The lock-screen overlay now uses the same configurable `Gtk.HeaderBar` implementation instead of a separate custom bar. The built-in close button and the optional **Close** widget both close the lock-screen keyboard completely. Header items that open popup menus or external windows are handled by two rules:
+
+- **Static lock-screen policy:** `auto_visibility`, `dock_bottom`, `dock_top` and `menu` can never be stored in a `lockscreen_*` profile header. They are filtered from stored data, disabled in the lock-screen Add widget menu, rejected by the controller and omitted when copying a header into a lock-screen profile.
+- **Backend capabilities:** allowed widgets such as `layout_selector` and `theme_selector` require the `popup_surfaces` lock-screen capability. The current Plasma lock-screen overlay advertises no such capabilities, so these widgets stay configured but are not rendered there. A future lock-screen backend that advertises the capability renders them automatically. Desktop preview uses normal desktop capabilities and therefore shows them.
+
+The built-in window close button is a `Gtk.HeaderBar` window control: it cannot be moved into the left/right item lists, but it can be hidden per profile with the **Show close button** checkbox above the editors. On lock-screen profiles the close button cannot be hidden, so this checkbox is disabled and locked on. Hiding it also frees the theme-dependent window-control slot in the header. The registry also provides an optional **Close** widget, which is not part of the default header: it can be placed on either side, reordered like any other item, and calls the same window-close behaviour. Use it together with the checkbox if you want to move the close action into the editable header layout.
+
+At the bottom of the Header tab, in a separate bar below a divider, a **Copy header** section has a **Copy from** selector and a **Copy** button. **Copy** copies only the header configuration (height, visibility, close button, title settings and left/centre/right items with their options) from the selected profile into the currently displayed profile; the target profile's appearance settings are left unchanged. Items forbidden by the static lock-screen policy are omitted when the target is a lock-screen profile. A confirmation dialog warns before the header is replaced. When the target profile is active, the copied header is rebuilt immediately; otherwise it is saved for later. Switching the profile page previews it exactly as described in the Appearance section, and the same preview banner is shown below the profile tabs. Appearance and header are copied separately and independently.
 
 Selecting an item in either list opens its configurable values in the **Options** panel below the two lists. Options are stored per item in the `options` object, and only values different from the default are written:
 

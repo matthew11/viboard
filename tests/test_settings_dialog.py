@@ -129,13 +129,13 @@ def test_settings_opacity_scale_syncs_with_the_header(keyboard):
 
     assert keyboard.header_ui.opacity_scale.get_value() == 0.55
     assert keyboard.theme.opacity == "0.55"
-    assert keyboard.appearance["floating"]["opacity"] == "0.55"
+    assert keyboard.appearance["floating_portrait"]["opacity"] == "0.55"
 
     keyboard.header_ui.opacity_scale.set_value(0.70)
     pump()
 
     assert scale.get_value() == 0.70
-    assert keyboard.appearance["floating"]["opacity"] == "0.70"
+    assert keyboard.appearance["floating_portrait"]["opacity"] == "0.70"
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -198,65 +198,79 @@ def test_settings_header_controls_are_wired(keyboard):
     pump()
 
     spins = settings_ui.settings_header_height_spins
-    assert set(spins) == {"floating", "docked"}
-    assert spins["floating"].get_value() == 48
-    assert spins["docked"].get_value() == 48
+    assert set(spins) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
+    assert spins["floating_portrait"].get_value() == 48
+    assert spins["docked_portrait"].get_value() == 48
 
-    spins["floating"].set_value(80)
+    spins["floating_portrait"].set_value(80)
     pump()
-    assert header_ui.get_header_height("floating") == 80
-    assert header_ui.get_header_height("docked") == 48
+    assert header_ui.get_header_height("floating_portrait") == 80
+    assert header_ui.get_header_height("docked_portrait") == 48
 
-    spins["docked"].set_value(120)
+    spins["docked_portrait"].set_value(120)
     pump()
-    assert header_ui.get_header_height("floating") == 80
-    assert header_ui.get_header_height("docked") == 120
+    assert header_ui.get_header_height("floating_portrait") == 80
+    assert header_ui.get_header_height("docked_portrait") == 120
 
-    header_ui.set_header_height("floating", 64)
+    header_ui.set_header_height("floating_portrait", 64)
     settings_ui.sync_header_controls()
     pump()
-    assert spins["floating"].get_value() == 64
+    assert spins["floating_portrait"].get_value() == 64
 
     checks = settings_ui.settings_header_show_close_checks
-    assert set(checks) == {"floating", "docked"}
-    assert checks["floating"].get_active() is True
-    assert checks["docked"].get_active() is True
+    assert set(checks) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
+    assert checks["floating_portrait"].get_active() is True
+    assert checks["docked_portrait"].get_active() is True
 
-    checks["floating"].set_active(False)
+    checks["floating_portrait"].set_active(False)
     pump()
-    assert header_ui.get_header_show_close("floating") is False
+    assert header_ui.get_header_show_close("floating_portrait") is False
     assert header_ui.header.get_show_close_button() is False
-    assert header_ui.get_header_show_close("docked") is True
+    assert header_ui.get_header_show_close("docked_portrait") is True
 
-    header_ui.set_header_show_close("floating", True)
+    header_ui.set_header_show_close("floating_portrait", True)
     settings_ui.sync_header_controls()
     pump()
-    assert checks["floating"].get_active() is True
+    assert checks["floating_portrait"].get_active() is True
 
     right_list = settings_ui.settings_header_item_lists[
-        ("floating", "right")
+        ("floating_portrait", "right")
     ]
     right_list.select_row(right_list.get_children()[0])
     pump()
     width_spin = settings_ui.settings_header_option_controls[
-        ("floating", "width")
+        ("floating_portrait", "width")
     ]
     assert isinstance(width_spin, Gtk.SpinButton)
     width_spin.set_value(160)
     pump()
-    assert header_ui.get_header_items("floating", "right")[0]["options"] == {
+    assert header_ui.get_header_items("floating_portrait", "right")[0]["options"] == {
         "width": 160
     }
     assert header_ui.opacity_control.get_property("width-request") == 160
 
     show_icon_check = settings_ui.settings_header_option_controls[
-        ("floating", "show_icon")
+        ("floating_portrait", "show_icon")
     ]
     assert isinstance(show_icon_check, Gtk.CheckButton)
     show_icon_check.set_active(False)
     pump()
     assert header_ui.opacity_icon.get_visible() is False
-    assert header_ui.get_header_items("floating", "right")[0]["options"] == {
+    assert header_ui.get_header_items("floating_portrait", "right")[0]["options"] == {
         "width": 160,
         "show_icon": False,
     }
@@ -277,27 +291,37 @@ def test_settings_header_enabled_checkbox_per_mode(keyboard):
     pump()
 
     checks = settings_ui.settings_header_enabled_checks
-    assert set(checks) == {"floating", "docked"}
-    assert checks["floating"].get_active() is True
-    assert checks["docked"].get_active() is True
+    assert set(checks) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
+    assert checks["floating_portrait"].get_active() is True
+    assert checks["docked_portrait"].get_active() is True
 
-    checks["floating"].set_active(False)
+    checks["floating_portrait"].set_active(False)
     pump()
 
-    assert header_ui.get_header_enabled("floating") is False
-    assert keyboard.get_titlebar() is None
-    assert header_ui.get_header_enabled("docked") is True
+    assert header_ui.get_header_enabled("floating_portrait") is False
+    collapsed = keyboard.get_titlebar()
+    assert collapsed is not None
+    assert collapsed is not header_ui.header
+    assert collapsed.get_name() == "collapsed-titlebar"
+    assert header_ui.get_header_enabled("docked_portrait") is True
     assert (
-        keyboard.config["settings"]["appearance"]["floating"]["header"][
+        keyboard.config["settings"]["appearance"]["floating_portrait"]["header"][
             "enabled"
         ]
         is False
     )
 
-    header_ui.set_header_enabled("floating", True)
+    header_ui.set_header_enabled("floating_portrait", True)
     settings_ui.sync_header_controls()
     pump()
-    assert checks["floating"].get_active() is True
+    assert checks["floating_portrait"].get_active() is True
 
     settings_ui.settings_dialog.destroy()
     pump()
@@ -313,12 +337,12 @@ def test_settings_header_mode_stack_follows_the_active_mode(keyboard):
     assert stack is not None
     assert switcher is not None
     assert switcher.get_stack() is stack
-    assert len(stack.get_children()) == 2
-    assert stack.get_visible_child_name() == "floating"
+    assert len(stack.get_children()) == 6
+    assert stack.get_visible_child_name() == "floating_portrait"
 
-    stack.set_visible_child_name("docked")
+    stack.set_visible_child_name("docked_portrait")
     pump()
-    assert stack.get_visible_child_name() == "docked"
+    assert stack.get_visible_child_name() == "docked_portrait"
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -328,7 +352,7 @@ def test_settings_header_mode_stack_follows_the_active_mode(keyboard):
     pump()
     assert (
         keyboard.settings_ui.settings_header_mode_stack.get_visible_child_name()
-        == "docked"
+        == "docked_portrait"
     )
 
     keyboard.settings_ui.settings_dialog.destroy()
@@ -353,17 +377,23 @@ def test_settings_header_editor_lists_and_edits_items(keyboard):
 
     lists = settings_ui.settings_header_item_lists
     assert set(lists) == {
-        ("floating", "left"),
-        ("floating", "right"),
-        ("docked", "left"),
-        ("docked", "right"),
+        (mode, section)
+        for mode in (
+            "floating_portrait",
+            "floating_landscape",
+            "docked_portrait",
+            "docked_landscape",
+            "lockscreen_portrait",
+            "lockscreen_landscape",
+        )
+        for section in ("left", "right")
     }
-    assert len(lists[("floating", "left")].get_children()) == 4
-    assert len(lists[("floating", "right")].get_children()) == 2
-    assert len(lists[("docked", "left")].get_children()) == 4
+    assert len(lists[("floating_portrait", "left")].get_children()) == 4
+    assert len(lists[("floating_portrait", "right")].get_children()) == 2
+    assert len(lists[("docked_portrait", "left")].get_children()) == 4
 
     add_button = settings_ui.settings_header_add_buttons[
-        ("floating", "right")
+        ("floating_portrait", "right")
     ]
     menu_items = dict(_header_add_menu_labels(add_button))
 
@@ -375,52 +405,52 @@ def test_settings_header_editor_lists_and_edits_items(keyboard):
 
     menu_items["Separator"].activate()
     pump()
-    right = header_ui.get_header_items("floating", "right")
+    right = header_ui.get_header_items("floating_portrait", "right")
     assert [item["id"] for item in right] == ["opacity", "menu", "separator"]
     assert (
         len(
             settings_ui.settings_header_item_lists[
-                ("floating", "right")
+                ("floating_portrait", "right")
             ].get_children()
         )
         == 3
     )
 
-    settings_ui.on_settings_header_item_up(None, "floating", "right", 2)
+    settings_ui.on_settings_header_item_up(None, "floating_portrait", "right", 2)
     assert [
         item["id"] for item in header_ui.get_header_items(
-            "floating", "right"
+            "floating_portrait", "right"
         )
     ] == ["opacity", "separator", "menu"]
 
     settings_ui.on_settings_header_item_move_side(
-        None, "floating", "right", 1
+        None, "floating_portrait", "right", 1
     )
     assert "separator" in [
         item["id"] for item in header_ui.get_header_items(
-            "floating", "left"
+            "floating_portrait", "left"
         )
     ]
     assert "separator" not in [
         item["id"] for item in header_ui.get_header_items(
-            "floating", "right"
+            "floating_portrait", "right"
         )
     ]
 
     left_index = [
-        item["id"] for item in header_ui.get_header_items("floating", "left")
+        item["id"] for item in header_ui.get_header_items("floating_portrait", "left")
     ].index("separator")
     settings_ui.on_settings_header_item_remove(
-        None, "floating", "left", left_index
+        None, "floating_portrait", "left", left_index
     )
     assert "separator" not in [
         item["id"] for item in header_ui.get_header_items(
-            "floating", "left"
+            "floating_portrait", "left"
         )
     ]
 
     assert [
-        item["id"] for item in header_ui.get_header_items("docked", "right")
+        item["id"] for item in header_ui.get_header_items("docked_portrait", "right")
     ] == ["opacity", "menu"]
 
     settings_ui.settings_dialog.destroy()
@@ -441,35 +471,92 @@ def test_settings_appearance_tab_has_mode_stack(keyboard):
     assert stack is not None
     assert switcher is not None
     assert switcher.get_stack() is stack
-    assert len(stack.get_children()) == 2
-    assert stack.get_visible_child_name() == "floating"
+    assert len(stack.get_children()) == 6
+    assert stack.get_visible_child_name() == "floating_portrait"
+    switcher_buttons = switcher.get_children()
+
+    def button_texts(button):
+        texts = []
+        if isinstance(button, Gtk.Label):
+            texts.append(button.get_text())
+        if isinstance(button, Gtk.Container):
+            for child in button.get_children():
+                texts.extend(button_texts(child))
+        return texts
+
+    assert [
+        button_texts(button)[0] for button in switcher_buttons
+    ] == [
+        "Floating ▯",
+        "Floating ▭",
+        "Docked ▯",
+        "Docked ▭",
+        "Lock screen ▯",
+        "Lock screen ▭",
+    ]
+    assert [button.get_tooltip_text() for button in switcher_buttons] == [
+        "Floating · Portrait",
+        "Floating · Landscape",
+        "Docked · Portrait",
+        "Docked · Landscape",
+        "Lock screen · Portrait",
+        "Lock screen · Landscape",
+    ]
     assert set(settings_ui.appearance_theme_combos) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
     assert set(settings_ui.appearance_opacity_adjustments) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
     assert set(settings_ui.appearance_opacity_scales) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
     assert set(settings_ui.appearance_altgr_checks) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
     assert set(settings_ui.appearance_shifted_combos) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
     assert set(settings_ui.appearance_font_buttons) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
     assert set(settings_ui.appearance_font_reset_buttons) == {
-        "floating",
-        "docked",
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
     }
 
     settings_ui.settings_dialog.destroy()
@@ -493,11 +580,11 @@ def test_settings_appearance_stack_opens_active_mode(keyboard):
 
     assert (
         settings_ui.settings_appearance_mode_stack.get_visible_child_name()
-        == "docked"
+        == "docked_portrait"
     )
     assert (
         settings_ui.settings_header_mode_stack.get_visible_child_name()
-        == "docked"
+        == "docked_portrait"
     )
 
     settings_ui.settings_dialog.destroy()
@@ -520,59 +607,59 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
 
     docked_label, docked_color = COLOR_CHOICES[1]
     _select_combo_label(
-        settings_ui.appearance_theme_combos["docked"], docked_label
+        settings_ui.appearance_theme_combos["docked_portrait"], docked_label
     )
     pump()
 
     assert keyboard.style_variant == "onboard"
     assert keyboard.bg_color == "0,0,0"
-    assert keyboard.appearance["docked"]["style_variant"] == "enhanced"
-    assert keyboard.appearance["docked"]["bg_color"] == docked_color[1]
-    assert keyboard.appearance["floating"]["style_variant"] == "onboard"
+    assert keyboard.appearance["docked_portrait"]["style_variant"] == "enhanced"
+    assert keyboard.appearance["docked_portrait"]["bg_color"] == docked_color[1]
+    assert keyboard.appearance["floating_portrait"]["style_variant"] == "onboard"
 
-    settings_ui.appearance_opacity_adjustments["docked"].set_value(0.40)
+    settings_ui.appearance_opacity_adjustments["docked_portrait"].set_value(0.40)
     pump()
     assert keyboard.theme.opacity == "0.90"
-    assert keyboard.appearance["docked"]["opacity"] == "0.40"
+    assert keyboard.appearance["docked_portrait"]["opacity"] == "0.40"
     assert settings_ui.appearance_opacity_adjustments[
-        "floating"
+        "floating_portrait"
     ].get_value() == pytest.approx(0.90)
 
-    settings_ui.appearance_altgr_checks["docked"].set_active(True)
+    settings_ui.appearance_altgr_checks["docked_portrait"].set_active(True)
     pump()
     assert keyboard.show_altgr_values is False
-    assert keyboard.appearance["docked"]["show_altgr_values"] is True
+    assert keyboard.appearance["docked_portrait"]["show_altgr_values"] is True
 
-    settings_ui.appearance_shifted_combos["docked"].set_active_id(
+    settings_ui.appearance_shifted_combos["docked_portrait"].set_active_id(
         "non_letters"
     )
     pump()
     assert keyboard.show_shifted_values == "off"
-    assert keyboard.appearance["docked"]["show_shifted_values"] == (
+    assert keyboard.appearance["docked_portrait"]["show_shifted_values"] == (
         "non_letters"
     )
 
     floating_label, floating_color = COLOR_CHOICES[2]
     _select_combo_label(
-        settings_ui.appearance_theme_combos["floating"], floating_label
+        settings_ui.appearance_theme_combos["floating_portrait"], floating_label
     )
     pump()
     assert keyboard.style_variant == "enhanced"
     assert keyboard.bg_color == floating_color[1]
     assert keyboard.header_ui.theme_selector.get_label() == floating_label
 
-    settings_ui.appearance_opacity_adjustments["floating"].set_value(0.55)
+    settings_ui.appearance_opacity_adjustments["floating_portrait"].set_value(0.55)
     pump()
     assert keyboard.theme.opacity == "0.55"
     assert keyboard.header_ui.opacity_adjustment.get_value() == pytest.approx(
         0.55
     )
 
-    settings_ui.appearance_altgr_checks["floating"].set_active(True)
+    settings_ui.appearance_altgr_checks["floating_portrait"].set_active(True)
     pump()
     assert keyboard.show_altgr_values is True
 
-    settings_ui.appearance_shifted_combos["floating"].set_active_id("all")
+    settings_ui.appearance_shifted_combos["floating_portrait"].set_active_id("all")
     pump()
     assert keyboard.show_shifted_values == "all"
 
@@ -585,17 +672,17 @@ def test_settings_appearance_font_controls_edit_modes_independently(keyboard):
     settings_ui.open_settings_dialog()
     pump()
 
-    floating_button = settings_ui.appearance_font_buttons["floating"]
-    docked_button = settings_ui.appearance_font_buttons["docked"]
-    floating_reset = settings_ui.appearance_font_reset_buttons["floating"]
+    floating_button = settings_ui.appearance_font_buttons["floating_portrait"]
+    docked_button = settings_ui.appearance_font_buttons["docked_portrait"]
+    floating_reset = settings_ui.appearance_font_reset_buttons["floating_portrait"]
     default_family = settings_ui._font_family_from_button(floating_button)
 
     floating_button.set_font("DejaVu Serif")
     floating_button.emit("font-set")
     pump()
     assert keyboard.key_font_family == "DejaVu Serif"
-    assert keyboard.appearance["floating"]["key_font_family"] == "DejaVu Serif"
-    assert keyboard.appearance["docked"]["key_font_family"] == ""
+    assert keyboard.appearance["floating_portrait"]["key_font_family"] == "DejaVu Serif"
+    assert keyboard.appearance["docked_portrait"]["key_font_family"] == ""
     assert (
         settings_ui._font_family_from_button(floating_button)
         == "DejaVu Serif"
@@ -605,15 +692,15 @@ def test_settings_appearance_font_controls_edit_modes_independently(keyboard):
     docked_button.emit("font-set")
     pump()
     assert keyboard.key_font_family == "DejaVu Serif"
-    assert keyboard.appearance["docked"]["key_font_family"] == (
+    assert keyboard.appearance["docked_portrait"]["key_font_family"] == (
         "DejaVu Sans Mono"
     )
-    assert keyboard.appearance["floating"]["key_font_family"] == "DejaVu Serif"
+    assert keyboard.appearance["floating_portrait"]["key_font_family"] == "DejaVu Serif"
 
     floating_reset.clicked()
     pump()
     assert keyboard.key_font_family == ""
-    assert keyboard.appearance["floating"]["key_font_family"] == ""
+    assert keyboard.appearance["floating_portrait"]["key_font_family"] == ""
     assert (
         settings_ui._font_family_from_button(floating_button)
         == default_family
@@ -793,50 +880,66 @@ def test_settings_header_title_controls(keyboard):
 
     checks = settings_ui.settings_header_title_checks
     entries = settings_ui.settings_header_title_entries
-    assert set(checks) == {"floating", "docked"}
-    assert set(entries) == {"floating", "docked"}
-    assert checks["floating"].get_active() is True
-    assert checks["docked"].get_active() is True
-    assert entries["floating"].get_text() == ""
-    assert entries["docked"].get_text() == ""
+    assert set(checks) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
+    assert set(entries) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
+    assert checks["floating_portrait"].get_active() is True
+    assert checks["docked_portrait"].get_active() is True
+    assert entries["floating_portrait"].get_text() == ""
+    assert entries["docked_portrait"].get_text() == ""
 
-    checks["floating"].set_active(False)
+    checks["floating_portrait"].set_active(False)
     pump()
-    assert header_ui.get_header_title_visible("floating") is False
-    assert header_ui.header.get_custom_title() is None
-    assert header_ui.get_header_title_visible("docked") is True
+    assert header_ui.get_header_title_visible("floating_portrait") is False
+    assert header_ui.header.get_custom_title() is header_ui.empty_title_label
+    assert keyboard.get_title() == "Viboard"
+    assert header_ui.get_header_title_visible("docked_portrait") is True
     assert (
-        keyboard.config["settings"]["appearance"]["floating"]["header"][
+        keyboard.config["settings"]["appearance"]["floating_portrait"]["header"][
             "center"
         ][0]["options"]["show"]
         is False
     )
 
-    entries["floating"].set_text("Home keys")
+    entries["floating_portrait"].set_text("Home keys")
     pump()
-    assert header_ui.get_header_title_text("floating") == "Home keys"
-    assert header_ui.header.get_custom_title() is None
+    assert header_ui.get_header_title_text("floating_portrait") == "Home keys"
+    assert header_ui.header.get_custom_title() is header_ui.empty_title_label
+    assert keyboard.get_title() == "Viboard"
     assert (
-        keyboard.config["settings"]["appearance"]["floating"]["header"][
+        keyboard.config["settings"]["appearance"]["floating_portrait"]["header"][
             "center"
         ][0]["options"]["text"]
         == "Home keys"
     )
 
-    checks["floating"].set_active(True)
+    checks["floating_portrait"].set_active(True)
     pump()
-    assert header_ui.get_header_title_visible("floating") is True
+    assert header_ui.get_header_title_visible("floating_portrait") is True
     assert header_ui.header.get_custom_title() is header_ui.title_label
     assert header_ui.title_label.get_text() == "Home keys"
 
-    header_ui.set_header_title_text("floating", "Outside")
+    header_ui.set_header_title_text("floating_portrait", "Outside")
     settings_ui.sync_header_controls()
     pump()
-    assert entries["floating"].get_text() == "Outside"
-    header_ui.set_header_title_visible("floating", False)
+    assert entries["floating_portrait"].get_text() == "Outside"
+    header_ui.set_header_title_visible("floating_portrait", False)
     settings_ui.sync_header_controls()
     pump()
-    assert checks["floating"].get_active() is False
+    assert checks["floating_portrait"].get_active() is False
 
     settings_ui.settings_dialog.destroy()
     pump()
@@ -851,26 +954,26 @@ def test_settings_header_title_markup(keyboard):
     pump()
 
     entries = settings_ui.settings_header_title_entries
-    assert entries["floating"].get_text() == ""
-    entries["floating"].set_text("<b>Hello</b>")
+    assert entries["floating_portrait"].get_text() == ""
+    entries["floating_portrait"].set_text("<b>Hello</b>")
     pump()
 
-    assert header_ui.get_header_title_text("floating") == "<b>Hello</b>"
+    assert header_ui.get_header_title_text("floating_portrait") == "<b>Hello</b>"
     assert header_ui.title_label.get_text() == "Hello"
     attributes = header_ui.title_label.get_attributes()
     assert "weight bold" in attributes.to_string()
     assert (
-        keyboard.config["settings"]["appearance"]["floating"]["header"][
+        keyboard.config["settings"]["appearance"]["floating_portrait"]["header"][
             "center"
         ][0]["options"]["text"]
         == "<b>Hello</b>"
     )
-    assert header_ui.get_header_title_text("docked") == ""
+    assert header_ui.get_header_title_text("docked_portrait") == ""
 
-    header_ui.set_header_title_text("floating", "<i>Outside</i>")
+    header_ui.set_header_title_text("floating_portrait", "<i>Outside</i>")
     settings_ui.sync_header_controls()
     pump()
-    assert entries["floating"].get_text() == "<i>Outside</i>"
+    assert entries["floating_portrait"].get_text() == "<i>Outside</i>"
     attributes = header_ui.title_label.get_attributes()
     assert "style italic" in attributes.to_string()
 
@@ -964,4 +1067,480 @@ def test_visual_feedback_tooltip_restores_when_touch_typing_enabled(keyboard):
     assert "Touch Typing is disabled" not in visual_feedback.get_tooltip_text()
 
     keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+PROFILE_IDS = {
+    "floating_portrait",
+    "floating_landscape",
+    "docked_portrait",
+    "docked_landscape",
+    "lockscreen_portrait",
+    "lockscreen_landscape",
+}
+
+
+def test_settings_copy_controls_follow_the_selected_profile(keyboard):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    appearance_combo = settings_ui.appearance_copy_combo
+    appearance_button = settings_ui.appearance_copy_button
+    header_combo = settings_ui.header_copy_combo
+    header_button = settings_ui.header_copy_button
+    assert appearance_combo is not None
+    assert appearance_button is not None
+    assert header_combo is not None
+    assert header_button is not None
+
+    def combo_ids(combo):
+        original = combo.get_active_id()
+        ids = set()
+        for index in range(len(combo.get_model())):
+            combo.set_active(index)
+            ids.add(combo.get_active_id())
+        combo.set_active_id(original)
+        return ids
+
+    assert combo_ids(appearance_combo) == PROFILE_IDS - {"floating_portrait"}
+    assert combo_ids(header_combo) == PROFILE_IDS - {"floating_portrait"}
+    assert appearance_button.get_sensitive()
+    assert header_button.get_sensitive()
+
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "lockscreen_portrait"
+    )
+    pump()
+    assert combo_ids(appearance_combo) == PROFILE_IDS - {"lockscreen_portrait"}
+    assert combo_ids(header_combo) == PROFILE_IDS - {"lockscreen_portrait"}
+    assert (
+        settings_ui.settings_header_mode_stack.get_visible_child_name()
+        == "lockscreen_portrait"
+    )
+
+    settings_ui.settings_header_mode_stack.set_visible_child_name(
+        "lockscreen_landscape"
+    )
+    pump()
+    assert combo_ids(appearance_combo) == PROFILE_IDS - {"lockscreen_landscape"}
+    assert combo_ids(header_combo) == PROFILE_IDS - {"lockscreen_landscape"}
+    assert (
+        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
+        == "lockscreen_landscape"
+    )
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert settings_ui.appearance_copy_combo is None
+    assert settings_ui.appearance_copy_button is None
+    assert settings_ui.header_copy_combo is None
+    assert settings_ui.header_copy_button is None
+
+
+def test_settings_copy_buttons_copy_appearance_and_header_separately(
+    keyboard, monkeypatch
+):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    appearance_ui = keyboard.appearance_ui
+    target = "docked_portrait"
+    source = "floating_landscape"
+    settings_ui.open_settings_dialog()
+    pump()
+
+    calls = []
+
+    def allow(label, kind):
+        calls.append((label, kind))
+        return True
+
+    monkeypatch.setattr(settings_ui, "confirm_profile_copy", allow)
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(target)
+    pump()
+
+    appearance_ui.set_opacity(source, 0.40)
+    appearance_ui.set_show_altgr_values(source, True)
+    header_ui.set_header_height(target, 88)
+    header_ui.set_header_show_close(target, False)
+
+    appearance_combo = settings_ui.appearance_copy_combo
+    appearance_combo.set_active_id(source)
+    settings_ui.appearance_copy_button.emit("clicked")
+    pump()
+
+    assert calls[-1] == ("Docked · Portrait", "appearance")
+    assert keyboard.appearance[target]["opacity"] == "0.40"
+    assert keyboard.appearance[target]["show_altgr_values"] is True
+    assert keyboard.appearance[target]["header"]["height"] == 88
+    assert keyboard.appearance[target]["header"]["show_close"] is False
+    assert appearance_ui.get_mode(target)["opacity"] == "0.40"
+
+    header_ui.set_header_height(source, 80)
+    header_ui.set_header_title_text(source, "Landscape header")
+    settings_ui.settings_header_mode_stack.set_visible_child_name(target)
+    pump()
+    header_combo = settings_ui.header_copy_combo
+    header_combo.set_active_id(source)
+    settings_ui.header_copy_button.emit("clicked")
+    pump()
+
+    assert calls[-1] == ("Docked · Portrait", "header")
+    assert keyboard.appearance[target]["header"]["height"] == 80
+    assert header_ui.get_header_title_text(target) == "Landscape header"
+    # Header copy leaves the previously copied appearance untouched.
+    assert keyboard.appearance[target]["opacity"] == "0.40"
+    assert keyboard.appearance[target]["show_altgr_values"] is True
+    # The edited header page shows the copied values immediately.
+    assert settings_ui.settings_header_height_spins[target].get_value() == 80
+    assert (
+        settings_ui.settings_header_title_entries[target].get_text()
+        == "Landscape header"
+    )
+
+    header_ui.set_header_height(source, 96)
+    header_combo.set_active_id(source)
+    monkeypatch.setattr(
+        settings_ui, "confirm_profile_copy", lambda label, kind: False
+    )
+    settings_ui.header_copy_button.emit("clicked")
+    pump()
+    assert keyboard.appearance[target]["header"]["height"] == 80
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_profile_switch_previews_profile_and_restores(keyboard):
+    settings_ui = keyboard.settings_ui
+    appearance_ui = keyboard.appearance_ui
+    keyboard.hide()
+    pump()
+    settings_ui.open_settings_dialog()
+    pump()
+
+    appearance_ui.set_opacity("lockscreen_portrait", 0.55)
+    appearance_ui.set_show_altgr_values("lockscreen_portrait", True)
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "lockscreen_portrait"
+    )
+    pump()
+
+    assert keyboard.get_visible() is True
+    assert keyboard.window_mode == "dock_bottom"
+    assert appearance_ui.active_mode() == "lockscreen_portrait"
+    assert keyboard.theme.opacity == "0.55"
+    assert keyboard.show_altgr_values is True
+    assert keyboard.appearance_profile_override == "lockscreen_portrait"
+    assert settings_ui.appearance_preview_revealer.get_reveal_child() is True
+    assert settings_ui.header_preview_revealer.get_reveal_child() is True
+    assert "Previewing: Lock screen · Portrait" in (
+        settings_ui.appearance_preview_label.get_text()
+    )
+    assert "Previewing: Lock screen · Portrait" in (
+        settings_ui.header_preview_label.get_text()
+    )
+    assert "Preview: Lock screen · Portrait" in (
+        settings_ui.settings_dialog.get_title()
+    )
+
+    # Switching the other tab's selector follows automatically.
+    settings_ui.settings_header_mode_stack.set_visible_child_name(
+        "floating_landscape"
+    )
+    pump()
+    assert (
+        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
+        == "floating_landscape"
+    )
+    assert keyboard.window_mode == "floating"
+    assert appearance_ui.active_mode() == "floating_landscape"
+    assert keyboard.appearance_profile_override == "floating_landscape"
+
+    # Selecting the automatic profile ends preview without closing dialog.
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "floating_portrait"
+    )
+    pump()
+    assert keyboard.window_mode == "floating"
+    assert appearance_ui.active_mode() == "floating_portrait"
+    assert keyboard.appearance_profile_override is None
+    assert settings_ui.appearance_preview_revealer.get_reveal_child() is False
+    assert settings_ui.header_preview_revealer.get_reveal_child() is False
+    assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_stack_opens_landscape_profile(keyboard):
+    keyboard.layouts.current_orientation = "landscape"
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    assert (
+        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
+        == "floating_landscape"
+    )
+    assert (
+        settings_ui.settings_header_mode_stack.get_visible_child_name()
+        == "floating_landscape"
+    )
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_lockscreen_pages_edit_opacity_and_block_forbidden_items(
+    keyboard,
+):
+    settings_ui = keyboard.settings_ui
+    header_ui = keyboard.header_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    target = "lockscreen_portrait"
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(target)
+    pump()
+    adjustment = settings_ui.appearance_opacity_adjustments[target]
+    assert adjustment.get_value() == pytest.approx(1.00)
+    adjustment.set_value(0.45)
+    pump()
+    assert keyboard.appearance[target]["opacity"] == "0.45"
+    # The lockscreen profile is now being previewed live.
+    assert keyboard.theme.opacity == "0.45"
+
+    settings_ui.settings_header_mode_stack.set_visible_child_name(target)
+    pump()
+    add_button = settings_ui.settings_header_add_buttons[(target, "left")]
+    menu_items = dict(_header_add_menu_labels(add_button))
+    assert menu_items["Menu"].get_sensitive() is False
+    assert menu_items["Automatic visibility"].get_sensitive() is False
+    assert menu_items["Dock to bottom"].get_sensitive() is False
+    assert menu_items["Dock to top"].get_sensitive() is False
+    assert menu_items["Theme selector"].get_sensitive() is True
+    assert menu_items["Separator"].get_sensitive() is True
+
+    menu_items["Theme selector"].activate()
+    pump()
+    assert "theme_selector" in [
+        item["id"] for item in header_ui.get_header_items(target, "left")
+    ]
+    assert not header_ui.add_header_item(target, "left", "menu")
+    assert not header_ui.add_header_item(target, "left", "auto_visibility")
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+    assert keyboard.window_mode == "floating"
+    assert keyboard.theme.opacity == "0.90"
+
+
+def test_settings_profile_switch_switches_window_mode_and_keeps_state(
+    keyboard, monkeypatch
+):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    calls = {}
+
+    class FakeApplication:
+        def rebuild_normal_window(self, **kwargs):
+            calls.update(kwargs)
+
+    monkeypatch.setattr(keyboard, "get_application", lambda: FakeApplication())
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "docked_landscape"
+    )
+    pump()
+
+    assert keyboard.window_mode == "dock_bottom"
+    assert keyboard.appearance_profile_override == "docked_landscape"
+    assert calls["profile_override"] == "docked_landscape"
+    assert calls["force_show"] is True
+    assert "dialog_state" not in calls
+    # The Settings dialog is application-owned and survives the rebuild.
+    assert settings_ui.settings_dialog is not None
+    assert settings_ui.settings_dialog.get_transient_for() is None
+
+
+def test_closing_settings_discards_preview_and_restores_previous_mode(
+    keyboard,
+):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+    assert keyboard.window_mode == "floating"
+
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "lockscreen_portrait"
+    )
+    pump()
+    assert keyboard.window_mode == "dock_bottom"
+    assert keyboard.appearance_profile_override == "lockscreen_portrait"
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+    assert keyboard.window_mode == "floating"
+    assert keyboard.appearance_profile_override is None
+    assert keyboard.appearance_preview_original_mode is None
+
+
+def test_hiding_keyboard_discards_preview_and_restores_previous_mode(
+    keyboard,
+):
+    keyboard.appearance_ui.preview_profile("lockscreen_portrait")
+    pump()
+    assert keyboard.get_visible() is True
+    assert keyboard.window_mode == "dock_bottom"
+    assert keyboard.appearance_profile_override == "lockscreen_portrait"
+
+    keyboard.hide()
+    pump()
+
+    assert keyboard.get_visible() is False
+    assert keyboard.window_mode == "floating"
+    assert keyboard.appearance_profile_override is None
+    assert keyboard.appearance_preview_original_mode is None
+
+
+def test_settings_preview_banner_return_button_restores_current_profile(
+    keyboard,
+):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    assert settings_ui.appearance_preview_revealer.get_reveal_child() is False
+    assert settings_ui.header_preview_revealer.get_reveal_child() is False
+    assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
+
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "lockscreen_portrait"
+    )
+    pump()
+    assert settings_ui.appearance_preview_revealer.get_reveal_child() is True
+    assert settings_ui.header_preview_revealer.get_reveal_child() is True
+    assert "Lock screen · Portrait" in (
+        settings_ui.appearance_preview_label.get_text()
+    )
+    def button_labels(widget):
+        labels = []
+        if isinstance(widget, Gtk.Button):
+            labels.append(widget.get_label())
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                labels.extend(button_labels(child))
+        return labels
+
+    assert "Return to current profile" in button_labels(
+        settings_ui.appearance_preview_bar
+    )
+    assert "Return to current profile" in button_labels(
+        settings_ui.header_preview_bar
+    )
+
+    settings_ui.appearance_preview_bar.emit(
+        "response",
+        settings_ui.PROFILE_PREVIEW_RETURN_RESPONSE,
+    )
+    pump()
+
+    assert keyboard.window_mode == "floating"
+    assert keyboard.appearance_ui.active_mode() == "floating_portrait"
+    assert keyboard.appearance_profile_override is None
+    assert (
+        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
+        == "floating_portrait"
+    )
+    assert (
+        settings_ui.settings_header_mode_stack.get_visible_child_name()
+        == "floating_portrait"
+    )
+    assert settings_ui.appearance_preview_revealer.get_reveal_child() is False
+    assert settings_ui.header_preview_revealer.get_reveal_child() is False
+    assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_lockscreen_header_and_close_controls_are_locked(
+    keyboard,
+):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+
+    for target in ("lockscreen_portrait", "lockscreen_landscape"):
+        enabled = settings_ui.settings_header_enabled_checks[target]
+        close = settings_ui.settings_header_show_close_checks[target]
+        assert enabled.get_active() is True
+        assert enabled.get_sensitive() is False
+        assert "cannot be disabled" in enabled.get_tooltip_text()
+        assert close.get_active() is True
+        assert close.get_sensitive() is False
+        assert "cannot be hidden" in close.get_tooltip_text()
+
+    target = "lockscreen_portrait"
+    enabled = settings_ui.settings_header_enabled_checks[target]
+    close = settings_ui.settings_header_show_close_checks[target]
+    enabled.set_active(False)
+    close.set_active(False)
+    pump()
+    assert keyboard.header_ui.get_header_enabled(target) is True
+    assert keyboard.header_ui.get_header_show_close(target) is True
+    assert enabled.get_active() is True
+    assert close.get_active() is True
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_settings_dialog_is_independent_top_level_and_rebindable(keyboard):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+    dialog = settings_ui.settings_dialog
+    assert dialog is not None
+    assert dialog.get_transient_for() is None
+
+    # A replacement keyboard window shares the same Settings controller.
+    replacement = keyboard.__class__(
+        role="normal",
+        keyboard_settings=keyboard.keyboard_settings,
+        desktop_backend=keyboard.desktop,
+        settings_ui=settings_ui,
+    )
+    try:
+        assert replacement.settings_ui is settings_ui
+        settings_ui.rebind_host(replacement)
+        pump()
+        assert settings_ui.host is replacement
+        assert settings_ui.settings_dialog is dialog
+        assert dialog is not None
+        assert dialog.get_visible() is True
+    finally:
+        settings_ui.rebind_host(keyboard)
+        replacement.destroy()
+        pump()
+
+
+def test_dispose_settings_for_shutdown_skips_preview_restore(keyboard):
+    settings_ui = keyboard.settings_ui
+    settings_ui.open_settings_dialog()
+    pump()
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "lockscreen_portrait"
+    )
+    pump()
+    assert keyboard.appearance_profile_override == "lockscreen_portrait"
+
+    settings_ui.dispose()
+    pump()
+    # dispose() is for application shutdown and skips preview restoration.
+    assert keyboard.appearance_profile_override == "lockscreen_portrait"
+    settings_ui.host.appearance_ui.end_preview(restore_mode=True)
     pump()

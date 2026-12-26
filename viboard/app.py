@@ -32,6 +32,7 @@ class ViboardApplication(Gio.Application):
     # doubles built via __new__). __init__ assigns the same values.
     window = None
     lockscreen_window = None
+    settings_ui = None
     panel_backend = None
     _viboard_held = False
     _control_server = None
@@ -47,6 +48,7 @@ class ViboardApplication(Gio.Application):
         self.desktop = desktop or create_desktop_backend()
         self.window = None
         self.lockscreen_window = None
+        self.settings_ui = None
         self.panel_backend = None
         self._recreating_window = False
         self._screen_locked = False
@@ -149,6 +151,9 @@ class ViboardApplication(Gio.Application):
                 window.settings_io.save_settings()
             except Exception:
                 pass
+        settings_ui = self.settings_ui
+        if settings_ui is not None:
+            settings_ui.dispose()
         self.dictionaries.dispose()
         control_server = self._control_server
         self._control_server = None
@@ -325,6 +330,8 @@ class ViboardApplication(Gio.Application):
 
     def set_screen_locked(self, locked):
         locked = bool(locked)
+        if self.window is not None:
+            self.window.appearance_ui.clear_profile_override()
         if locked == self._screen_locked:
             if locked:
                 self.show_lockscreen_overlay()
@@ -355,6 +362,7 @@ class ViboardApplication(Gio.Application):
     def build_normal_window(self, backend=None, keyboard_settings=None):
         if self.panel_backend is None:
             self.panel_backend = self.desktop.create_panel_backend()
+        shared_settings_ui = getattr(self, "settings_ui", None)
         window = VirtualKeyboard(
             application=self,
             role="normal",
@@ -363,7 +371,10 @@ class ViboardApplication(Gio.Application):
             panel_backend=self.panel_backend,
             dictionaries=self.dictionaries,
             desktop_backend=self.desktop,
+            settings_ui=shared_settings_ui,
         )
+        if shared_settings_ui is None:
+            self.settings_ui = window.settings_ui
         window.connect(
             "destroy", lambda w: w.settings_io.save_settings()
         )
@@ -489,7 +500,12 @@ class ViboardApplication(Gio.Application):
         window = self.window
         return bool(window is not None and window.get_visible())
 
-    def rebuild_normal_window(self):
+    def rebuild_normal_window(
+        self,
+        profile_override=None,
+        preview_original_mode=None,
+        force_show=False,
+    ):
         """Recreate the normal window so a placement change takes effect.
 
         ``gtk_layer_init_for_window`` can only be called before a window is
@@ -517,9 +533,14 @@ class ViboardApplication(Gio.Application):
             backend=backend,
             keyboard_settings=keyboard_settings,
         )
+        if profile_override is not None:
+            window.appearance_profile_override = profile_override
+            window.appearance_preview_original_mode = preview_original_mode
+            window.appearance_ui.apply_active_profile(sync_controls=False)
         self.window = window
         self._recreating_window = True
         try:
+            old._suppress_hide_preview_cleanup = True
             old.hide()
             old.destroy()
         finally:
@@ -530,7 +551,10 @@ class ViboardApplication(Gio.Application):
         window.panel_mode._active_tracking_started = False
         window.panel_mode.update_active_tracking()
         self.restore_floating_window_geometry(window)
-        if was_visible and not self._screen_locked:
+        settings_ui = getattr(self, "settings_ui", None)
+        if settings_ui is not None and hasattr(settings_ui, "rebind_host"):
+            settings_ui.rebind_host(window)
+        if (force_show or was_visible) and not self._screen_locked:
             self.show_normal_window(force=True)
         else:
             window.hide()
@@ -552,6 +576,7 @@ class ViboardApplication(Gio.Application):
                 keyboard_settings=state_window.keyboard_settings,
                 dictionaries=self.dictionaries,
                 desktop_backend=self.desktop,
+                settings_ui=getattr(self, "settings_ui", None),
             )
             self.lockscreen_window.connect(
                 "destroy", self.on_lockscreen_window_destroy

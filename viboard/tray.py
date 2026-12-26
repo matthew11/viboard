@@ -51,6 +51,7 @@ class TrayController(ControllerBase):
         self.tray_layout_item = None
         self.tray_layout_menu = None
         self.tray_layout_items = {}
+        self.about_dialog = None
         self._syncing_tray_items = False
         self._syncing_tray_icon_controls = False
 
@@ -374,7 +375,7 @@ class TrayController(ControllerBase):
 
     def create_about_dialog(self):
         about_dialog = Gtk.AboutDialog()
-        about_dialog.set_modal(True)
+        about_dialog.set_modal(False)
         about_dialog.set_program_name(APP_DISPLAY_NAME)
         about_dialog.set_version(VERSION)
         about_dialog.set_comments(
@@ -406,17 +407,33 @@ class TrayController(ControllerBase):
         )
         return about_dialog
 
-    def on_tray_about(self, widget):
+    def on_tray_about(self, widget=None):
+        if self.about_dialog is not None:
+            self.about_dialog.present()
+            return
         about_dialog = self.create_about_dialog()
-        while True:
-            response = about_dialog.run()
-            if response == self.ABOUT_HOMEPAGE_RESPONSE:
-                self.on_tray_homepage(parent=about_dialog)
-            elif response == self.ABOUT_REPORT_BUGS_RESPONSE:
-                self.on_report_bugs(parent=about_dialog)
-            else:
-                break
-        about_dialog.destroy()
+        self.about_dialog = about_dialog
+        about_dialog.connect(
+            "response", self.on_about_dialog_response
+        )
+        about_dialog.connect(
+            "destroy", self.on_about_dialog_destroy
+        )
+        about_dialog.show_all()
+        about_dialog.present()
+
+    def on_about_dialog_response(self, dialog, response):
+        if response == self.ABOUT_HOMEPAGE_RESPONSE:
+            self.on_tray_homepage(parent=dialog)
+            return
+        if response == self.ABOUT_REPORT_BUGS_RESPONSE:
+            self.on_report_bugs(parent=dialog)
+            return
+        dialog.destroy()
+
+    def on_about_dialog_destroy(self, dialog):
+        if self.about_dialog is dialog:
+            self.about_dialog = None
 
     def open_url(self, url):
         try:

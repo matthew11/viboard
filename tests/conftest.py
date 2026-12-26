@@ -125,6 +125,7 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
     from viboard.desktop import GenericDesktopBackend
     from viboard.keyboard_input import KeyboardInputController
     from viboard.language_detection import LanguageDetectionController
+    from viboard.layout_controller import LayoutController
     from viboard.suggestion_bar import SuggestionBarController
     from viboard.tray import TrayController
 
@@ -141,6 +142,11 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
         LanguageDetectionController,
         "detect_system_language",
         lambda self: None,
+    )
+    # Keep the default test monitor deterministic; orientation tests override
+    # this method explicitly.
+    monkeypatch.setattr(
+        LayoutController, "get_screen_orientation", lambda self: "portrait"
     )
 
     created = []

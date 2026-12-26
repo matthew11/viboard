@@ -128,13 +128,13 @@ def test_header_theme_selector_changes_theme_and_syncs_settings(keyboard):
         == target_label
     )
     assert (
-        keyboard.config["settings"]["appearance"]["floating"][
+        keyboard.config["settings"]["appearance"]["floating_portrait"][
             "style_variant"
         ]
         == "enhanced"
     )
     assert (
-        keyboard.config["settings"]["appearance"]["floating"]["bg_color"]
+        keyboard.config["settings"]["appearance"]["floating_portrait"]["bg_color"]
         == target_color[1]
     )
 
@@ -162,7 +162,7 @@ def test_settings_theme_combo_syncs_header_selector(keyboard):
 
 def test_theme_selector_can_be_added_to_header(keyboard):
     assert keyboard.header_ui.add_header_item(
-        "floating", "left", "theme_selector"
+        "floating_portrait", "left", "theme_selector"
     )
     assert (
         keyboard.header_ui.theme_selector.get_parent()

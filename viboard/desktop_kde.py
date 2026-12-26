@@ -647,7 +647,9 @@ class KdeDesktopBackend(DesktopBackend):
             and self.capabilities.lockscreen_overlay
         ):
             self.capabilities = replace(
-                self.capabilities, lockscreen_overlay=False
+                self.capabilities,
+                lockscreen_overlay=False,
+                lockscreen_features=frozenset(),
             )
         self._input_panel = PlasmaInputPanel.detect()
 

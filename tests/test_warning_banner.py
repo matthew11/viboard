@@ -213,3 +213,29 @@ def test_keyboard_warns_when_no_key_symbols_are_resolved(make_keyboard, monkeypa
     assert keyboard.warning_banner.is_showing()
     assert "no key symbols" in keyboard.warning_banner.message_label.get_text()
     assert not keyboard.warning_banner.close_button.get_visible()
+
+
+def test_keyboard_warns_when_it_receives_keyboard_focus(keyboard):
+    banner = keyboard.focus_warning_banner
+    assert banner is not None
+    assert banner.is_showing() is False
+
+    keyboard.on_window_focus_in(keyboard, None)
+
+    assert banner.is_showing() is True
+    assert "received keyboard focus" in banner.message_label.get_text()
+    detail = banner.detail_label.get_text()
+    assert "must never take focus" in detail
+    assert "only expected case" in detail
+    assert "desktop support" in detail
+    assert "Click the text field" not in detail
+    assert "empty background area" not in detail
+    assert "Settings → System → Desktop support" in detail
+    assert banner.close_button.get_visible() is False
+
+    keyboard.on_window_focus_out(keyboard, None)
+    assert banner.is_showing() is False
+
+    # A later focus gain shows the warning again.
+    keyboard.on_window_focus_in(keyboard, None)
+    assert banner.is_showing() is True

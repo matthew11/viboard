@@ -19,14 +19,16 @@ from .constants import (
     MENU_ICON_SETTINGS_FALLBACKS,
 )
 from .gtk import Gdk, GLib, Gtk, Pango
+from .appearance import APPEARANCE_MODES, is_lockscreen_profile
 from .header_layout import (
     HEADER_HEIGHT_DEFAULT,
     HEADER_ITEM_REGISTRY,
-    HEADER_LAYOUT_MODES,
     HEADER_SECTION_LEFT,
     HEADER_SECTION_RIGHT,
     HEADER_SECTIONS,
     get_item_option,
+    header_item_available,
+    header_item_lockscreen_allowed,
     normalize_header_height,
     normalize_item_options,
     normalize_option_value,
@@ -54,13 +56,12 @@ class HeaderController(ControllerBase):
 
     def __init__(self, host):
         super().__init__(host)
-        self.header = None
-        if not host.lockscreen_mode:
-            self.header = Gtk.HeaderBar()
-            self.header.get_style_context().add_class("viboard-headerbar")
-            self.header.set_title(APP_DISPLAY_NAME)
-            self.header.set_show_close_button(True)
+        self.header = Gtk.HeaderBar()
+        self.header.get_style_context().add_class("viboard-headerbar")
+        self.header.set_title(APP_DISPLAY_NAME)
+        self.header.set_show_close_button(True)
         self.title_label = None
+        self.empty_title_label = None
         self.opacity_adjustment = None
         self.opacity_scale = None
         self.opacity_icon = None
@@ -87,16 +88,33 @@ class HeaderController(ControllerBase):
             WINDOW_MODE_DOCK_TOP: False,
         }
         self._content_header = False
+        self._collapsed_titlebar_widget = None
         self.header_key_buttons = []
         self._syncing_layout_items = False
         self._syncing_opacity = False
         self._menu_resize_id = None
+
+    def _header_item_available(self, item):
+        item_id = item.get("id") if isinstance(item, dict) else item
+        capabilities = getattr(self.host.desktop, "capabilities", None)
+        features = getattr(capabilities, "lockscreen_features", ())
+        return header_item_available(
+            item_id,
+            lockscreen=self.host.lockscreen_mode,
+            lockscreen_features=features,
+        )
+
+    def _set_tooltip(self, widget, text):
+        if widget is not None and not self.host.lockscreen_mode:
+            widget.set_tooltip_text(text)
 
     def create_settings(self):
         if self.header is None:
             return
         self.title_label = self.host.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
         self.title_label.set_name("header-title")
+        self.empty_title_label = Gtk.Label(label="")
+        self.empty_title_label.set_can_focus(False)
         self.header.set_custom_title(self.title_label)
 
         self.opacity_adjustment = Gtk.Adjustment.new(
@@ -110,19 +128,19 @@ class HeaderController(ControllerBase):
         self.opacity_scale.set_digits(2)
         self.opacity_scale.set_draw_value(True)
         self.opacity_scale.set_value_pos(Gtk.PositionType.RIGHT)
-        self.opacity_scale.set_tooltip_text("opacity")
+        self._set_tooltip(self.opacity_scale, "opacity")
         self.opacity_scale.set_size_request(70, 18)
         self.opacity_scale.connect("value-changed", self.on_opacity_scale_changed)
 
         self.opacity_icon = Gtk.Label(label="◐")
         self.opacity_icon.set_name("opacity-icon")
-        self.opacity_icon.set_tooltip_text("opacity")
+        self._set_tooltip(self.opacity_icon, "opacity")
         self.opacity_control = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=4
         )
         self.opacity_control.set_name("opacity-control")
         self.opacity_control.set_hexpand(True)
-        self.opacity_control.set_tooltip_text("opacity")
+        self._set_tooltip(self.opacity_control, "opacity")
         self.opacity_control.pack_start(self.opacity_icon, False, False, 0)
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
 
@@ -131,8 +149,9 @@ class HeaderController(ControllerBase):
         self.lock_button.set_relief(Gtk.ReliefStyle.NONE)
         self.lock_button.set_valign(Gtk.Align.CENTER)
         self.lock_button.set_can_focus(False)
-        self.lock_button.set_tooltip_text(
-            "Lock layout (ignore screen orientation changes)"
+        self._set_tooltip(
+            self.lock_button,
+            "Lock layout (ignore screen orientation changes)",
         )
         self.lock_button.set_image(self.create_lock_icon())
         # Handle raw press/release events instead of relying on the button's
@@ -155,8 +174,9 @@ class HeaderController(ControllerBase):
         self.key_repeat_button.set_relief(Gtk.ReliefStyle.NONE)
         self.key_repeat_button.set_valign(Gtk.Align.CENTER)
         self.key_repeat_button.set_can_focus(False)
-        self.key_repeat_button.set_tooltip_text(
-            "Key repeat (hold a key to repeat)"
+        self._set_tooltip(
+            self.key_repeat_button,
+            "Key repeat (hold a key to repeat)",
         )
         self.key_repeat_button.set_image(self.create_key_repeat_icon())
         self.key_repeat_button.add_events(
@@ -175,7 +195,9 @@ class HeaderController(ControllerBase):
         self.auto_visibility_button.set_relief(Gtk.ReliefStyle.NONE)
         self.auto_visibility_button.set_valign(Gtk.Align.CENTER)
         self.auto_visibility_button.set_can_focus(False)
-        self.auto_visibility_button.set_tooltip_text(AUTO_VISIBILITY_TOOLTIP)
+        self._set_tooltip(
+            self.auto_visibility_button, AUTO_VISIBILITY_TOOLTIP
+        )
         self.auto_visibility_button.set_image(
             self.create_auto_visibility_icon()
         )
@@ -208,7 +230,7 @@ class HeaderController(ControllerBase):
         self.sync_capability_controls()
 
         self.theme_selector = Gtk.MenuButton()
-        self.theme_selector.set_tooltip_text("Theme")
+        self._set_tooltip(self.theme_selector, "Theme")
         self.theme_selector.set_name("theme-selector")
         self.theme_selector.set_can_focus(False)
         self.theme_selector.get_style_context().add_class("header-button")
@@ -226,7 +248,7 @@ class HeaderController(ControllerBase):
         self.close_button.set_relief(Gtk.ReliefStyle.NONE)
         self.close_button.set_valign(Gtk.Align.CENTER)
         self.close_button.set_can_focus(False)
-        self.close_button.set_tooltip_text("Close keyboard")
+        self._set_tooltip(self.close_button, "Close keyboard")
         self.close_button.set_image(self.create_close_icon())
         self.close_button.connect("clicked", self.on_close_button_clicked)
 
@@ -235,8 +257,9 @@ class HeaderController(ControllerBase):
         self.reload_layout_button.set_relief(Gtk.ReliefStyle.NONE)
         self.reload_layout_button.set_valign(Gtk.Align.CENTER)
         self.reload_layout_button.set_can_focus(False)
-        self.reload_layout_button.set_tooltip_text(
-            "Reload the active layout from disk"
+        self._set_tooltip(
+            self.reload_layout_button,
+            "Reload the active layout from disk",
         )
         self.reload_layout_button.set_image(self.create_reload_layout_icon())
         self.reload_layout_button._rediscover_layouts = False
@@ -245,7 +268,10 @@ class HeaderController(ControllerBase):
         )
 
         self.layout_selector = Gtk.MenuButton()
-        self.layout_selector.set_tooltip_text("Layout for the current orientation")
+        self._set_tooltip(
+            self.layout_selector,
+            "Layout for the current orientation",
+        )
         self.layout_selector.set_name("layout-selector")
         self.layout_selector.set_can_focus(False)
         self.layout_selector.get_style_context().add_class("header-button")
@@ -329,8 +355,9 @@ class HeaderController(ControllerBase):
         self.theme_selector.set_label(
             self.host.theme.get_color_short_label(active_label)
         )
-        self.theme_selector.set_tooltip_text(
-            f"Theme: {active_label}" if active_label else "Theme"
+        self._set_tooltip(
+            self.theme_selector,
+            f"Theme: {active_label}" if active_label else "Theme",
         )
         self._syncing_theme_menu = True
         try:
@@ -442,7 +469,7 @@ class HeaderController(ControllerBase):
         button.set_relief(Gtk.ReliefStyle.NONE)
         button.set_valign(Gtk.Align.CENTER)
         button.set_can_focus(False)
-        button.set_tooltip_text(tooltip)
+        self._set_tooltip(button, tooltip)
         button._available_tooltip = tooltip
         button.set_image(icon)
         button.add_events(
@@ -630,6 +657,8 @@ class HeaderController(ControllerBase):
 
     def create_header_item(self, item):
         item_id = item.get("id") if isinstance(item, dict) else item
+        if not self._header_item_available(item_id):
+            return None
         if item_id == "key" and isinstance(item, dict):
             return self.create_header_key_button(item)
         widgets = {
@@ -673,6 +702,31 @@ class HeaderController(ControllerBase):
                 return {"id": "title", "options": {}}
         return None
 
+    def _collapse_floating_titlebar(self):
+        """Keep a zero-height CSD titlebar so the floating window retains its
+        compositor resize borders while the visible header is disabled."""
+        for child in list(self.header.get_children()):
+            self.header.remove(child)
+        self.header.set_show_close_button(False)
+        self.header.set_custom_title(None)
+        if self._collapsed_titlebar_widget is None:
+            titlebar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            titlebar.set_name("collapsed-titlebar")
+            titlebar.set_size_request(-1, 0)
+            # Keep the titlebar registered for CSD resize borders, but hidden
+            # so it does not leave a visible one-pixel strip above the keys.
+            titlebar.set_no_show_all(True)
+            titlebar.hide()
+            self._collapsed_titlebar_widget = titlebar
+        if self.host.get_titlebar() is not self._collapsed_titlebar_widget:
+            self.host.set_titlebar(self._collapsed_titlebar_widget)
+        # Changing the titlebar must not change the toplevel window title:
+        # desktop window rules match it (keep above, no focus, skip taskbar).
+        self.host.set_title(APP_DISPLAY_NAME)
+
+    def _restore_titlebar_header(self):
+        self.header.show()
+
     def apply_header_layout(self):
         """Pack the header widgets according to the configured layout."""
         if self.header is None:
@@ -685,17 +739,26 @@ class HeaderController(ControllerBase):
         )
         if not layout.get("enabled", True):
             self._content_header = False
-            parent = self.header.get_parent()
-            if parent is not None and parent is not self:
-                parent.remove(self.header)
-            self.host.set_titlebar(None)
+            if (
+                not self.host.panel_mode.is_docked
+                and not self.host.lockscreen_mode
+            ):
+                self._collapse_floating_titlebar()
+            else:
+                parent = self.header.get_parent()
+                if parent is not None and parent is not self:
+                    parent.remove(self.header)
+                self.host.set_titlebar(None)
             self._place_dock_resize_handle()
+            self.host.set_title(APP_DISPLAY_NAME)
             return
+        self._restore_titlebar_header()
         self.header.set_show_close_button(layout.get("show_close", True))
         title_item = self._find_title_item(layout)
         show_title = (
             bool(get_item_option(title_item, "show"))
             if title_item is not None
+            and self._header_item_available(title_item)
             else False
         )
         title_text = APP_DISPLAY_NAME
@@ -707,7 +770,9 @@ class HeaderController(ControllerBase):
         if show_title and self.title_label is not None:
             self.header.set_custom_title(self.title_label)
         else:
-            self.header.set_custom_title(None)
+            # Keep the toplevel title stable for desktop window rules even
+            # while the visible header title is hidden.
+            self.header.set_custom_title(self.empty_title_label)
             self.header.set_title("")
         packed_items = []
         for item in layout.get("left", []):
@@ -722,7 +787,11 @@ class HeaderController(ControllerBase):
             if widget is not None:
                 self.header.pack_end(widget)
                 packed_items.append((item, widget))
-        if not self._content_header and not self.host.panel_mode.is_docked:
+        if (
+            not self._content_header
+            and not self.host.panel_mode.is_docked
+            and not self.host.lockscreen_mode
+        ):
             self.host.set_titlebar(self.header)
         for child in self.header.get_children():
             self.host.make_shrinkable(child)
@@ -746,11 +815,15 @@ class HeaderController(ControllerBase):
         self.header.show_all()
         for item, widget in packed_items:
             self.apply_header_item_options(item, widget)
-        if self.host.panel_mode.is_docked and not self._content_header:
+        if (
+            (self.host.panel_mode.is_docked or self.host.lockscreen_mode)
+            and not self._content_header
+        ):
             self.use_content_header(True)
         self._place_dock_resize_handle()
         self._sync_menu_button_width()
         self.sync_capability_controls()
+        self.host.set_title(APP_DISPLAY_NAME)
 
     def _place_dock_resize_handle(self):
         panel_mode = getattr(self.host, "panel_mode", None)
@@ -896,10 +969,11 @@ class HeaderController(ControllerBase):
             self.host.set_titlebar(self.header)
         self._place_dock_resize_handle()
         self.header.show_all()
+        self.host.set_title(APP_DISPLAY_NAME)
 
     def get_header_height(self, mode):
         """Return the configured minimum height for a header mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return HEADER_HEIGHT_DEFAULT
         layout = self.host.appearance_ui.get_header(mode)
         return normalize_header_height(
@@ -908,7 +982,7 @@ class HeaderController(ControllerBase):
 
     def set_header_height(self, mode, height):
         """Change the minimum height of one header mode and persist it."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return
         height = normalize_header_height(height)
         if height == self.get_header_height(mode):
@@ -919,14 +993,14 @@ class HeaderController(ControllerBase):
 
     def get_header_enabled(self, mode):
         """Return whether the header is enabled for a mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return True
         layout = self.host.appearance_ui.get_header(mode)
         return bool(layout.get("enabled", True))
 
     def set_header_enabled(self, mode, enabled):
         """Show or hide the header for one mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return
         enabled = bool(enabled)
         if enabled == self.get_header_enabled(mode):
@@ -937,7 +1011,7 @@ class HeaderController(ControllerBase):
 
     def get_header_title_visible(self, mode):
         """Return whether the header title is visible for a mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return True
         layout = self.host.appearance_ui.get_header(mode)
         title_item = self._find_title_item(layout)
@@ -947,7 +1021,7 @@ class HeaderController(ControllerBase):
 
     def set_header_title_visible(self, mode, visible):
         """Show or hide the header title for one mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return
         visible = bool(visible)
         layout = self.host.appearance_ui.get_header(mode)
@@ -995,7 +1069,7 @@ class HeaderController(ControllerBase):
 
     def get_header_title_text(self, mode):
         """Return the configured custom title text for a mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return ""
         layout = self.host.appearance_ui.get_header(mode)
         title_item = self._find_title_item(layout)
@@ -1006,7 +1080,7 @@ class HeaderController(ControllerBase):
 
     def set_header_title_text(self, mode, text):
         """Set the custom header title text for one mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return
         normalized_text = text.strip() if isinstance(text, str) else ""
         layout = self.host.appearance_ui.get_header(mode)
@@ -1044,14 +1118,14 @@ class HeaderController(ControllerBase):
 
     def get_header_show_close(self, mode):
         """Return whether the built-in close button is enabled for a mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return True
         layout = self.host.appearance_ui.get_header(mode)
         return bool(layout.get("show_close", True))
 
     def set_header_show_close(self, mode, enabled):
         """Show or hide the built-in close button for one header mode."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return
         enabled = bool(enabled)
         if enabled == self.get_header_show_close(mode):
@@ -1062,7 +1136,7 @@ class HeaderController(ControllerBase):
 
     def set_header_item_option(self, mode, section, index, key, value):
         """Change one option of a header item and persist the layout."""
-        if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
+        if mode not in APPEARANCE_MODES or section not in HEADER_SECTIONS:
             return False
         layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
@@ -1097,7 +1171,7 @@ class HeaderController(ControllerBase):
 
     def get_header_items(self, mode, section):
         """Return a copy of the items on one side of a mode's header."""
-        if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
+        if mode not in APPEARANCE_MODES or section not in HEADER_SECTIONS:
             return []
         layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
@@ -1105,10 +1179,15 @@ class HeaderController(ControllerBase):
 
     def add_header_item(self, mode, section, item_id, index=None):
         """Add a registry item to one side and persist the layout."""
-        if mode not in HEADER_LAYOUT_MODES:
+        if mode not in APPEARANCE_MODES:
             return False
         spec = HEADER_ITEM_REGISTRY.get(item_id)
         if spec is None or section not in spec["sections"]:
+            return False
+        if (
+            is_lockscreen_profile(mode)
+            and not header_item_lockscreen_allowed(item_id)
+        ):
             return False
         layout = self.host.appearance_ui.get_header(mode)
         if not spec["allow_multiple"]:
@@ -1136,7 +1215,7 @@ class HeaderController(ControllerBase):
 
     def remove_header_item(self, mode, section, index):
         """Remove one item from a header side and persist the layout."""
-        if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
+        if mode not in APPEARANCE_MODES or section not in HEADER_SECTIONS:
             return False
         layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
@@ -1154,7 +1233,7 @@ class HeaderController(ControllerBase):
 
     def move_header_item(self, mode, section, index, delta):
         """Move an item by ``delta`` positions within its side."""
-        if mode not in HEADER_LAYOUT_MODES or section not in HEADER_SECTIONS:
+        if mode not in APPEARANCE_MODES or section not in HEADER_SECTIONS:
             return False
         layout = self.host.appearance_ui.get_header(mode)
         items = layout.get(section)
@@ -1174,7 +1253,7 @@ class HeaderController(ControllerBase):
     def move_header_item_to_other_side(self, mode, section, index):
         """Move an item to the other header side."""
         if (
-            mode not in HEADER_LAYOUT_MODES
+            mode not in APPEARANCE_MODES
             or section not in (HEADER_SECTION_LEFT, HEADER_SECTION_RIGHT)
         ):
             return False
@@ -1254,7 +1333,7 @@ class HeaderController(ControllerBase):
         menu_button.set_popup(menu)
         menu_button.set_label("☰")
         menu_button.set_name("headbar-button")
-        menu_button.set_tooltip_text("Menu")
+        self._set_tooltip(menu_button, "Menu")
         menu_button.set_can_focus(False)
         menu_button.get_style_context().add_class("header-button")
         menu_button.get_style_context().add_class("titlebutton")
@@ -1368,20 +1447,22 @@ class HeaderController(ControllerBase):
         auto_available = auto_visibility_available(self.host)
         if self.auto_visibility_button is not None:
             self.auto_visibility_button.set_sensitive(auto_available)
-            self.auto_visibility_button.set_tooltip_text(
+            self._set_tooltip(
+                self.auto_visibility_button,
                 AUTO_VISIBILITY_TOOLTIP
                 if auto_available
-                else AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP
+                else AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
             )
         dock_available = docking_available(self.host)
         for button in (self.dock_bottom_button, self.dock_top_button):
             if button is None:
                 continue
             button.set_sensitive(dock_available)
-            button.set_tooltip_text(
+            self._set_tooltip(
+                button,
                 getattr(button, "_available_tooltip", "Dock the keyboard")
                 if dock_available
-                else DOCKING_UNAVAILABLE_TOOLTIP
+                else DOCKING_UNAVAILABLE_TOOLTIP,
             )
 
     def on_auto_visibility_button_press_event(self, widget, event):
@@ -1494,6 +1575,7 @@ class HeaderController(ControllerBase):
             return
         if mode == self.host.window_mode:
             return
+        self.host.appearance_ui.clear_profile_override(apply=False)
         self.host.window_mode = mode
         self.update_dock_button_appearance()
         self.host.settings_io.save_settings()

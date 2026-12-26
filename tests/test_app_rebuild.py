@@ -158,3 +158,45 @@ def test_rebuild_ignores_old_window_visibility_callbacks():
         ("visible", False),
         ("keyboard", False),
     ]
+
+
+def test_rebuild_with_preview_override_rebinds_shared_settings_ui():
+    events = []
+    app = ViboardApplication.__new__(ViboardApplication)
+    old = FakeOldWindow(events, app)
+    new = FakeNewWindow(events)
+    calls = []
+
+    class FakeAppearance:
+        def apply_active_profile(self, sync_controls=True):
+            calls.append(("apply", sync_controls))
+
+    class FakeSettingsUI:
+        def rebind_host(self, host):
+            calls.append(("rebind", host))
+
+    new.appearance_ui = FakeAppearance()
+    app.settings_ui = FakeSettingsUI()
+    app.window = old
+    app._recreating_window = False
+    app._screen_locked = False
+    app.panel_backend = None
+    app.build_normal_window = lambda **kwargs: (
+        events.append("build") or new
+    )
+    app.show_normal_window = lambda force=False: events.append(
+        ("show", force)
+    )
+    app.refresh_auto_show = lambda: events.append("refresh_auto_show")
+
+    ViboardApplication.rebuild_normal_window(
+        app,
+        profile_override="docked_landscape",
+        preview_original_mode="floating",
+        force_show=True,
+    )
+
+    assert new.appearance_profile_override == "docked_landscape"
+    assert new.appearance_preview_original_mode == "floating"
+    assert calls == [("apply", False), ("rebind", new)]
+    assert ("show", True) in events

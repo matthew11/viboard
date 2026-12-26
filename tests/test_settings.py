@@ -4,8 +4,10 @@ import json
 from types import SimpleNamespace
 
 from viboard.appearance import (
-    APPEARANCE_DOCKED,
-    APPEARANCE_FLOATING,
+    APPEARANCE_DOCKED_LANDSCAPE,
+    APPEARANCE_DOCKED_PORTRAIT,
+    APPEARANCE_FLOATING_LANDSCAPE,
+    APPEARANCE_FLOATING_PORTRAIT,
     default_appearance,
 )
 from viboard.constants import (
@@ -183,8 +185,8 @@ def test_missing_colour_options_keep_defaults_and_load_prefs():
         },
     )
     assert host.appearance == default_appearance()
-    assert host.appearance[APPEARANCE_FLOATING]["bg_color"] == "0,0,0"
-    assert host.appearance[APPEARANCE_FLOATING]["opacity"] == "0.90"
+    assert host.appearance[APPEARANCE_FLOATING_PORTRAIT]["bg_color"] == "0,0,0"
+    assert host.appearance[APPEARANCE_FLOATING_PORTRAIT]["opacity"] == "0.90"
     assert host.language == "qq"
     assert host.layout_preferences == {
         "qq": {"portrait": "qq-compact", "landscape": "qq-full"}
@@ -246,16 +248,24 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
     assert settings["lockscreen_height"] == 420
     assert settings["hold_priority"] == "repeat"
     assert settings["alternatives_enabled"] is False
-    assert settings["appearance"]["floating"]["style_variant"] == "enhanced"
-    assert settings["appearance"]["floating"]["bg_color"] == "10,20,30"
-    assert settings["appearance"]["floating"]["opacity"] == "0.75"
-    assert settings["appearance"]["floating"]["show_altgr_values"] is True
+    assert set(settings["appearance"]) == {
+        "floating_portrait",
+        "floating_landscape",
+        "docked_portrait",
+        "docked_landscape",
+        "lockscreen_portrait",
+        "lockscreen_landscape",
+    }
+    assert settings["appearance"]["floating_portrait"]["style_variant"] == "enhanced"
+    assert settings["appearance"]["floating_portrait"]["bg_color"] == "10,20,30"
+    assert settings["appearance"]["floating_portrait"]["opacity"] == "0.75"
+    assert settings["appearance"]["floating_portrait"]["show_altgr_values"] is True
     assert (
-        settings["appearance"]["floating"]["show_shifted_values"]
+        settings["appearance"]["floating_portrait"]["show_shifted_values"]
         == "non_letters"
     )
     assert (
-        settings["appearance"]["floating"]["key_font_family"]
+        settings["appearance"]["floating_portrait"]["key_font_family"]
         == "Noto Sans"
     )
     assert settings["modifier_single_action"] == "locked"
@@ -282,7 +292,12 @@ def test_defaults_are_loaded_without_a_config_file():
     assert host.lockscreen_height == 370
     assert host.hold_priority == "alternatives"
     assert host.alternatives_enabled is True
-    for mode in (APPEARANCE_FLOATING, APPEARANCE_DOCKED):
+    for mode in (
+        APPEARANCE_FLOATING_PORTRAIT,
+        APPEARANCE_FLOATING_LANDSCAPE,
+        APPEARANCE_DOCKED_PORTRAIT,
+        APPEARANCE_DOCKED_LANDSCAPE,
+    ):
         assert host.appearance[mode]["show_altgr_values"] is False
         assert host.appearance[mode]["show_shifted_values"] == "off"
         assert host.appearance[mode]["key_font_family"] == ""
@@ -334,7 +349,7 @@ def test_invalid_shifted_values_mode_falls_back_to_off():
         {"appearance": {"floating": {"show_shifted_values": "something-else"}}}
     )
     assert (
-        host.appearance[APPEARANCE_FLOATING]["show_shifted_values"] == "off"
+        host.appearance[APPEARANCE_FLOATING_PORTRAIT]["show_shifted_values"] == "off"
     )
 
 
@@ -343,7 +358,7 @@ def test_shifted_values_accepts_hyphenated_non_letters():
         {"appearance": {"floating": {"show_shifted_values": "non-letters"}}}
     )
     assert (
-        host.appearance[APPEARANCE_FLOATING]["show_shifted_values"]
+        host.appearance[APPEARANCE_FLOATING_PORTRAIT]["show_shifted_values"]
         == "non_letters"
     )
 
@@ -442,12 +457,14 @@ def test_window_local_settings_survive_shared_settings_rebuild(
 def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal = make_keyboard()
     target_label, target_color = COLOR_CHOICES[1]
-    normal.appearance_ui.set_theme(APPEARANCE_FLOATING, target_label)
+    normal.appearance_ui.set_theme(
+        "lockscreen_portrait", target_label
+    )
     normal.appearance_ui.set_show_shifted_values(
-        APPEARANCE_FLOATING, "all"
+        "lockscreen_portrait", "all"
     )
     normal.appearance_ui.set_key_font_family(
-        APPEARANCE_FLOATING, "DejaVu Serif"
+        "lockscreen_portrait", "DejaVu Serif"
     )
     normal.key_repeat_enabled = False
     normal.key_repeat_interval_ms = 250
@@ -520,3 +537,55 @@ def test_lockscreen_refreshes_layout_after_shared_language_change(make_keyboard)
 
     assert lockscreen.language == "qq"
     assert lockscreen.layouts.keyboard_layout == normal.layouts.keyboard_layout
+
+
+def test_legacy_two_mode_appearance_is_migrated_to_all_profiles():
+    host = read_settings(
+        {
+            "appearance": {
+                "floating": {
+                    "style_variant": "enhanced",
+                    "bg_color": "10,20,30",
+                    "opacity": "0.65",
+                    "header": {"height": 80},
+                },
+                "docked": {
+                    "opacity": "0.85",
+                    "header": {"height": 120},
+                },
+            }
+        }
+    )
+    for profile in (
+        "floating_portrait",
+        "floating_landscape",
+    ):
+        assert host.appearance[profile]["style_variant"] == "enhanced"
+        assert host.appearance[profile]["bg_color"] == "10,20,30"
+        assert host.appearance[profile]["opacity"] == "0.65"
+        assert host.appearance[profile]["header"]["height"] == 80
+    for profile in (
+        "docked_portrait",
+        "docked_landscape",
+    ):
+        assert host.appearance[profile]["style_variant"] == "onboard"
+        assert host.appearance[profile]["opacity"] == "0.85"
+        assert host.appearance[profile]["header"]["height"] == 120
+
+
+def test_lockscreen_save_delegates_to_the_normal_window(make_keyboard):
+    lockscreen = make_keyboard(role="lockscreen")
+    calls = []
+    normal_window = SimpleNamespace(
+        lockscreen_mode=False,
+        settings_io=SimpleNamespace(
+            save_settings=lambda: calls.append("saved")
+        ),
+    )
+    lockscreen.get_application = lambda: SimpleNamespace(
+        window=normal_window
+    )
+
+    lockscreen.settings_io.save_settings()
+
+    assert calls == ["saved"]

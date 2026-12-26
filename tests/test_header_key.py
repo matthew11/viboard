@@ -4,8 +4,8 @@ import time
 
 from viboard import window as window_module
 from viboard.gtk import Gtk
+from viboard.appearance import APPEARANCE_FLOATING_PORTRAIT
 from viboard.header_layout import (
-    HEADER_LAYOUT_FLOATING,
     get_item_option,
     normalize_item_options,
 )
@@ -37,7 +37,7 @@ def patch_timers(monkeypatch):
 
 def add_header_key(
     keyboard,
-    mode=HEADER_LAYOUT_FLOATING,
+    mode=APPEARANCE_FLOATING_PORTRAIT,
     section="left",
     options=None,
 ):
@@ -109,8 +109,8 @@ def test_key_item_options_are_normalized():
 
 def test_header_key_is_added_multiple_times_and_configured(keyboard):
     header_ui = keyboard.header_ui
-    assert header_ui.add_header_item("floating", "left", "key")
-    assert header_ui.add_header_item("floating", "right", "key")
+    assert header_ui.add_header_item("floating_portrait", "left", "key")
+    assert header_ui.add_header_item("floating_portrait", "right", "key")
     keys = [e for e in header_ui.header_key_buttons]
     assert len(keys) == 2
     assert all(
@@ -118,16 +118,16 @@ def test_header_key_is_added_multiple_times_and_configured(keyboard):
     )
 
     # Configure the first key on the left.
-    items = header_ui.get_header_items("floating", "left")
+    items = header_ui.get_header_items("floating_portrait", "left")
     left_index = [item["id"] for item in items].index("key")
     assert header_ui.set_header_item_option(
-        "floating", "left", left_index, "key", "Tab"
+        "floating_portrait", "left", left_index, "key", "Tab"
     )
     assert header_ui.set_header_item_option(
-        "floating", "left", left_index, "label", "Next"
+        "floating_portrait", "left", left_index, "label", "Next"
     )
     assert header_ui.set_header_item_option(
-        "floating", "left", left_index, "width", 80
+        "floating_portrait", "left", left_index, "width", 80
     )
     pump()
 
@@ -139,7 +139,7 @@ def test_header_key_is_added_multiple_times_and_configured(keyboard):
     assert entry["label"].get_text() == "Next"
     assert entry["button"].get_property("width-request") == 80
     assert (
-        keyboard.config["settings"]["appearance"]["floating"]["header"][
+        keyboard.config["settings"]["appearance"]["floating_portrait"]["header"][
             "left"
         ][left_index]["options"]["key"]
         == "Tab"
@@ -170,10 +170,10 @@ def test_header_key_label_falls_back_to_layout_and_refreshes(keyboard):
 
     # An explicit label must win over the layout label and survive switching.
     header_ui = keyboard.header_ui
-    items = header_ui.get_header_items("floating", "left")
+    items = header_ui.get_header_items("floating_portrait", "left")
     index = [entry["id"] for entry in items].index("key")
     assert header_ui.set_header_item_option(
-        "floating", "left", index, "label", "My page"
+        "floating_portrait", "left", index, "label", "My page"
     )
     keyboard.layouts.set_keyboard_layout("en")
     pump()
@@ -351,7 +351,7 @@ def test_header_key_modifier_toggle_tracks_modifier_state(keyboard):
     # Rebuilding the header while the modifier is active restores the toggle.
     header_ui = keyboard.header_ui
     assert header_ui.set_header_item_option(
-        "floating", "left", index, "label", "Control"
+        "floating_portrait", "left", index, "label", "Control"
     )
     pump()
     rebuilt = [
@@ -393,7 +393,7 @@ def test_lockscreen_modifier_header_key_toggles_without_tooltip(
     button = header_ui.create_header_key_button(
         {"id": "key", "options": {"key": "Ctrl_L"}}
     )
-    keyboard.lockscreen_bar.pack_start(button, False, False, 0)
+    header_ui.header.pack_start(button)
     button.show_all()
     pump()
     assert button.get_tooltip_text() is None
@@ -411,7 +411,8 @@ def test_header_key_works_in_lockscreen_without_tooltips(
     patch_timers(monkeypatch)
     keyboard = make_keyboard(role="lockscreen")
     header_ui = keyboard.header_ui
-    assert header_ui.header is None
+    assert header_ui.header is not None
+    assert header_ui.header.get_parent() is keyboard.get_child()
 
     button = header_ui.create_header_key_button(
         {
@@ -422,7 +423,7 @@ def test_header_key_works_in_lockscreen_without_tooltips(
             },
         }
     )
-    keyboard.lockscreen_bar.pack_start(button, False, False, 0)
+    header_ui.header.pack_start(button)
     button.show_all()
     pump()
 
@@ -452,15 +453,15 @@ def test_settings_header_key_controls(keyboard):
     settings_ui.open_settings_dialog()
     pump()
 
-    items = header_ui.get_header_items("floating", "left")
+    items = header_ui.get_header_items("floating_portrait", "left")
     index = [entry["id"] for entry in items].index("key")
-    settings_ui.show_header_options("floating", "left", index)
+    settings_ui.show_header_options("floating_portrait", "left", index)
     pump()
 
     controls = settings_ui.settings_header_option_controls
-    key_entry = controls[("floating", "key")]
-    label_entry = controls[("floating", "label")]
-    width_spin = controls[("floating", "width")]
+    key_entry = controls[("floating_portrait", "key")]
+    label_entry = controls[("floating_portrait", "label")]
+    width_spin = controls[("floating_portrait", "width")]
     key_entry.set_text("Tab")
     pump()
     label_entry.set_text("Next")
@@ -468,7 +469,7 @@ def test_settings_header_key_controls(keyboard):
     width_spin.set_value(90)
     pump()
 
-    options = header_ui.get_header_items("floating", "left")[index][
+    options = header_ui.get_header_items("floating_portrait", "left")[index][
         "options"
     ]
     assert options == {
@@ -480,12 +481,12 @@ def test_settings_header_key_controls(keyboard):
         header_ui.header_key_buttons[-1]["label"].get_text() == "Next"
     )
 
-    editor_box = controls[("floating", "alternatives")]
+    editor_box = controls[("floating_portrait", "alternatives")]
     add_button = editor_box.get_children()[-1]
     add_button.emit("clicked")
     pump()
     editor = settings_ui.settings_header_alternative_editors[
-        ("floating", "alternatives")
+        ("floating_portrait", "alternatives")
     ]
     assert len(editor["rows"]) == 1
     row = editor["rows"][0]
@@ -494,14 +495,14 @@ def test_settings_header_key_controls(keyboard):
     row["label_entry"].set_text("Send")
     pump()
 
-    options = header_ui.get_header_items("floating", "left")[index][
+    options = header_ui.get_header_items("floating_portrait", "left")[index][
         "options"
     ]
     assert options["alternatives"] == [
         {"key": "Enter", "label": "Send"}
     ]
     spec = header_ui._build_header_key_spec(
-        header_ui.get_header_items("floating", "left")[index]
+        header_ui.get_header_items("floating_portrait", "left")[index]
     )
     assert spec["alternatives"] == (
         {"key": "Enter", "label": "Send"},
@@ -541,14 +542,14 @@ def test_header_key_completion_filters_and_inserts_value(keyboard):
     add_header_key(keyboard)
     settings_ui.open_settings_dialog()
     pump()
-    items = header_ui.get_header_items("floating", "left")
+    items = header_ui.get_header_items("floating_portrait", "left")
     index = [entry["id"] for entry in items].index("key")
-    settings_ui.show_header_options("floating", "left", index)
+    settings_ui.show_header_options("floating_portrait", "left", index)
     pump()
 
     controls = settings_ui.settings_header_option_controls
-    key_entry = controls[("floating", "key")]
-    label_entry = controls[("floating", "label")]
+    key_entry = controls[("floating_portrait", "key")]
+    label_entry = controls[("floating_portrait", "label")]
     assert label_entry.get_completion() is None
     completion = key_entry.get_completion()
     assert completion is not None
@@ -573,7 +574,7 @@ def test_header_key_completion_filters_and_inserts_value(keyboard):
     pump()
 
     assert key_entry.get_text() == "PageUp"
-    options = header_ui.get_header_items("floating", "left")[index][
+    options = header_ui.get_header_items("floating_portrait", "left")[index][
         "options"
     ]
     assert options["key"] == "PageUp"
@@ -588,13 +589,13 @@ def test_header_key_completion_refreshes_for_layout_changes(keyboard):
     add_header_key(keyboard)
     settings_ui.open_settings_dialog()
     pump()
-    items = keyboard.header_ui.get_header_items("floating", "left")
+    items = keyboard.header_ui.get_header_items("floating_portrait", "left")
     index = [entry["id"] for entry in items].index("key")
-    settings_ui.show_header_options("floating", "left", index)
+    settings_ui.show_header_options("floating_portrait", "left", index)
     pump()
 
     key_entry = settings_ui.settings_header_option_controls[
-        ("floating", "key")
+        ("floating_portrait", "key")
     ]
     completion = key_entry.get_completion()
     model = completion.get_model()
@@ -619,18 +620,18 @@ def test_alternative_key_entries_get_completion(keyboard):
     add_header_key(keyboard)
     settings_ui.open_settings_dialog()
     pump()
-    items = header_ui.get_header_items("floating", "left")
+    items = header_ui.get_header_items("floating_portrait", "left")
     index = [entry["id"] for entry in items].index("key")
-    settings_ui.show_header_options("floating", "left", index)
+    settings_ui.show_header_options("floating_portrait", "left", index)
     pump()
 
     editor_box = settings_ui.settings_header_option_controls[
-        ("floating", "alternatives")
+        ("floating_portrait", "alternatives")
     ]
     editor_box.get_children()[-1].emit("clicked")
     pump()
     editor = settings_ui.settings_header_alternative_editors[
-        ("floating", "alternatives")
+        ("floating_portrait", "alternatives")
     ]
     alt_entry = editor["rows"][0]["key_entry"]
     completion = alt_entry.get_completion()
@@ -648,7 +649,7 @@ def test_alternative_key_entries_get_completion(keyboard):
     pump()
 
     assert alt_entry.get_text() == "Enter"
-    options = header_ui.get_header_items("floating", "left")[index][
+    options = header_ui.get_header_items("floating_portrait", "left")[index][
         "options"
     ]
     assert options["alternatives"] == [{"key": "Enter"}]

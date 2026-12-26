@@ -118,7 +118,7 @@ A contact sheet of all four styles is available as [`screenshots/viboard-generat
 | Layout | Header |
 |:---:|:---:|
 | <img src="screenshots/viboard-settings-layout.png" width="420"> | <img src="screenshots/viboard-settings-header.png" width="420"> |
-| Language, orientation layouts, hidden rows and XKB generation | Per-mode height and the floating/docked header item editor |
+| Language, orientation layouts, hidden rows and XKB generation | Per-profile height and header item editor for each mode/orientation |
 
 ## Project status
 
@@ -317,7 +317,7 @@ sudo meson compile -C builddir uninstall-local
 
 After installation, open **System Settings**, search for **Virtual Keyboard**, and select **Viboard**.
 
-The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets viboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled and the keyboard is fully opaque while the lock screen keyboard is shown; the ✕ button in its top bar closes viboard completely so KWin can launch it again from the lock screen. The lock-screen keyboard height is independent of the normal window size and can be set under **Settings → System → Lock screen height** (370 px by default).
+The installed desktop entry declares `kde_lockscreen_overlay_v1`, which lets viboard draw a separate borderless keyboard above the lock screen of the active Plasma session. The normal desktop window keeps its window decorations and saved position. Text prediction and swipe typing are disabled on the lock screen. The lock-screen keyboard has its own portrait/landscape appearance and configurable header profiles (shared with the normal header editor; surface-opening widgets are shown only when the lock-screen backend supports them). Its close button in the shared header closes viboard completely so KWin can launch it again from the lock screen. The lock-screen keyboard height is independent of the normal window size and can be set under **Settings → System → Lock screen height** (370 px by default).
  Closing it also clears KWin's OSK state (`active` and `enabled`) and destroys both viboard windows before the process exits, so no stale overlay or decorated window is left behind while the session is locked. The update is sent and flushed to D-Bus without waiting for KWin's reply on every exit path (tray **Quit**, the header menu **Quit**, `Ctrl+C`/`SIGTERM`, and the lock-screen ✕), so Plasma does not keep the virtual keyboard toggled on after viboard has exited and does not freeze while viboard shuts down.
  Log out and back in after installing/updating the desktop entry. This does not apply to the SDDM login screen.
 
@@ -356,7 +356,7 @@ The keyboard uses a GTK header bar whose contents can be rearranged in **Setting
 - **Automatic visibility** (◉) – master switch for showing and hiding the keyboard on text input focus.
 - **Layout selector** – choose the active layout for the current orientation.
 - **Title** – application name (or a custom Pango-markup title) in the centre.
-- **Opacity slider** (◐) – adjusts the opacity of the active floating or docked mode.
+- **Opacity slider** (◐) – adjusts the opacity of the active floating/docked and portrait/landscape profile.
 - **Menu (☰)** – opens Settings, About, Homepage, Report bugs and Quit.
 - **Close button (✕)** – hides the keyboard window; viboard keeps running in the background.
 
@@ -373,7 +373,7 @@ Keyboard and tray controls:
 
 ## Settings
 
-The Settings dialog is organized into six tabs: **General**, **Typing**, **Layout**, **Appearance**, **Header** and **System**. It covers text prediction, touch typing, automatic visibility, key repeat, modifier gestures, language and orientation layouts, per-mode appearance, header editing, window placement and desktop integration (including KDE window rules and lock-screen controls where available).
+The Settings dialog is organized into six tabs: **General**, **Typing**, **Layout**, **Appearance**, **Header** and **System**. It covers text prediction, touch typing, automatic visibility, key repeat, modifier gestures, language and orientation layouts, per-profile appearance and header editing (floating/docked/lock screen × portrait/landscape) with automatic live profile preview, window placement and desktop integration (including KDE window rules and lock-screen controls where available).
 
 See [docs/configuration.md](docs/configuration.md) for the complete reference: settings tabs, application lifecycle, `settings.json`, docked panel mode, appearance, header layout, key repeat, modifier keys and automatic layout detection.
 

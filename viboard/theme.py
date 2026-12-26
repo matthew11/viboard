@@ -898,30 +898,6 @@ class ThemeController(ControllerBase):
         """
 
         css += f"""
-            #viboard-main #lockscreen-bar {{
-                background-color: rgba(0, 0, 0, 0.35);
-                border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-            }}
-
-            #viboard-main #lockscreen-close-button {{
-                border: 1px solid rgba(255, 255, 255, 0.45);
-                border-radius: 4px;
-                background-color: rgba(0, 0, 0, 0.55);
-                background-image: none;
-                color: {lock_key_color};
-                font-size: 14px;
-                padding: 0px;
-                min-width: 28px;
-                min-height: 24px;
-            }}
-
-            #viboard-main #lockscreen-close-button:hover {{
-                border-color: #00CACB;
-                background-color: rgba(40, 40, 40, 0.85);
-            }}
-        """
-
-        css += f"""
             #viboard-main #warning-banner {{
                 background-color: {rgba((255, 193, 7), 0.96)};
                 border-bottom: 1px solid {rgba((120, 80, 0), 0.55)};
@@ -1186,6 +1162,21 @@ class ThemeController(ControllerBase):
                 min-width: {header_button_width}px;
             }}
             """
+
+
+        css += """
+            #viboard-main #collapsed-titlebar.titlebar {
+                min-height: 0;
+                min-width: 0;
+                padding: 0;
+                margin: 0;
+                border: none;
+                border-radius: 0;
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+            }
+        """
 
         palette = self.get_modifier_state_palette()
 
