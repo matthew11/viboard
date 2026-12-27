@@ -10,12 +10,9 @@ from viboard.appearance import (
     APPEARANCE_FLOATING_PORTRAIT,
     default_appearance,
 )
-from viboard.constants import (
-    COLOR_CHOICES,
-    SHIFTED_VALUES_MODES,
-    SHIFTED_VALUES_OFF,
-)
+from viboard.constants import SHIFTED_VALUES_MODES, SHIFTED_VALUES_OFF
 from viboard.settings_io import SettingsIOController
+from viboard.theme_library import DEFAULT_THEME_ID, ThemeLibrary
 from viboard.window import VirtualKeyboard
 
 
@@ -39,6 +36,7 @@ class SettingsHost:
     def __init__(self):
         self.config = {}
         self.theme_warning = None
+        self.theme_library = ThemeLibrary(user_path=None)
         self.theme = SimpleNamespace(opacity="0.90")
         self.input = SimpleNamespace(
             gesture_enabled=True,
@@ -143,9 +141,11 @@ pos_y = 22
 
 def test_reads_all_settings(make_keyboard):
     keyboard = make_keyboard(FULL_CONFIG)
-    assert keyboard.bg_color == "10,20,30"
+    theme = keyboard.theme.active_theme()
+    assert theme.style == "enhanced"
+    assert theme.params["bg_color"] == "10,20,30"
+    assert keyboard.theme_id == theme.id
     assert keyboard.theme.opacity == "0.75"
-    assert keyboard.style_variant == "enhanced"
     assert keyboard.start_minimized is True
     assert keyboard.tray_icon_enabled is False
     assert keyboard.suggestions_ui.text_prediction_enabled is False
@@ -185,7 +185,9 @@ def test_missing_colour_options_keep_defaults_and_load_prefs():
         },
     )
     assert host.appearance == default_appearance()
-    assert host.appearance[APPEARANCE_FLOATING_PORTRAIT]["bg_color"] == "0,0,0"
+    assert host.appearance[APPEARANCE_FLOATING_PORTRAIT]["theme"] == (
+        DEFAULT_THEME_ID
+    )
     assert host.appearance[APPEARANCE_FLOATING_PORTRAIT]["opacity"] == "0.90"
     assert host.language == "qq"
     assert host.layout_preferences == {
@@ -256,9 +258,16 @@ def test_save_settings_round_trip(make_keyboard, isolated_home):
         "lockscreen_portrait",
         "lockscreen_landscape",
     }
-    assert settings["appearance"]["floating_portrait"]["style_variant"] == "enhanced"
-    assert settings["appearance"]["floating_portrait"]["bg_color"] == "10,20,30"
-    assert settings["appearance"]["floating_portrait"]["opacity"] == "0.75"
+    floating_profile = settings["appearance"]["floating_portrait"]
+    assert "style_variant" not in floating_profile
+    assert "bg_color" not in floating_profile
+    theme_id = floating_profile["theme"]
+    assert keyboard.theme_library.get(theme_id).style == "enhanced"
+    assert (
+        keyboard.theme_library.get(theme_id).params["bg_color"]
+        == "10,20,30"
+    )
+    assert floating_profile["opacity"] == "0.75"
     assert settings["appearance"]["floating_portrait"]["show_altgr_values"] is True
     assert (
         settings["appearance"]["floating_portrait"]["show_shifted_values"]
@@ -456,9 +465,9 @@ def test_window_local_settings_survive_shared_settings_rebuild(
 
 def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     normal = make_keyboard()
-    target_label, target_color = COLOR_CHOICES[1]
+    target_id = "black"
     normal.appearance_ui.set_theme(
-        "lockscreen_portrait", target_label
+        "lockscreen_portrait", target_id
     )
     normal.appearance_ui.set_show_shifted_values(
         "lockscreen_portrait", "all"
@@ -485,8 +494,8 @@ def test_lockscreen_uses_the_same_live_settings_object(make_keyboard):
     )
 
     assert lockscreen.keyboard_settings is normal.keyboard_settings
-    assert lockscreen.bg_color == target_color[1]
-    assert lockscreen.style_variant == "enhanced"
+    assert lockscreen.theme_id == target_id
+    assert lockscreen.theme.active_theme().style == "enhanced"
     assert lockscreen.show_shifted_values == "all"
     assert lockscreen.key_font_family == "DejaVu Serif"
     assert lockscreen.key_repeat_enabled is False
@@ -556,19 +565,23 @@ def test_legacy_two_mode_appearance_is_migrated_to_all_profiles():
             }
         }
     )
+    custom = host.theme_library.find_matching(
+        "enhanced", {"bg_color": "10,20,30"}
+    )
+    assert custom is not None
+    assert custom.name == "Custom 10,20,30"
     for profile in (
         "floating_portrait",
         "floating_landscape",
     ):
-        assert host.appearance[profile]["style_variant"] == "enhanced"
-        assert host.appearance[profile]["bg_color"] == "10,20,30"
+        assert host.appearance[profile]["theme"] == custom.id
         assert host.appearance[profile]["opacity"] == "0.65"
         assert host.appearance[profile]["header"]["height"] == 80
     for profile in (
         "docked_portrait",
         "docked_landscape",
     ):
-        assert host.appearance[profile]["style_variant"] == "onboard"
+        assert host.appearance[profile]["theme"] == DEFAULT_THEME_ID
         assert host.appearance[profile]["opacity"] == "0.85"
         assert host.appearance[profile]["header"]["height"] == 120
 
@@ -589,3 +602,34 @@ def test_lockscreen_save_delegates_to_the_normal_window(make_keyboard):
     lockscreen.settings_io.save_settings()
 
     assert calls == ["saved"]
+
+
+def test_legacy_custom_colour_is_persisted_as_user_theme(make_keyboard):
+    keyboard = make_keyboard(FULL_CONFIG)
+    active = keyboard.theme.active_theme()
+    assert active.name == "Custom 10,20,30"
+    assert active.style == "enhanced"
+
+    with open(keyboard.THEMES_FILE, encoding="utf-8") as themes_file:
+        themes_data = json.load(themes_file)
+    assert themes_data["schema"] == 1
+    assert themes_data["themes"][active.id] == {
+        "name": "Custom 10,20,30",
+        "style": "enhanced",
+        "params": {
+            "bg_color": "10,20,30",
+            "backdrop_blur": False,
+            "background_opacity": 1.0,
+            "key_opacity": 1.0,
+            "header_opacity": 1.0,
+        },
+    }
+    assert active.id in themes_data["selector"]
+
+    keyboard.settings_io.save_settings()
+    with open(keyboard.CONFIG_FILE, encoding="utf-8") as config_file:
+        saved = json.load(config_file)
+    profile = saved["settings"]["appearance"]["floating_portrait"]
+    assert profile["theme"] == active.id
+    assert "style_variant" not in profile
+    assert "bg_color" not in profile

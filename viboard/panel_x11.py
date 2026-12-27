@@ -246,6 +246,12 @@ class X11DisplayConnection:
             lib.XSync.restype = ctypes.c_int
             lib.XFree.argtypes = [ctypes.c_void_p]
             lib.XFree.restype = ctypes.c_int
+            lib.XDeleteProperty.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+            ]
+            lib.XDeleteProperty.restype = ctypes.c_int
 
             display = lib.XOpenDisplay(None)
             if not display:
@@ -398,6 +404,35 @@ class X11DisplayConnection:
                 len(values),
             )
             self._lib.XSync(self._display, 0)
+        finally:
+            self._lib.XSetErrorHandler(old_handler)
+
+    def set_window_property_values(self, window, name, values):
+        """Set a CARDINAL-32 property on an X11 window."""
+        if not window or not self.open():
+            return False
+        try:
+            self._set_cardinal_property(window, name, values)
+            self._lib.XFlush(self._display)
+            return True
+        except Exception:
+            return False
+
+    def delete_window_property(self, window, name):
+        """Delete a property from an X11 window."""
+        if not window or not self.open():
+            return False
+        old_handler = self._lib.XSetErrorHandler(_IGNORE_X_ERROR)
+        try:
+            self._lib.XDeleteProperty(
+                self._display,
+                int(window),
+                self._atom(name),
+            )
+            self._lib.XSync(self._display, 0)
+            return True
+        except Exception:
+            return False
         finally:
             self._lib.XSetErrorHandler(old_handler)
 

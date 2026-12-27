@@ -1,0 +1,254 @@
+
+            #viboard-main {
+                background-color: ${c_18_24_33};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_28_35_46},
+                    ${c_18_24_33}
+                );
+                border: 1px solid ${c_7_11_18_a95};
+                border-radius: 16px;
+                color: ${c_239_243_250};
+            }
+
+            headerbar.viboard-headerbar {
+                color: ${c_239_243_250};
+                background-color: ${c_31_39_53_a96};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_52_61_78_a96},
+                    ${c_31_39_53_a96}
+                );
+                border: 0px;
+                border-bottom: 1px solid ${c_8_12_19_a9};
+                box-shadow: none;
+                padding: 0px 2px;
+                min-height: 18px;
+            }
+
+            headerbar.viboard-headerbar button {
+                min-width: 1px;
+                min-height: 1px;
+                padding: 0px;
+                border: 1px solid ${c_13_21_33};
+                border-radius: 8px;
+                margin: 0px 2px;
+                color: ${c_239_243_250};
+                background-color: ${c_38_49_66};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_69_80_101},
+                    ${c_40_50_68}
+                );
+                box-shadow: inset 0 1px ${c_255_255_255_a08};
+                ${gnome_specific};
+            }
+
+            headerbar.viboard-headerbar .titlebutton {
+                min-width: 16px;
+                min-height: 16px;
+            }
+
+            headerbar.viboard-headerbar button:hover,
+            #viboard-main #combobox button.combo:hover {
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_81_94_118},
+                    ${c_49_59_79}
+                );
+            }
+
+            headerbar.viboard-headerbar button:active,
+            #viboard-main #combobox button.combo:active {
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_41_51_68},
+                    ${c_75_87_112}
+                );
+            }
+
+            headerbar.viboard-headerbar button label {
+                color: ${c_239_243_250};
+            }
+
+            headerbar.viboard-headerbar .title {
+                color: ${c_239_243_250_a72};
+                font-weight: 600;
+            }
+
+            #viboard-main #opacity-scale {
+                min-width: 70px;
+                min-height: 18px;
+                color: ${c_239_243_250};
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                margin: 0px 2px;
+            }
+
+            #viboard-main #opacity-icon {
+                color: ${c_239_243_250};
+                font-size: 10px;
+                min-width: 12px;
+            }
+
+            #viboard-main #opacity-scale trough {
+                min-height: 6px;
+                border: 1px solid ${c_13_21_33};
+                border-radius: 3px;
+                background-color: ${c_13_21_33};
+                background-image: none;
+                box-shadow: none;
+            }
+
+            #viboard-main #opacity-scale highlight {
+                border-radius: 3px;
+                background-color: ${c_239_243_250_a35};
+                background-image: none;
+            }
+
+            #viboard-main #opacity-scale slider {
+                min-width: 16px;
+                min-height: 16px;
+                border: 1px solid ${c_13_21_33};
+                border-radius: 12px;
+                background-color: ${c_239_243_250};
+                background-image: none;
+                box-shadow: none;
+            }
+
+            #viboard-main #opacity-scale value {
+                color: ${c_239_243_250};
+                background-color: transparent;
+                background-image: none;
+            }
+
+            #viboard-main #headbar-button,
+            #viboard-main #combobox button.combo {
+                background-color: ${c_38_49_66};
+            }
+
+            #viboard-main #grid button label {
+                color: ${c_244_247_251};
+                font-weight: 500;
+            }
+
+            #viboard-main #grid button {
+                min-width: 1px;
+                min-height: 1px;
+                border: 1px solid ${c_12_20_32};
+                border-radius: 8px;
+                background-color: ${c_48_58_76};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_75_86_109},
+                    ${c_42_51_69}
+                );
+                padding: 1px;
+                margin: 1px;
+                box-shadow:
+                    inset 0 1px ${c_255_255_255_a09},
+                    inset 0 -1px ${c_0_0_0_a18},
+                    0 1px 2px ${c_0_0_0_a25};
+            }
+
+            #viboard-main button {
+                color: ${c_239_243_250};
+            }
+
+            #viboard-main #grid button:hover {
+                border: 1px solid ${c_110_126_151};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_86_98_123},
+                    ${c_50_60_81}
+                );
+            }
+
+            #viboard-main #grid button:active,
+            #viboard-main #grid button:active:hover {
+                border: 1px solid ${c_141_164_196};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_39_48_63},
+                    ${c_70_81_106}
+                );
+            }
+
+            #viboard-main #combobox button.combo {
+                color: ${c_239_243_250};
+                padding: 5px;
+                border: 1px solid ${c_13_21_33};
+                border-radius: 8px;
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_69_80_101},
+                    ${c_40_50_68}
+                );
+            }
+
+            #viboard-main #suggestion-bar {
+                background-color: transparent;
+            }
+
+            #viboard-main #suggestion-button {
+                border: 1px solid ${c_17_25_37};
+                border-radius: 8px;
+                background-color: ${c_32_41_56};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_51_64_85},
+                    ${c_32_41_56}
+                );
+                min-height: 0px;
+                padding: 2px 8px;
+                box-shadow: inset 0 1px ${c_255_255_255_a06};
+            }
+
+            #viboard-main #suggestion-button label,
+            #viboard-main #suggestion-button:disabled label {
+                color: ${c_216_223_234};
+                font-size: ${suggestion_font_size}px;
+            }
+
+            #viboard-main #suggestion-button.has-suggestion {
+                border: 1px solid ${c_37_49_68};
+            }
+
+            #viboard-main #suggestion-button.has-suggestion:hover {
+                border: 1px solid ${c_115_130_154};
+                background-image: linear-gradient(
+                    to bottom,
+                    ${c_59_73_96},
+                    ${c_38_49_68}
+                );
+            }
+
+            #viboard-main #dock-resize-handle {
+                background-color: transparent;
+            }
+
+            #viboard-main #dock-resize-grip {
+                background-color: ${c_239_243_250_a28};
+                border-radius: 2px;
+                min-width: 48px;
+                min-height: 3px;
+            }
+
+            #viboard-main #dock-resize-handle:hover #dock-resize-grip,
+            #viboard-main #dock-resize-handle.dragging #dock-resize-grip {
+                background-color: ${c_239_243_250_a65};
+            }
+
+            #viboard-main #dock-resize-preview {
+                background-color: ${c_18_24_33};
+                border: 2px solid ${c_138_163_200};
+                border-radius: 12px;
+                color: ${c_244_247_251};
+                min-width: 96px;
+                padding: 8px 18px;
+                font-size: 20px;
+                font-weight: 700;
+                box-shadow: 0 3px 10px ${c_0_0_0_a45};
+            }
+            

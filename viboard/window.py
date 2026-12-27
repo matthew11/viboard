@@ -2,7 +2,6 @@ import os
 
 from .constants import (
     APP_DISPLAY_NAME,
-    COLOR_CHOICES,
     HOLD_ACTION_ALTERNATIVES,
     HOLD_ACTION_REPEAT,
     HOLD_PRIORITY_ALTERNATIVES,
@@ -48,6 +47,7 @@ from .panel_mode import PanelModeController
 from .settings import KeyboardSettings, shared_setting
 from .settings_dialog import SettingsDialogController
 from .settings_io import SettingsIOController
+from .backdrop import BackdropController
 from .suggestion_bar import SuggestionBarController
 from .theme import ThemeController
 from .tray import TrayController
@@ -96,8 +96,7 @@ class VirtualKeyboard(Gtk.Window):
     # These settings are shared with every other keyboard window.  Reading or
     # writing them goes through ``self.keyboard_settings``; the lock-screen
     # overrides (opacity, prediction and gestures) stay window-local below.
-    bg_color = shared_setting("bg_color")
-    style_variant = shared_setting("style_variant")
+    theme_id = shared_setting("theme_id")
     start_minimized = shared_setting("start_minimized")
     tray_icon_enabled = shared_setting("tray_icon_enabled")
     gnome_indicator_enabled = shared_setting("gnome_indicator_enabled")
@@ -166,6 +165,7 @@ class VirtualKeyboard(Gtk.Window):
         self.theme_warning = None
         self.CONFIG_DIR = os.path.expanduser("~/.config/viboard")
         self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.json")
+        self.THEMES_FILE = os.path.join(self.CONFIG_DIR, "themes.json")
 
         # The dictionary cache is application-wide so window rebuilds and the
         # lock-screen window share the loaded word lists. Standalone windows
@@ -195,6 +195,7 @@ class VirtualKeyboard(Gtk.Window):
         self.layouts = LayoutController(self)
         self.grid_ui = KeyboardGridController(self)
         self.input = KeyboardInputController(self)
+        self.backdrop_ui = BackdropController(self)
 
         self.set_border_width(0)
         self.set_resizable(True)
@@ -238,8 +239,7 @@ class VirtualKeyboard(Gtk.Window):
 
         self.warning_banner = None
         if keyboard_settings is None:
-            self.bg_color = "0,0,0"
-            self.style_variant = "onboard"
+            self.theme_id = "onboard"
             self.start_minimized = False
             self.tray_icon_enabled = True
             self.gnome_indicator_enabled = True
@@ -291,7 +291,6 @@ class VirtualKeyboard(Gtk.Window):
             self.input.gesture_enabled = False
             self.input.gesture_visual_feedback_enabled = False
 
-        self.color_map = dict(COLOR_CHOICES)
         if self.width != 0:
             self.set_default_size(self.width, self.height)
 
@@ -583,6 +582,12 @@ class VirtualKeyboard(Gtk.Window):
         Gtk.TextView,
     )
 
+    # Keep the outer band of the client-side decorated window free for the
+    # toolkit/compositor resize borders instead of starting an interior move.
+    # GTK uses 12 px edge handles and 24 px corner handles.
+    WINDOW_RESIZE_EDGE_MARGIN = 12
+    WINDOW_RESIZE_CORNER_SIZE = 24
+
     def _event_target_widget(self, event):
         return Gtk.get_event_widget(event)
 
@@ -594,6 +599,32 @@ class VirtualKeyboard(Gtk.Window):
             current = current.get_parent()
         return False
 
+    def _event_near_window_edge(self, event):
+        x = getattr(event, "x", None)
+        y = getattr(event, "y", None)
+        if x is None or y is None:
+            return False
+        width = self.get_allocated_width()
+        height = self.get_allocated_height()
+        if width <= 0 or height <= 0:
+            return False
+        margin = self.WINDOW_RESIZE_EDGE_MARGIN
+        corner = self.WINDOW_RESIZE_CORNER_SIZE
+        if (
+            x < margin
+            or y < margin
+            or x >= width - margin
+            or y >= height - margin
+        ):
+            return True
+        near_left = x < corner
+        near_right = x >= width - corner
+        near_top = y < corner
+        near_bottom = y >= height - corner
+        return (
+            (near_left or near_right) and (near_top or near_bottom)
+        )
+
     def on_background_button_press(self, widget, event):
         if getattr(event, "type", None) != Gdk.EventType.BUTTON_PRESS:
             return False
@@ -603,6 +634,8 @@ class VirtualKeyboard(Gtk.Window):
             return False
         target = self._event_target_widget(event)
         if target is None or self._widget_blocks_window_drag(target):
+            return False
+        if self._event_near_window_edge(event):
             return False
         self.begin_move_drag(
             1,

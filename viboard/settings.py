@@ -26,6 +26,8 @@ class KeyboardSettings:
         self.layout_preferences = {}
         self.layout_states = {}
         self.appearance = default_appearance()
+        self.theme_id = "onboard"
+        self.theme_library = None
 
 
 def shared_setting(name):

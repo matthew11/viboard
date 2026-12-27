@@ -9,7 +9,7 @@ The Settings dialog is organized into six tabs:
 - **General** – text prediction, touch typing, visual feedback, tray icon, start minimized and automatic visibility
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
-- **Appearance** – per-profile background theme, opacity, Alt Gr values, shifted values and keyboard font, with four window-mode/orientation pages
+- **Appearance** – per-profile theme, opacity, Alt Gr values, shifted values and keyboard font, with six window-mode/orientation pages; custom themes and the theme selector list are managed from **Manage themes…**
 - **Header** – per-profile minimum height and the header item editor for each window-mode/orientation combination
 - **System** – desktop support installation and status, GNOME Quick Settings indicator, window placement/docking and lock-screen height (controls are disabled with a tooltip when unavailable on the session)
 
@@ -67,7 +67,7 @@ viboard saves its settings to `~/.config/viboard/settings.json`. The file has th
 }
 ```
 
-- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, GNOME Quick Settings indicator (`gnome_indicator_enabled`), start minimized, language, generated-layout arrangement (`xkb_arrangement`, `iso105` by default or `ansi104`) and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-profile appearance object (`appearance`) containing the theme, opacity, Alt Gr/shifted display, keyboard font family and the header layout for the floating/docked modes in portrait and landscape orientation.
+- **`settings`** stores the global and window settings: text prediction, gesture typing, key repeat, modifier gestures, tray icon, GNOME Quick Settings indicator (`gnome_indicator_enabled`), start minimized, language, generated-layout arrangement (`xkb_arrangement`, `iso105` by default or `ansi104`) and window placement (`window_mode`, `dock_height`, `dock_monitor`, `dock_last_output`), plus the per-profile appearance object (`appearance`) containing the theme id, opacity, Alt Gr/shifted display, keyboard font family and the header layout for the floating/docked modes in portrait and landscape orientation.
 - **`languages`** groups everything tied to a language.
   - **`layout_preferences`** stores the portrait and landscape layout choices.
   - **`layout_states`** stores per-layout user state, such as hidden rows. Each layout is keyed by its layout `id`, and each row by its row `id`.
@@ -112,13 +112,12 @@ There are six appearance profiles, one for each combination of window mode and s
 - `lockscreen_portrait` – lock-screen overlay on a portrait monitor
 - `lockscreen_landscape` – lock-screen overlay on a landscape monitor
 
-The screen orientation is the same monitor geometry used to select the portrait and landscape keyboard layouts. The profile follows screen rotation even when **Lock Layout** keeps the keyboard layout unchanged. Each profile stores its theme (`style_variant`, `bg_color`), `opacity`, `show_altgr_values`, `show_shifted_values`, keyboard font (`key_font_family`), and its header configuration under `settings.appearance.<profile>`:
+The screen orientation is the same monitor geometry used to select the portrait and landscape keyboard layouts. The profile follows screen rotation even when **Lock Layout** keeps the keyboard layout unchanged. Each profile stores a theme id (`theme`), `opacity`, `show_altgr_values`, `show_shifted_values`, keyboard font (`key_font_family`), and its header configuration under `settings.appearance.<profile>`:
 
 ```json
 "appearance": {
   "floating_portrait": {
-    "style_variant": "onboard",
-    "bg_color": "0,0,0",
+    "theme": "onboard",
     "opacity": "0.90",
     "show_altgr_values": false,
     "show_shifted_values": "off",
@@ -133,8 +132,7 @@ The screen orientation is the same monitor geometry used to select the portrait 
     }
   },
   "floating_landscape": {
-    "style_variant": "onboard",
-    "bg_color": "0,0,0",
+    "theme": "onboard",
     "opacity": "0.90",
     "show_altgr_values": false,
     "show_shifted_values": "off",
@@ -149,8 +147,7 @@ The screen orientation is the same monitor geometry used to select the portrait 
     }
   },
   "docked_portrait": {
-    "style_variant": "enhanced",
-    "bg_color": "51,65,85",
+    "theme": "slate",
     "opacity": "0.95",
     "show_altgr_values": true,
     "show_shifted_values": "non_letters",
@@ -165,8 +162,7 @@ The screen orientation is the same monitor geometry used to select the portrait 
     }
   },
   "docked_landscape": {
-    "style_variant": "enhanced",
-    "bg_color": "51,65,85",
+    "theme": "slate",
     "opacity": "0.95",
     "show_altgr_values": true,
     "show_shifted_values": "non_letters",
@@ -183,9 +179,38 @@ The screen orientation is the same monitor geometry used to select the portrait 
 }
 ```
 
-Older configuration files with only `floating` and `docked` entries are migrated on read: each legacy entry seeds both orientation profiles of that window mode, so the existing look is kept after upgrading. Missing lock-screen profiles are seeded from the matching normal profile for the current window mode while keeping the lock screen's historical fully opaque appearance (`opacity: "1.00"`). A newer profile entry takes precedence over the legacy entry for that window mode.
+Older configuration files with only `floating` and `docked` entries are migrated on read: each legacy entry seeds both orientation profiles of that window mode, so the existing look is kept after upgrading. Legacy `style_variant`/`bg_color` pairs are converted to theme ids: built-in colours map to the matching system preset, while other colours become user themes named `Custom r,g,b` in `themes.json`. Missing or unknown theme ids fall back to the default `onboard` theme with a warning banner. Missing lock-screen profiles are seeded from the matching normal profile for the current window mode while keeping the lock screen's historical fully opaque appearance (`opacity: "1.00"`). A newer profile entry takes precedence over the legacy entry for that window mode.
 
-**Settings → Appearance** has six pages, including **Lock screen ↕** and **Lock screen ↔** (the compact tab labels use ▯ for portrait and ▭ for landscape with full-name tooltips; dropdowns and confirmation dialogs keep the full names). The page matching the active window/profile opens first. Each page contains the theme combo, opacity slider, Show Alt Gr values checkbox, Shifted values combo and Keyboard font control for that profile. Changes to the active profile apply immediately to the live keyboard; changes to another profile are saved and take effect when that window mode/orientation becomes active. The lock-screen overlay has its own configurable appearance, including a configurable opacity. Text prediction and swipe typing remain disabled there.
+### Themes
+
+Themes are separate from profiles and are stored in two files:
+
+- `data/system-themes.json` ships with Viboard and defines the read-only presets (the Onboard Droid theme plus the colour presets). Its keys are theme ids and each entry has a `name`, a `style` and style-specific `params`. `default_selector` defines the initial order shown in the theme selector.
+- `~/.config/viboard/themes.json` stores the user's themes, optional overrides of system presets (same id as the system entry) and the ordered `selector` list of theme ids shown in the theme chooser and header theme menu. A preset does not have to be copied to be referenced by a profile, but **Manage themes…** can duplicate it into the user collection or add/remove/reorder entries in the selector.
+
+```json
+{
+  "schema": 1,
+  "themes": {
+    "user-1f3c2a4b": {
+      "name": "My Pink",
+      "style": "enhanced",
+      "params": { "bg_color": "255,105,183" }
+    }
+  },
+  "selector": ["onboard", "user-1f3c2a4b", "pink"]
+}
+```
+
+The available styles are `onboard` (fixed palette, no parameters) and `enhanced` (derives its palette from the `bg_color` parameter and supports optional `backdrop_blur`, `background_opacity`, `key_opacity` and `header_opacity` parameters, defaulting to blur off and all component opacities to `1.0`). Changes in the theme editor are previewed live on the keyboard (including blur and component opacities); the theme is only written to `themes.json` when **Save** is pressed, while **Cancel** or closing the dialog restores the current theme. Styles are implemented under `viboard/styles/` with their CSS templates; the CSS renderer under `viboard/renderers/` substitutes the tokens produced by the style. Deleting a user theme that is referenced by a profile reassigns those profiles to the default theme; a corrupt or newer-schema `themes.json` is left untouched and only the system presets are used.
+
+**Backdrop blur** (`backdrop_blur: true`) asks the compositor to blur the desktop behind the translucent keyboard window. On KDE Plasma it is implemented through the KWin X11 blur-behind region property or the native Wayland `org_kde_kwin_blur` protocol, so the compositor keeps the blur dynamic as the background changes. The blur is requested for the whole window region and is active only while the profile's global **Opacity** is `1.00`. Lowering the global opacity below `1.00` temporarily suspends the blur request; returning it to `1.00` restores the blur automatically. Hiding the window or switching to a theme without `backdrop_blur` also clears the request. GNOME, other X11/Wayland compositors and the lock-screen overlay currently fall back to the normal translucent rendering (no blur) and show a dismissible warning when a blur theme is active at global opacity `1.00`.
+
+The system presets include four ready-made glass themes: **Glass Dark**, **Glass Slate** and **Glass Lavender**. They enable `backdrop_blur` and use reduced background/key/header opacities; the profile global opacity still has to be `1.00` for the blur to be active.
+
+**Component opacities** are theme parameters of the `enhanced` style. `background_opacity` controls the keyboard window background, `key_opacity` controls key and modifier surfaces, and `header_opacity` controls the header bar background and header button hover/pressed surfaces. Text labels and icons stay opaque in all three cases. The profile's global **Opacity** remains the master multiplier for every group; component opacities default to `1.0`. Use global opacity `1.00` together with a lower `background_opacity` (and optionally lower key/header opacity) for a glass-style blurred keyboard.
+
+**Settings → Appearance** has six pages, including **Lock screen ↕** and **Lock screen ↔** (the compact tab labels use ▯ for portrait and ▭ for landscape with full-name tooltips; dropdowns and confirmation dialogs keep the full names). The page matching the active window/profile opens first. Each page contains the theme combo, a **Manage themes…** button, opacity slider, Show Alt Gr values checkbox, Shifted values combo and Keyboard font control for that profile. The theme combo and header theme menu list the entries in the user's selector order; the active theme remains visible even if it is removed from the selector. Changes to the active profile apply immediately to the live keyboard; changes to another profile are saved and take effect when that window mode/orientation becomes active. The lock-screen overlay has its own configurable appearance, including a configurable opacity. Text prediction and swipe typing remain disabled there.
 
 The **Keyboard font** control applies to key labels (primary, Shift and Alt Gr) and to the long-press alternatives popup. It stores only the font family; key sizes keep using the existing dynamic scaling and fit-to-key behavior. An empty `key_font_family` uses the system/GTK theme default font. Choose a font with the picker or press **Default** to return to the system font. If a selected font does not contain a character used by the active layout, Pango falls back to another installed font for that glyph. The header, suggestions and settings dialog keep the system UI font.
 

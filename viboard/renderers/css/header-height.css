@@ -1,0 +1,9 @@
+
+            headerbar.viboard-headerbar {
+                min-height: ${header_height}px;
+            }
+
+            #viboard-main #headbar-button {
+                min-width: ${header_button_width}px;
+            }
+            

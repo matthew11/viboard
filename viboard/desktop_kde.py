@@ -611,6 +611,7 @@ class KdeDesktopBackend(DesktopBackend):
         lockscreen_overlay=True,
         docked_panel=True,
         keyboard_visibility_sync=True,
+        backdrop_blur=True,
     )
 
     def __init__(self, display_server=None):
@@ -1208,6 +1209,13 @@ class KdeDesktopBackend(DesktopBackend):
 
     def read_xkb_config(self):
         return read_kde_options()
+
+    def create_backdrop_blur(self, window):
+        if not self.capabilities.backdrop_blur:
+            return None
+        from .backdrop_kde import create_kde_backdrop_blur
+
+        return create_kde_backdrop_blur(window)
 
     def create_panel_backend(self):
         if self.display_server.name != "wayland":

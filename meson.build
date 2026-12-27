@@ -34,6 +34,8 @@ install_data(
     'viboard/app.py',
     'viboard/appearance.py',
     'viboard/auto_show.py',
+    'viboard/backdrop.py',
+    'viboard/backdrop_kde.py',
     'viboard/constants.py',
     'viboard/context.py',
     'viboard/dictionaries.py',
@@ -71,6 +73,8 @@ install_data(
     'viboard/settings_io.py',
     'viboard/suggestion_bar.py',
     'viboard/theme.py',
+    'viboard/theme_library.py',
+    'viboard/theme_manager.py',
     'viboard/tray.py',
     'viboard/tray_icon.py',
     'viboard/ui_availability.py',
@@ -86,6 +90,23 @@ install_data(
 install_subdir(
   'viboard/languages',
   install_dir: viboard_python_dir,
+)
+
+install_subdir(
+  'viboard/styles',
+  install_dir: viboard_python_dir,
+  exclude_directories: ['__pycache__'],
+)
+
+install_subdir(
+  'viboard/renderers',
+  install_dir: viboard_python_dir,
+  exclude_directories: ['__pycache__'],
+)
+
+install_data(
+  'viboard/data/system-themes.json',
+  install_dir: join_paths(viboard_python_dir, 'data'),
 )
 
 gnome_extension_dir = join_paths(

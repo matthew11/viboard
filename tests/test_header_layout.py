@@ -1132,3 +1132,48 @@ def test_window_move_drag_ignores_docked_lockscreen_and_other_buttons(
 
     assert keyboard.on_background_button_press(keyboard, event) is True
     assert len(calls) == 1
+
+
+def test_background_press_near_resize_edges_does_not_start_move(
+    keyboard, monkeypatch
+):
+    calls = []
+    monkeypatch.setattr(
+        keyboard,
+        "begin_move_drag",
+        lambda *args: calls.append(args),
+    )
+    background = keyboard.get_child()
+    monkeypatch.setattr(
+        keyboard, "_event_target_widget", lambda event: background
+    )
+    monkeypatch.setattr(
+        keyboard, "get_allocated_width", lambda: 400
+    )
+    monkeypatch.setattr(
+        keyboard, "get_allocated_height", lambda: 300
+    )
+
+    for x, y in (
+        (2, 150),
+        (398, 150),
+        (200, 2),
+        (200, 298),
+        (5, 5),
+        (395, 295),
+        # GTK uses larger 24 px corner handles.
+        (380, 290),
+        (20, 290),
+        (380, 20),
+        (20, 20),
+    ):
+        event = _background_press_event(x=x, y=y)
+        assert keyboard.on_background_button_press(
+            keyboard, event
+        ) is False
+        assert calls == []
+
+    # Interior empty-area presses still start a window move drag.
+    event = _background_press_event(x=200, y=150)
+    assert keyboard.on_background_button_press(keyboard, event) is True
+    assert len(calls) == 1

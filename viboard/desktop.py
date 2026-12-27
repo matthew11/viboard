@@ -40,6 +40,7 @@ class DesktopCapabilities:
     docked_panel: bool = False
     keyboard_visibility_sync: bool = False
     shell_indicator: bool = False
+    backdrop_blur: bool = False
 
     # Backwards-compatible read-only aliases for the old KWin-specific names.
     @property
@@ -191,6 +192,10 @@ class DesktopBackend(ABC):
     def theme_css_fixups(self):
         """Return CSS declarations needed by the current desktop toolkit."""
         return ""
+
+    def create_backdrop_blur(self, window):
+        """Return a compositor backdrop-blur backend for *window*, if any."""
+        return None
 
     def create_panel_backend(self):
         """Return the docked-panel backend for the current session."""

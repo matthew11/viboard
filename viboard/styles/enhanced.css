@@ -1,0 +1,210 @@
+
+            #viboard-main {
+                background-color: ${window_rgb_css};
+                color: rgb(${text_rgb_css});
+            }
+
+            headerbar.viboard-headerbar {
+                color: ${header_text};
+                background-color: ${header_rgb_css};
+                background-image: none;
+                border: 0px;
+                box-shadow: none;
+                padding: 0px 2px;
+                min-height: 18px;
+            }
+
+            headerbar.viboard-headerbar button {
+                min-width: 1px;
+                min-height: 1px;
+                padding: 0px;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                margin: 0px 2px;
+                color: ${header_text};
+                background-color: transparent;
+                background-image: none;
+                ${gnome_specific};
+            }
+
+            headerbar.viboard-headerbar .titlebutton {
+                min-width: 16px;
+                min-height: 16px;
+            }
+
+            headerbar.viboard-headerbar button:hover,
+            #viboard-main #combobox button.combo:hover {
+                border: 1px solid ${accent};
+                background-color: ${key_rgb_a85};
+                background-image: none;
+            }
+
+            headerbar.viboard-headerbar button:active,
+            #viboard-main #combobox button.combo:active {
+                border: 1px solid ${header_text};
+                background-color: ${header_pressed_rgb_css};
+                background-image: none;
+            }
+
+            headerbar.viboard-headerbar button label {
+                color: ${header_text};
+            }
+
+            headerbar.viboard-headerbar .title {
+                color: ${header_text};
+            }
+
+            #viboard-main #opacity-scale {
+                min-width: 70px;
+                min-height: 18px;
+                color: ${header_text};
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                margin: 0px 2px;
+            }
+
+            #viboard-main #opacity-icon {
+                color: ${header_text};
+                font-size: 10px;
+                min-width: 12px;
+            }
+
+            #viboard-main #opacity-scale trough {
+                min-height: 6px;
+                border: 1px solid ${accent};
+                border-radius: 3px;
+                background-color: ${key_rgb_a55};
+                background-image: none;
+                box-shadow: none;
+            }
+
+            #viboard-main #opacity-scale highlight {
+                border-radius: 3px;
+                background-color: ${accent};
+                background-image: none;
+            }
+
+            #viboard-main #opacity-scale slider {
+                min-width: 16px;
+                min-height: 16px;
+                border: 1px solid ${accent};
+                border-radius: 12px;
+                background-color: ${header_text};
+                background-image: none;
+                box-shadow: none;
+            }
+
+            #viboard-main #opacity-scale value {
+                color: ${header_text};
+                background-color: transparent;
+                background-image: none;
+            }
+
+            #viboard-main #headbar-button,
+            #viboard-main #combobox button.combo {
+                background-image: none;
+            }
+
+            #viboard-main #grid button label {
+                color: rgb(${text_rgb_css});
+                font-weight: 500;
+            }
+
+            #viboard-main #grid button {
+                min-width: 1px;
+                min-height: 1px;
+                border: 1px solid transparent;
+                border-radius: 7px;
+                background-color: ${key_rgb_css};
+                background-image: none;
+                padding: 1px;
+                margin: 2px;
+                ${gnome_specific};
+            }
+
+            #viboard-main button {
+                background-color: transparent;
+                color: rgb(${text_rgb_css});
+            }
+
+            #viboard-main headerbar.viboard-headerbar button {
+                color: ${header_text};
+            }
+
+            #viboard-main #grid button:hover {
+                border: 1px solid ${accent};
+                background-color: ${hover_rgb_css};
+            }
+
+            #viboard-main #grid button:active,
+            #viboard-main #grid button:active:hover {
+                border: 1px solid rgb(${text_rgb_css});
+                background-color: ${pressed_rgb_css};
+            }
+
+            #viboard-main #combobox button.combo {
+                color: rgb(${text_rgb_css});
+                padding: 5px;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                background-color: transparent;
+                background-image: none;
+            }
+
+            #viboard-main #suggestion-bar {
+                background-color: transparent;
+            }
+
+            #viboard-main #suggestion-button {
+                border: 1px solid transparent;
+                border-radius: 6px;
+                background-color: ${suggestion_rgb_css};
+                background-image: none;
+                min-height: 0px;
+                padding: 2px 8px;
+            }
+
+            #viboard-main #suggestion-button label,
+            #viboard-main #suggestion-button:disabled label {
+                color: rgb(${text_rgb_css});
+                font-size: ${suggestion_font_size}px;
+            }
+
+            #viboard-main #suggestion-button.has-suggestion {
+                border: 1px solid rgb(${text_rgb_css});
+            }
+
+            #viboard-main #suggestion-button.has-suggestion:hover {
+                border: 1px solid ${accent};
+                background-color: ${hover_rgb_css};
+            }
+
+            #viboard-main #dock-resize-handle {
+                background-color: transparent;
+            }
+
+            #viboard-main #dock-resize-grip {
+                background-color: ${header_text_rgb_a28};
+                border-radius: 2px;
+                min-width: 48px;
+                min-height: 3px;
+            }
+
+            #viboard-main #dock-resize-handle:hover #dock-resize-grip,
+            #viboard-main #dock-resize-handle.dragging #dock-resize-grip {
+                background-color: ${header_text_rgb_a65};
+            }
+
+            #viboard-main #dock-resize-preview {
+                background-color: ${popup_background};
+                border: 2px solid ${accent};
+                border-radius: 12px;
+                color: ${header_text};
+                min-width: 96px;
+                padding: 8px 18px;
+                font-size: 20px;
+                font-weight: 700;
+                box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+            }
+            

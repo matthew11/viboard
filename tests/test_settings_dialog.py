@@ -4,7 +4,6 @@ import pytest
 
 from helpers import pump
 
-from viboard.constants import COLOR_CHOICES
 from viboard.gtk import Gtk
 
 
@@ -605,17 +604,14 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
     settings_ui.open_settings_dialog()
     pump()
 
-    docked_label, docked_color = COLOR_CHOICES[1]
     _select_combo_label(
-        settings_ui.appearance_theme_combos["docked_portrait"], docked_label
+        settings_ui.appearance_theme_combos["docked_portrait"], "Black"
     )
     pump()
 
-    assert keyboard.style_variant == "onboard"
-    assert keyboard.bg_color == "0,0,0"
-    assert keyboard.appearance["docked_portrait"]["style_variant"] == "enhanced"
-    assert keyboard.appearance["docked_portrait"]["bg_color"] == docked_color[1]
-    assert keyboard.appearance["floating_portrait"]["style_variant"] == "onboard"
+    assert keyboard.theme_id == "onboard"
+    assert keyboard.appearance["docked_portrait"]["theme"] == "black"
+    assert keyboard.appearance["floating_portrait"]["theme"] == "onboard"
 
     settings_ui.appearance_opacity_adjustments["docked_portrait"].set_value(0.40)
     pump()
@@ -639,14 +635,12 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
         "non_letters"
     )
 
-    floating_label, floating_color = COLOR_CHOICES[2]
     _select_combo_label(
-        settings_ui.appearance_theme_combos["floating_portrait"], floating_label
+        settings_ui.appearance_theme_combos["floating_portrait"], "Red"
     )
     pump()
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == floating_color[1]
-    assert keyboard.header_ui.theme_selector.get_label() == floating_label
+    assert keyboard.theme_id == "red"
+    assert keyboard.header_ui.theme_selector.get_label() == "Red"
 
     settings_ui.appearance_opacity_adjustments["floating_portrait"].set_value(0.55)
     pump()

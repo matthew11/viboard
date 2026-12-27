@@ -11,9 +11,6 @@ import copy
 import json
 
 from .constants import (
-    COLOR_CHOICES,
-    ENHANCED_BACKGROUND_PRESET,
-    ONBOARD_BACKGROUND_PRESET,
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
     SHIFTED_VALUES_MODES,
@@ -33,6 +30,8 @@ from .panel import (
 
 
 from .context import ControllerBase
+from .styles import get_style
+from .theme_library import DEFAULT_THEME_ID, ThemeLibraryError
 
 
 # Legacy window-mode keys used by older settings.json files and migrated on
@@ -69,8 +68,7 @@ APPEARANCE_MODES = (
 APPEARANCE_PROFILES = APPEARANCE_MODES
 
 APPEARANCE_VISUAL_KEYS = (
-    "style_variant",
-    "bg_color",
+    "theme",
     "opacity",
     "show_altgr_values",
     "show_shifted_values",
@@ -149,11 +147,6 @@ def profile_window_mode(profile, current_window_mode):
     return current_window_mode
 
 
-def normalize_style_variant(value):
-    value = str(value).strip().lower()
-    return value if value in ("onboard", "enhanced") else DEFAULT_STYLE_VARIANT
-
-
 def normalize_bg_color(value):
     if isinstance(value, str) and value.strip():
         return value.replace(" ", "")
@@ -197,8 +190,7 @@ def normalize_font_family(value):
 
 def default_mode_appearance(lockscreen=False):
     return {
-        "style_variant": DEFAULT_STYLE_VARIANT,
-        "bg_color": DEFAULT_BG_COLOR,
+        "theme": DEFAULT_THEME_ID,
         "opacity": (
             LOCKSCREEN_DEFAULT_OPACITY if lockscreen else DEFAULT_OPACITY
         ),
@@ -216,19 +208,82 @@ def default_appearance():
     }
 
 
-def normalize_mode_appearance(raw, lockscreen=False):
+def _warn(warnings, message):
+    if warnings is not None:
+        warnings.append(message)
+
+
+def _migrate_legacy_theme(raw, theme_library, warnings):
+    raw_variant = raw.get("style_variant", DEFAULT_STYLE_VARIANT)
+    variant_text = str(raw_variant).strip().lower()
+    if variant_text not in ("onboard", "enhanced"):
+        _warn(
+            warnings,
+            f'Unknown theme "{raw_variant}" in settings.json; '
+            "using the default Onboard theme.",
+        )
+        return DEFAULT_THEME_ID
+    if variant_text == "onboard":
+        return DEFAULT_THEME_ID
+    bg_color = normalize_bg_color(
+        raw.get("bg_color", DEFAULT_BG_COLOR)
+    )
+    style = get_style("enhanced")
+    params = style.normalize_params({"bg_color": bg_color})
+    if theme_library is None:
+        return DEFAULT_THEME_ID
+    theme = theme_library.find_matching("enhanced", params)
+    if theme is not None:
+        return theme.id
+    name = theme_library.suggest_name(f"Custom {params['bg_color']}")
+    try:
+        theme = theme_library.create_theme(name, "enhanced", params)
+        return theme.id
+    except ThemeLibraryError as exc:
+        theme = theme_library.find_matching("enhanced", params)
+        if theme is not None:
+            _warn(warnings, str(exc))
+            return theme.id
+        _warn(warnings, str(exc))
+        return DEFAULT_THEME_ID
+
+
+def normalize_theme_id(raw, theme_library=None, warnings=None):
+    if not isinstance(raw, dict):
+        return DEFAULT_THEME_ID
+    if "theme" in raw:
+        value = raw.get("theme")
+        if isinstance(value, str) and value.strip():
+            theme_id = value.strip()
+            if theme_library is None or theme_library.get(theme_id) is not None:
+                return theme_id
+            _warn(
+                warnings,
+                f'Unknown theme "{theme_id}" in settings.json; '
+                "using the default Onboard theme.",
+            )
+            return DEFAULT_THEME_ID
+        _warn(
+            warnings,
+            "Invalid theme reference in settings.json; "
+            "using the default Onboard theme.",
+        )
+        return DEFAULT_THEME_ID
+    if any(key in raw for key in ("style_variant", "bg_color")):
+        return _migrate_legacy_theme(raw, theme_library, warnings)
+    return DEFAULT_THEME_ID
+
+
+def normalize_mode_appearance(
+    raw, lockscreen=False, theme_library=None, warnings=None
+):
     if not isinstance(raw, dict):
         raw = {}
     default_opacity = (
         LOCKSCREEN_DEFAULT_OPACITY if lockscreen else DEFAULT_OPACITY
     )
     return {
-        "style_variant": normalize_style_variant(
-            raw.get("style_variant", DEFAULT_STYLE_VARIANT)
-        ),
-        "bg_color": normalize_bg_color(
-            raw.get("bg_color", DEFAULT_BG_COLOR)
-        ),
+        "theme": normalize_theme_id(raw, theme_library, warnings),
         "opacity": normalize_opacity(
             raw.get("opacity", default_opacity)
         ),
@@ -247,7 +302,12 @@ def normalize_mode_appearance(raw, lockscreen=False):
     }
 
 
-def parse_appearance(raw, lockscreen_source_mode=None):
+def parse_appearance(
+    raw,
+    lockscreen_source_mode=None,
+    theme_library=None,
+    warnings=None,
+):
     """Normalize stored appearance, migrating legacy and missing profiles."""
     if isinstance(raw, str):
         try:
@@ -268,7 +328,9 @@ def parse_appearance(raw, lockscreen_source_mode=None):
             # to both orientations so an upgrade keeps the current look.
             window_mode, _orientation = split_appearance_profile(profile)
             entry = raw.get(window_mode)
-        normalized[profile] = normalize_mode_appearance(entry)
+        normalized[profile] = normalize_mode_appearance(
+            entry, theme_library=theme_library, warnings=warnings
+        )
 
     source_mode = appearance_mode(
         lockscreen_source_mode or APPEARANCE_FLOATING
@@ -276,7 +338,10 @@ def parse_appearance(raw, lockscreen_source_mode=None):
     for profile in APPEARANCE_LOCKSCREEN_MODES:
         if profile in raw:
             normalized[profile] = normalize_mode_appearance(
-                raw[profile], lockscreen=True
+                raw[profile],
+                lockscreen=True,
+                theme_library=theme_library,
+                warnings=warnings,
             )
             continue
         _mode, orientation = split_appearance_profile(profile)
@@ -500,8 +565,7 @@ class AppearanceController(ControllerBase):
         return True
 
     def _apply_visual_to_host(self, visual):
-        self.host.style_variant = visual["style_variant"]
-        self.host.bg_color = visual["bg_color"]
+        self.host.theme_id = visual["theme"]
         self.host.show_altgr_values = visual["show_altgr_values"]
         self.host.show_shifted_values = visual["show_shifted_values"]
         self.host.key_font_family = visual["key_font_family"]
@@ -547,41 +611,55 @@ class AppearanceController(ControllerBase):
         ):
             settings_ui.sync_preview_controls()
 
-    def set_theme(self, mode, label):
+    def set_theme(self, mode, theme_id):
         if mode not in APPEARANCE_MODES:
             return False
-        color_map = getattr(self.host, "color_map", None) or dict(COLOR_CHOICES)
-        selected = color_map.get(label)
-        if selected is None:
+        theme = self.host.theme_library.get(theme_id)
+        if theme is None:
             return False
         appearance = self._copy_appearance()
         values = appearance[mode]
-        if selected == ONBOARD_BACKGROUND_PRESET:
-            style_variant = "onboard"
-            bg_color = values["bg_color"]
-        elif (
-            isinstance(selected, tuple)
-            and len(selected) == 2
-            and selected[0] == ENHANCED_BACKGROUND_PRESET
-        ):
-            style_variant = "enhanced"
-            bg_color = selected[1]
-        else:
+        if values["theme"] == theme.id:
             return False
-        if (
-            values["style_variant"] == style_variant
-            and values["bg_color"] == bg_color
-        ):
-            return False
-        values["style_variant"] = style_variant
-        values["bg_color"] = bg_color
+        values["theme"] = theme.id
         self._store_appearance(appearance)
         if mode == self.active_mode():
-            self.host.style_variant = style_variant
-            self.host.bg_color = bg_color
+            self.host.theme_id = theme.id
             self.host.theme.apply_css()
         self._sync_controls()
         return True
+
+    def theme_usage_count(self, theme_id):
+        return sum(
+            1
+            for mode in APPEARANCE_MODES
+            if self.get_mode(mode).get("theme") == theme_id
+        )
+
+    def replace_theme_references(
+        self, old_theme_id, new_theme_id=DEFAULT_THEME_ID
+    ):
+        """Reassign profiles using *old_theme_id* to *new_theme_id*."""
+        if self.host.theme_library.get(new_theme_id) is None:
+            new_theme_id = DEFAULT_THEME_ID
+        appearance = self._copy_appearance()
+        changed = 0
+        for mode in APPEARANCE_MODES:
+            if appearance[mode].get("theme") == old_theme_id:
+                appearance[mode]["theme"] = new_theme_id
+                changed += 1
+        if not changed:
+            return 0
+        self._store_appearance(appearance)
+        if self.host.theme_library.get(
+            getattr(self.host, "theme_id", None)
+        ) is None:
+            self.host.theme_id = appearance[self.active_mode()]["theme"]
+            self.host.theme.apply_css()
+        else:
+            self.host.theme_id = appearance[self.active_mode()]["theme"]
+        self._sync_controls()
+        return changed
 
     def set_opacity(self, mode, value):
         if mode not in APPEARANCE_MODES:

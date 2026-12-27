@@ -1,36 +1,37 @@
 """Tests for the remaining theme presets and unknown-theme fallback."""
 
 from viboard import theme as theme_module
-from viboard.constants import (
-    COLOR_CHOICES,
-    ENHANCED_BACKGROUND_PRESET,
-    ONBOARD_BACKGROUND_PRESET,
-)
+from viboard.styles import get_style
+from viboard.theme_library import DEFAULT_THEME_ID
 
 from helpers import pump
 
 
-def test_color_choices_only_contain_onboard_and_enhanced_themes():
-    assert COLOR_CHOICES[0] == (
-        "Onboard Droid Theme",
-        ONBOARD_BACKGROUND_PRESET,
-    )
-
-    labels = [label for label, _color in COLOR_CHOICES]
-    assert len(labels) == len(set(labels))
-
-    for label, color in COLOR_CHOICES[1:]:
-        assert isinstance(color, tuple)
-        assert len(color) == 2
-        assert color[0] == ENHANCED_BACKGROUND_PRESET
+def test_system_themes_define_all_presets_and_default_selector(keyboard):
+    library = keyboard.theme_library
+    themes = library.all_themes()
+    assert themes[0].id == DEFAULT_THEME_ID
+    assert themes[0].name == "Onboard Droid Theme"
+    assert themes[0].style == "onboard"
+    names = [theme.name for theme in themes]
+    assert len(names) == len(set(names))
+    for theme in themes[1:]:
+        assert theme.style == "enhanced"
+        assert get_style(theme.style) is not None
+        assert theme.params["bg_color"].count(",") == 2
+    assert library.selector_ids() == [
+        theme.id for theme in library.all_themes()
+    ]
 
 
 def test_theme_combo_index_matches_active_preset(keyboard):
     assert keyboard.theme.get_color_active_index() == 0
 
-    keyboard.style_variant = "enhanced"
-    keyboard.bg_color = "1,2,3"
+    keyboard.theme_id = "black"
+    assert keyboard.theme.get_color_active_index() == 1
+    keyboard.theme_id = "does-not-exist"
     assert keyboard.theme.get_color_active_index() == -1
+    keyboard.theme_id = DEFAULT_THEME_ID
 
 
 def test_theme_join_css_flattens_seams_and_rounds_unjoined_corners(keyboard):
@@ -88,18 +89,18 @@ def test_theme_join_css_flattens_seams_and_rounds_unjoined_corners(keyboard):
 def test_header_theme_selector_matches_theme_choices(keyboard):
     selector = keyboard.header_ui.theme_selector
     menu = keyboard.header_ui.theme_selector_menu
-    labels = [label for label, _color in COLOR_CHOICES]
+    library = keyboard.theme_library
+    expected_ids = library.selector_ids()
+    expected_names = [library.get(theme_id).name for theme_id in expected_ids]
 
     assert selector.get_label() == "Onboard"
     assert "viboard-menu" in menu.get_style_context().list_classes()
-    assert set(keyboard.header_ui.theme_menu_items) == set(labels)
+    assert list(keyboard.header_ui.theme_menu_items) == expected_ids
     assert [
         item.get_label() for item in menu.get_children()
-    ] == labels
+    ] == expected_names
     assert (
-        keyboard.header_ui.theme_menu_items[
-            "Onboard Droid Theme"
-        ].get_active()
+        keyboard.header_ui.theme_menu_items[DEFAULT_THEME_ID].get_active()
         is True
     )
 
@@ -108,34 +109,33 @@ def test_header_theme_selector_changes_theme_and_syncs_settings(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    target_label, target_color = COLOR_CHOICES[1]
-    item = keyboard.header_ui.theme_menu_items[target_label]
+    target_id = "black"
+    target = keyboard.theme_library.get(target_id)
+    item = keyboard.header_ui.theme_menu_items[target_id]
     item.activate()
     pump()
 
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == target_color[1]
-    assert keyboard.header_ui.theme_selector.get_label() == target_label
+    assert keyboard.theme_id == target_id
+    assert keyboard.header_ui.theme_selector.get_label() == target.name
     assert item.get_active() is True
     assert (
-        keyboard.header_ui.theme_menu_items[
-            "Onboard Droid Theme"
-        ].get_active()
+        keyboard.header_ui.theme_menu_items[DEFAULT_THEME_ID].get_active()
         is False
     )
     assert (
-        keyboard.settings_ui.color_combobox.get_active_text()
-        == target_label
+        keyboard.settings_ui.color_combobox.get_active_id() == target_id
     )
     assert (
         keyboard.config["settings"]["appearance"]["floating_portrait"][
-            "style_variant"
+            "theme"
         ]
-        == "enhanced"
+        == target_id
     )
-    assert (
-        keyboard.config["settings"]["appearance"]["floating_portrait"]["bg_color"]
-        == target_color[1]
+    assert "style_variant" not in (
+        keyboard.config["settings"]["appearance"]["floating_portrait"]
+    )
+    assert "bg_color" not in (
+        keyboard.config["settings"]["appearance"]["floating_portrait"]
     )
 
     keyboard.settings_ui.settings_dialog.destroy()
@@ -146,14 +146,13 @@ def test_settings_theme_combo_syncs_header_selector(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
-    target_label, _target_color = COLOR_CHOICES[2]
-    keyboard.settings_ui.color_combobox.set_active(2)
+    keyboard.settings_ui.color_combobox.set_active_id("red")
     pump()
 
-    assert keyboard.header_ui.theme_selector.get_label() == target_label
+    assert keyboard.theme_id == "red"
+    assert keyboard.header_ui.theme_selector.get_label() == "Red"
     assert (
-        keyboard.header_ui.theme_menu_items[target_label].get_active()
-        is True
+        keyboard.header_ui.theme_menu_items["red"].get_active() is True
     )
 
     keyboard.settings_ui.settings_dialog.destroy()
@@ -234,14 +233,8 @@ def test_theme_css_styles_dock_buttons(keyboard):
 
 
 def test_modifier_palette_meets_contrast_for_all_themes(keyboard):
-    for _label, choice in COLOR_CHOICES:
-        if isinstance(choice, tuple):
-            keyboard.style_variant = "enhanced"
-            keyboard.bg_color = choice[1]
-        else:
-            keyboard.style_variant = "onboard"
-            keyboard.bg_color = choice
-
+    for theme in keyboard.theme_library.all_themes():
+        keyboard.theme_id = theme.id
         palette = keyboard.theme.get_modifier_state_palette()
         key_rgb = palette["key_rgb"]
         ratio = theme_module.contrast_ratio
@@ -255,11 +248,11 @@ def test_modifier_palette_meets_contrast_for_all_themes(keyboard):
         assert ratio(palette["direct_text"], key_rgb) >= 4.5
         assert palette["oneshot_bg"] != key_rgb
         assert palette["locked_bg"] != key_rgb
+    keyboard.theme_id = DEFAULT_THEME_ID
 
 
 def test_modifier_state_css_uses_theme_colors(keyboard):
-    keyboard.style_variant = "enhanced"
-    keyboard.bg_color = "255,0,0"
+    keyboard.theme_id = "red"
     keyboard.theme.apply_css()
     css = keyboard.theme.css_provider.to_string()
     palette = keyboard.theme.get_modifier_state_palette()
@@ -279,12 +272,12 @@ def test_modifier_state_css_uses_theme_colors(keyboard):
     for name in (
         "oneshot_border",
         "oneshot_bg",
-        "oneshot_text",
         "locked_bg",
-        "locked_text",
         "direct_border",
-        "direct_text",
     ):
+        red, green, blue = palette[name]
+        assert f"rgba({red},{green},{blue}," in css
+    for name in ("oneshot_text", "locked_text", "direct_text"):
         red, green, blue = palette[name]
         assert f"rgb({red},{green},{blue})" in css
 
@@ -301,7 +294,7 @@ def test_unknown_theme_falls_back_and_shows_warning(make_keyboard):
     )
     pump()
 
-    assert keyboard.style_variant == "onboard"
+    assert keyboard.theme_id == "onboard"
     assert keyboard.theme_warning_banner.is_showing() is True
     assert "Unknown theme" in (
         keyboard.theme_warning_banner.message_label.get_text()
@@ -335,3 +328,62 @@ def test_warning_banner_css_follows_theme_opacity(keyboard):
     label_start = css.index("#viboard-main #warning-banner label {")
     label_rule = css[label_start : css.index("}", label_start)]
     assert "rgba(32,26,8,0.5)" in label_rule
+
+
+def test_missing_theme_id_falls_back_and_shows_warning(make_keyboard):
+    keyboard = make_keyboard(
+        {
+            "version": 1,
+            "settings": {
+                "appearance": {
+                    "floating_portrait": {"theme": "missing-theme"}
+                }
+            },
+            "languages": {},
+        }
+    )
+    pump()
+
+    assert keyboard.theme_id == DEFAULT_THEME_ID
+    assert keyboard.appearance["floating_portrait"]["theme"] == (
+        DEFAULT_THEME_ID
+    )
+    assert keyboard.theme_warning_banner.is_showing() is True
+    assert "missing-theme" in (
+        keyboard.theme_warning_banner.message_label.get_text()
+    )
+
+
+def test_header_button_icons_use_header_text_colour_for_all_themes(keyboard):
+    def rgba_tuple(widget):
+        context = widget.get_style_context()
+        color = context.get_color(context.get_state())
+        return (
+            round(color.red * 255),
+            round(color.green * 255),
+            round(color.blue * 255),
+            round(color.alpha, 3),
+        )
+
+    custom = keyboard.theme_library.create_theme(
+        "Custom Midtone", "enhanced", {"bg_color": "120,120,40"}
+    )
+    custom_brown = keyboard.theme_library.create_theme(
+        "Custom Brown", "enhanced", {"bg_color": "160,82,45"}
+    )
+    theme_ids = [theme.id for theme in keyboard.theme_library.all_themes()]
+    assert custom.id in theme_ids
+    assert custom_brown.id in theme_ids
+    for theme_id in theme_ids:
+        keyboard.theme_id = theme_id
+        keyboard.theme.apply_css()
+        pump()
+        header_text = rgba_tuple(keyboard.header_ui.title_label)
+        key_text = rgba_tuple(keyboard.grid_ui.key_buttons["Q"])
+        assert key_text == header_text, theme_id
+        widget = keyboard.header_ui.lock_button
+        assert rgba_tuple(widget) == header_text, theme_id
+        image = widget.get_child()
+        if image is not None:
+            assert rgba_tuple(image) == header_text, theme_id
+    keyboard.theme_id = DEFAULT_THEME_ID

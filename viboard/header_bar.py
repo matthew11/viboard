@@ -4,7 +4,6 @@ import copy
 
 from .constants import (
     APP_DISPLAY_NAME,
-    COLOR_CHOICES,
     HOLD_PRIORITIES,
     LEGACY_MODIFIER_CLASSES,
     MODIFIER_DIRECT_LOCKED,
@@ -324,6 +323,19 @@ class HeaderController(ControllerBase):
         finally:
             self._syncing_layout_items = False
 
+    def _theme_menu_entries(self):
+        library = self.host.theme_library
+        ids = library.selector_ids()
+        active_id = getattr(self.host, "theme_id", None)
+        if active_id and active_id not in ids and library.get(active_id):
+            ids = [*ids, active_id]
+        entries = []
+        for theme_id in ids:
+            theme = library.get(theme_id)
+            if theme is not None:
+                entries.append((theme_id, theme.name))
+        return entries
+
     def populate_theme_menu(self):
         if self.theme_selector_menu is None:
             return
@@ -333,17 +345,17 @@ class HeaderController(ControllerBase):
                 self.theme_selector_menu.remove(child)
             self.theme_menu_items = {}
             group = None
-            for label, _color in COLOR_CHOICES:
+            for theme_id, name in self._theme_menu_entries():
                 item = Gtk.RadioMenuItem.new_with_label_from_widget(
-                    group, label
+                    group, name
                 )
                 if group is None:
                     group = item
                 item.connect(
-                    "activate", self.on_header_theme_changed, label
+                    "activate", self.on_header_theme_changed, theme_id
                 )
                 self.theme_selector_menu.append(item)
-                self.theme_menu_items[label] = item
+                self.theme_menu_items[theme_id] = item
             self.theme_selector_menu.show_all()
         finally:
             self._syncing_theme_menu = False
@@ -351,9 +363,13 @@ class HeaderController(ControllerBase):
     def refresh_theme_selector(self):
         if self.theme_selector is None:
             return
-        active_label = self.host.theme.get_color_active_label()
+        entries = self._theme_menu_entries()
+        if list(self.theme_menu_items) != [item[0] for item in entries]:
+            self.populate_theme_menu()
+        active_label = self.host.theme.get_active_theme_name()
+        active_id = getattr(self.host, "theme_id", None)
         self.theme_selector.set_label(
-            self.host.theme.get_color_short_label(active_label)
+            self.host.theme.get_active_theme_short_label(active_label)
         )
         self._set_tooltip(
             self.theme_selector,
@@ -361,16 +377,16 @@ class HeaderController(ControllerBase):
         )
         self._syncing_theme_menu = True
         try:
-            for label, item in self.theme_menu_items.items():
-                item.set_active(label == active_label)
+            for theme_id, item in self.theme_menu_items.items():
+                item.set_active(theme_id == active_id)
         finally:
             self._syncing_theme_menu = False
 
-    def on_header_theme_changed(self, item, label):
+    def on_header_theme_changed(self, item, theme_id):
         if self._syncing_theme_menu or not item.get_active():
             return
         self.host.appearance_ui.set_theme(
-            self.host.appearance_ui.active_mode(), label
+            self.host.appearance_ui.active_mode(), theme_id
         )
 
     def on_opacity_scale_changed(self, widget):

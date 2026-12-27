@@ -1,0 +1,241 @@
+{
+  "schema": 1,
+  "themes": {
+    "onboard": {
+      "name": "Onboard Droid Theme",
+      "style": "onboard",
+      "params": {}
+    },
+    "black": {
+      "name": "Black",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "0,0,0"
+      }
+    },
+    "red": {
+      "name": "Red",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,0,0"
+      }
+    },
+    "pink": {
+      "name": "Pink",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,105,183"
+      }
+    },
+    "white": {
+      "name": "White",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,255,255"
+      }
+    },
+    "green": {
+      "name": "Green",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "0,255,0"
+      }
+    },
+    "blue": {
+      "name": "Blue",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "0,0,110"
+      }
+    },
+    "gray": {
+      "name": "Gray",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "128,128,128"
+      }
+    },
+    "dark-gray": {
+      "name": "Dark Gray",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "64,64,64"
+      }
+    },
+    "slate": {
+      "name": "Slate",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "51,65,85"
+      }
+    },
+    "orange": {
+      "name": "Orange",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,165,0"
+      }
+    },
+    "yellow": {
+      "name": "Yellow",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,255,0"
+      }
+    },
+    "purple": {
+      "name": "Purple",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "128,0,128"
+      }
+    },
+    "cyan": {
+      "name": "Cyan",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "0,255,255"
+      }
+    },
+    "teal": {
+      "name": "Teal",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "0,128,128"
+      }
+    },
+    "brown": {
+      "name": "Brown",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "139,69,19"
+      }
+    },
+    "gold": {
+      "name": "Gold",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,215,0"
+      }
+    },
+    "silver": {
+      "name": "Silver",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "192,192,192"
+      }
+    },
+    "turquoise": {
+      "name": "Turquoise",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "64,224,208"
+      }
+    },
+    "magenta": {
+      "name": "Magenta",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "255,0,255"
+      }
+    },
+    "olive": {
+      "name": "Olive",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "128,128,0"
+      }
+    },
+    "maroon": {
+      "name": "Maroon",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "128,0,0"
+      }
+    },
+    "indigo": {
+      "name": "Indigo",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "75,0,130"
+      }
+    },
+    "beige": {
+      "name": "Beige",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "245,245,220"
+      }
+    },
+    "lavender": {
+      "name": "Lavender",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "230,230,250"
+      }
+    },
+    "glass-dark": {
+      "name": "Glass Dark",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "30,34,42",
+        "backdrop_blur": true,
+        "background_opacity": 0.45,
+        "key_opacity": 0.78,
+        "header_opacity": 0.6
+      }
+    },
+    "glass-slate": {
+      "name": "Glass Slate",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "51,65,85",
+        "backdrop_blur": true,
+        "background_opacity": 0.55,
+        "key_opacity": 0.8,
+        "header_opacity": 0.65
+      }
+    },
+    "glass-lavender": {
+      "name": "Glass Lavender",
+      "style": "enhanced",
+      "params": {
+        "bg_color": "230,230,250",
+        "backdrop_blur": true,
+        "background_opacity": 0.55,
+        "key_opacity": 0.8,
+        "header_opacity": 0.65
+      }
+    }
+  },
+  "default_selector": [
+    "onboard",
+    "black",
+    "red",
+    "pink",
+    "white",
+    "green",
+    "blue",
+    "gray",
+    "dark-gray",
+    "slate",
+    "orange",
+    "yellow",
+    "purple",
+    "cyan",
+    "teal",
+    "brown",
+    "gold",
+    "silver",
+    "turquoise",
+    "magenta",
+    "olive",
+    "maroon",
+    "indigo",
+    "beige",
+    "lavender",
+    "glass-dark",
+    "glass-slate",
+    "glass-lavender"
+  ]
+}

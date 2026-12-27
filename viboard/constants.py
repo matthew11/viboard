@@ -84,44 +84,6 @@ COMMAND_MODIFIER_KEYS = (
     "Super_R",
 )
 
-ONBOARD_BACKGROUND_PRESET = "__onboard__"
-ENHANCED_BACKGROUND_PRESET = "__enhanced__"
-
-COLOR_PRESETS = [
-    ("Black", "0,0,0"),
-    ("Red", "255,0,0"),
-    ("Pink", "255,105,183"),
-    ("White", "255,255,255"),
-    ("Green", "0,255,0"),
-    ("Blue", "0,0,110"),
-    ("Gray", "128,128,128"),
-    ("Dark Gray", "64,64,64"),
-    ("Slate", "51,65,85"),
-    ("Orange", "255,165,0"),
-    ("Yellow", "255,255,0"),
-    ("Purple", "128,0,128"),
-    ("Cyan", "0,255,255"),
-    ("Teal", "0,128,128"),
-    ("Brown", "139,69,19"),
-    ("Gold", "255,215,0"),
-    ("Silver", "192,192,192"),
-    ("Turquoise", "64,224,208"),
-    ("Magenta", "255,0,255"),
-    ("Olive", "128,128,0"),
-    ("Maroon", "128,0,0"),
-    ("Indigo", "75,0,130"),
-    ("Beige", "245,245,220"),
-    ("Lavender", "230,230,250"),
-]
-
-COLOR_CHOICES = [
-    ("Onboard Droid Theme", ONBOARD_BACKGROUND_PRESET),
-    *[
-        (label, (ENHANCED_BACKGROUND_PRESET, color))
-        for label, color in COLOR_PRESETS
-    ],
-]
-
 KEY_WIDTHS = {
     "Space": 12,
     "CapsLock": 3,

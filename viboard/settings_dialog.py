@@ -4,7 +4,6 @@ import os
 
 from .constants import (
     APP_DISPLAY_NAME,
-    COLOR_CHOICES,
     HOLD_PRIORITY_ALTERNATIVES,
     HOLD_PRIORITY_REPEAT,
     MODIFIER_ACTION_LABELS,
@@ -196,6 +195,7 @@ class SettingsDialogController(ControllerBase):
         self.detection_label = None
         self.color_combobox = None
         self.appearance_theme_combos = {}
+        self.theme_manager_dialog = None
         self.appearance_opacity_adjustments = {}
         self.appearance_opacity_scales = {}
         self.appearance_altgr_checks = {}
@@ -224,6 +224,34 @@ class SettingsDialogController(ControllerBase):
         page.set_border_width(12)
         return page
 
+    def _theme_combo_entries(self, selected_id=None):
+        library = self.host.theme_library
+        entries = []
+        seen = set()
+        for theme_id in library.selector_ids():
+            theme = library.get(theme_id)
+            if theme is not None and theme_id not in seen:
+                seen.add(theme_id)
+                entries.append((theme_id, theme.name))
+        if (
+            selected_id is not None
+            and selected_id not in seen
+            and library.get(selected_id) is not None
+        ):
+            theme = library.get(selected_id)
+            entries.append((selected_id, theme.name))
+        return entries
+
+    def _populate_theme_combo(self, combo, selected_id):
+        combo.remove_all()
+        entries = self._theme_combo_entries(selected_id)
+        for theme_id, name in entries:
+            combo.append(theme_id, name)
+        if any(theme_id == selected_id for theme_id, _name in entries):
+            combo.set_active_id(selected_id)
+        elif entries:
+            combo.set_active(0)
+
     def create_appearance_mode_page(self, mode):
         page = self.create_settings_page()
         active_mode = self.host.appearance_ui.active_mode()
@@ -231,13 +259,7 @@ class SettingsDialogController(ControllerBase):
 
         theme_label = Gtk.Label(label="Theme", xalign=0)
         theme_combo = Gtk.ComboBoxText()
-        for label, _color in COLOR_CHOICES:
-            theme_combo.append_text(label)
-        theme_combo.set_active(
-            self.host.theme.get_color_index_for(
-                visual["style_variant"], visual["bg_color"]
-            )
-        )
+        self._populate_theme_combo(theme_combo, visual["theme"])
         theme_combo.connect(
             "changed", self.on_settings_appearance_theme_changed, mode
         )
@@ -245,8 +267,20 @@ class SettingsDialogController(ControllerBase):
         for cell in theme_combo.get_cells():
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             cell.set_property("width_chars", 3)
+        manage_button = Gtk.Button(label="Manage themes…")
+        manage_button.set_tooltip_text(
+            "Create custom themes or choose which themes appear in the selector."
+        )
+        manage_button.connect(
+            "clicked", self.on_manage_themes_clicked, mode
+        )
+        theme_row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6
+        )
+        theme_row.pack_start(theme_combo, True, True, 0)
+        theme_row.pack_start(manage_button, False, False, 0)
         page.attach(theme_label, 0, 0, 1, 1)
-        page.attach(theme_combo, 1, 0, 1, 1)
+        page.attach(theme_row, 1, 0, 1, 1)
         self.appearance_theme_combos[mode] = theme_combo
         if mode == active_mode:
             self.color_combobox = theme_combo
@@ -1348,12 +1382,20 @@ class SettingsDialogController(ControllerBase):
         )
         self.sync_preview_controls()
 
+    def _close_theme_manager(self):
+        manager = getattr(self, "theme_manager_dialog", None)
+        if manager is not None:
+            manager.dialog.destroy()
+            self.theme_manager_dialog = None
+
     def on_settings_dialog_response(self, dialog, response_id):
+        self._close_theme_manager()
         dialog.destroy()
 
     def dispose(self):
         """Destroy the dialog without restoring a preview during app shutdown."""
         self._disposing = True
+        self._close_theme_manager()
         dialog = self.settings_dialog
         if dialog is not None:
             dialog.destroy()
@@ -1729,9 +1771,28 @@ class SettingsDialogController(ControllerBase):
     def on_settings_appearance_theme_changed(self, widget, mode):
         if self._syncing_display_controls:
             return
-        label = widget.get_active_text()
-        if label is not None:
-            self.host.appearance_ui.set_theme(mode, label)
+        theme_id = widget.get_active_id()
+        if theme_id is not None:
+            self.host.appearance_ui.set_theme(mode, theme_id)
+
+    def on_manage_themes_clicked(self, widget, mode=None):
+        from .theme_manager import ThemeManagerDialog
+
+        if getattr(self, "theme_manager_dialog", None) is not None:
+            self.theme_manager_dialog.present()
+            return
+        self.theme_manager_dialog = ThemeManagerDialog(
+            self.host, self, on_changed=self.on_themes_changed
+        )
+        self.theme_manager_dialog.present()
+
+    def on_themes_changed(self):
+        header_ui = getattr(self.host, "header_ui", None)
+        if header_ui is not None:
+            header_ui.populate_theme_menu()
+            header_ui.refresh_theme_selector()
+        self.host.theme.apply_css()
+        self.sync_appearance_controls()
 
     def on_settings_appearance_opacity_changed(self, widget, mode):
         if self._syncing_display_controls:
@@ -3023,11 +3084,9 @@ class SettingsDialogController(ControllerBase):
                 visual = self.host.appearance_ui.get_visual(mode)
                 theme_combo = self.appearance_theme_combos.get(mode)
                 if theme_combo is not None:
-                    index = self.host.theme.get_color_index_for(
-                        visual["style_variant"], visual["bg_color"]
+                    self._populate_theme_combo(
+                        theme_combo, visual["theme"]
                     )
-                    if theme_combo.get_active() != index:
-                        theme_combo.set_active(index)
                 adjustment = self.appearance_opacity_adjustments.get(mode)
                 if adjustment is not None:
                     value = float(visual["opacity"])

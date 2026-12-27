@@ -18,7 +18,8 @@ from viboard.appearance import (
     dump_appearance,
     parse_appearance,
 )
-from viboard.constants import COLOR_CHOICES, SHIFTED_VALUES_OFF
+from viboard.constants import SHIFTED_VALUES_OFF
+from viboard.theme_library import DEFAULT_THEME_ID, ThemeLibrary
 from viboard.header_layout import HEADER_HEIGHT_DEFAULT
 
 
@@ -29,8 +30,7 @@ def test_default_appearance_contains_visual_and_header_defaults():
 
     for mode in APPEARANCE_MODES:
         data = appearance[mode]
-        assert data["style_variant"] == "onboard"
-        assert data["bg_color"] == "0,0,0"
+        assert data["theme"] == DEFAULT_THEME_ID
         if mode in (APPEARANCE_LOCKSCREEN_PORTRAIT, APPEARANCE_LOCKSCREEN_LANDSCAPE):
             assert data["opacity"] == LOCKSCREEN_DEFAULT_OPACITY
         else:
@@ -87,10 +87,12 @@ def test_parse_appearance_normalizes_visuals_and_header():
         }
     }
 
-    appearance = parse_appearance(raw)
+    warnings = []
+    appearance = parse_appearance(raw, warnings=warnings)
     floating = appearance[APPEARANCE_FLOATING_PORTRAIT]
-    assert floating["style_variant"] == "onboard"
-    assert floating["bg_color"] == "10,20,30"
+    assert floating["theme"] == DEFAULT_THEME_ID
+    assert "bg_color" not in floating
+    assert any("Unknown theme" in message for message in warnings)
     assert floating["opacity"] == "1.00"
     assert floating["show_altgr_values"] is True
     assert floating["show_shifted_values"] == "non_letters"
@@ -112,8 +114,7 @@ def test_parse_appearance_normalizes_visuals_and_header():
 
 def test_parse_dump_roundtrip_preserves_appearance_and_header():
     appearance = default_appearance()
-    appearance[APPEARANCE_FLOATING_PORTRAIT]["style_variant"] = "enhanced"
-    appearance[APPEARANCE_FLOATING_PORTRAIT]["bg_color"] = "10,20,30"
+    appearance[APPEARANCE_FLOATING_PORTRAIT]["theme"] = "black"
     appearance[APPEARANCE_FLOATING_PORTRAIT]["opacity"] = "0.55"
     appearance[APPEARANCE_FLOATING_PORTRAIT]["show_altgr_values"] = True
     appearance[APPEARANCE_FLOATING_PORTRAIT]["show_shifted_values"] = "all"
@@ -129,19 +130,15 @@ def test_parse_dump_roundtrip_preserves_appearance_and_header():
 
 def test_inactive_mode_changes_do_not_touch_the_live_window(keyboard):
     appearance_ui = keyboard.appearance_ui
-    target_label, target_color = COLOR_CHOICES[1]
+    target_id = "black"
 
-    assert appearance_ui.set_theme(APPEARANCE_DOCKED_PORTRAIT, target_label)
-    assert keyboard.style_variant == "onboard"
-    assert keyboard.bg_color == "0,0,0"
-    assert keyboard.appearance[APPEARANCE_DOCKED_PORTRAIT]["style_variant"] == (
-        "enhanced"
+    assert appearance_ui.set_theme(APPEARANCE_DOCKED_PORTRAIT, target_id)
+    assert keyboard.theme_id == DEFAULT_THEME_ID
+    assert keyboard.appearance[APPEARANCE_DOCKED_PORTRAIT]["theme"] == (
+        target_id
     )
-    assert keyboard.appearance[APPEARANCE_DOCKED_PORTRAIT]["bg_color"] == (
-        target_color[1]
-    )
-    assert keyboard.appearance[APPEARANCE_FLOATING_PORTRAIT]["style_variant"] == (
-        "onboard"
+    assert keyboard.appearance[APPEARANCE_FLOATING_PORTRAIT]["theme"] == (
+        DEFAULT_THEME_ID
     )
 
     assert appearance_ui.set_opacity(APPEARANCE_DOCKED_PORTRAIT, 0.40)
@@ -176,12 +173,11 @@ def test_inactive_mode_changes_do_not_touch_the_live_window(keyboard):
 
 def test_active_mode_changes_update_live_window_and_controls(keyboard):
     appearance_ui = keyboard.appearance_ui
-    target_label, target_color = COLOR_CHOICES[2]
+    target_id = "red"
 
-    assert appearance_ui.set_theme(APPEARANCE_FLOATING_PORTRAIT, target_label)
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == target_color[1]
-    assert keyboard.header_ui.theme_selector.get_label() == target_label
+    assert appearance_ui.set_theme(APPEARANCE_FLOATING_PORTRAIT, target_id)
+    assert keyboard.theme_id == target_id
+    assert keyboard.header_ui.theme_selector.get_label() == "Red"
 
     assert appearance_ui.set_opacity(APPEARANCE_FLOATING_PORTRAIT, 0.55)
     assert keyboard.theme.opacity == "0.55"
@@ -203,9 +199,9 @@ def test_active_mode_changes_update_live_window_and_controls(keyboard):
 
 def test_sync_live_from_store_applies_the_new_active_mode(keyboard):
     appearance_ui = keyboard.appearance_ui
-    target_label, target_color = COLOR_CHOICES[3]
+    target_id = "pink"
 
-    appearance_ui.set_theme(APPEARANCE_DOCKED_PORTRAIT, target_label)
+    appearance_ui.set_theme(APPEARANCE_DOCKED_PORTRAIT, target_id)
     appearance_ui.set_opacity(APPEARANCE_DOCKED_PORTRAIT, 0.45)
     appearance_ui.set_show_altgr_values(APPEARANCE_DOCKED_PORTRAIT, True)
     appearance_ui.set_show_shifted_values(APPEARANCE_DOCKED_PORTRAIT, "non_letters")
@@ -214,8 +210,7 @@ def test_sync_live_from_store_applies_the_new_active_mode(keyboard):
     keyboard.window_mode = "dock_bottom"
     appearance_ui.sync_live_from_store()
 
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == target_color[1]
+    assert keyboard.theme_id == target_id
     assert keyboard.theme.opacity == "0.45"
     assert keyboard.show_altgr_values is True
     assert keyboard.show_shifted_values == "non_letters"
@@ -225,11 +220,11 @@ def test_sync_live_from_store_applies_the_new_active_mode(keyboard):
 def test_lockscreen_uses_its_own_configurable_appearance(make_keyboard):
     normal = make_keyboard()
     normal.appearance_ui.set_theme(
-        APPEARANCE_DOCKED_PORTRAIT, COLOR_CHOICES[1][0]
+        APPEARANCE_DOCKED_PORTRAIT, "black"
     )
     normal.appearance_ui.set_opacity(APPEARANCE_DOCKED_PORTRAIT, 0.40)
     normal.appearance_ui.set_theme(
-        APPEARANCE_LOCKSCREEN_PORTRAIT, COLOR_CHOICES[2][0]
+        APPEARANCE_LOCKSCREEN_PORTRAIT, "red"
     )
     normal.appearance_ui.set_opacity(APPEARANCE_LOCKSCREEN_PORTRAIT, 0.55)
     normal.appearance_ui.set_show_altgr_values(
@@ -249,8 +244,7 @@ def test_lockscreen_uses_its_own_configurable_appearance(make_keyboard):
     )
 
     assert lockscreen.theme.opacity == "0.55"
-    assert lockscreen.style_variant == "enhanced"
-    assert lockscreen.bg_color == COLOR_CHOICES[2][1][1]
+    assert lockscreen.theme_id == "red"
     assert lockscreen.show_altgr_values is True
     assert lockscreen.show_shifted_values == "all"
     assert lockscreen.key_font_family == "Noto Sans"
@@ -270,7 +264,8 @@ def test_header_configuration_is_stored_inside_appearance(keyboard):
     assert "header_layout" not in keyboard.config["settings"]
 
 
-def test_parse_appearance_migrates_legacy_modes_to_both_orientations():
+def test_parse_appearance_migrates_legacy_modes_to_both_orientations(tmp_path):
+    library = ThemeLibrary(tmp_path / "themes.json")
     raw = {
         "floating": {
             "style_variant": "enhanced",
@@ -285,27 +280,32 @@ def test_parse_appearance_migrates_legacy_modes_to_both_orientations():
             "header": {"height": 120},
         },
     }
-    appearance = parse_appearance(raw)
+    warnings = []
+    appearance = parse_appearance(raw, theme_library=library, warnings=warnings)
 
+    custom = library.find_matching("enhanced", {"bg_color": "10,20,30"})
+    assert custom is not None
+    assert custom.name == "Custom 10,20,30"
+    assert warnings == []
     for profile in (
         APPEARANCE_FLOATING_PORTRAIT,
         APPEARANCE_FLOATING_LANDSCAPE,
     ):
-        assert appearance[profile]["style_variant"] == "enhanced"
-        assert appearance[profile]["bg_color"] == "10,20,30"
+        assert appearance[profile]["theme"] == custom.id
         assert appearance[profile]["opacity"] == "0.60"
         assert appearance[profile]["header"]["height"] == 80
     for profile in (
         APPEARANCE_DOCKED_PORTRAIT,
         APPEARANCE_DOCKED_LANDSCAPE,
     ):
-        assert appearance[profile]["style_variant"] == "onboard"
-        assert appearance[profile]["bg_color"] == "40,50,60"
+        assert appearance[profile]["theme"] == DEFAULT_THEME_ID
         assert appearance[profile]["opacity"] == "0.80"
         assert appearance[profile]["header"]["height"] == 120
+    assert library.get(custom.id) is not None
 
 
-def test_parse_appearance_prefers_new_profiles_over_legacy_entries():
+def test_parse_appearance_prefers_new_profiles_over_legacy_entries(tmp_path):
+    library = ThemeLibrary(tmp_path / "themes.json")
     raw = {
         "floating": {"opacity": "0.30"},
         "floating_portrait": {
@@ -314,15 +314,13 @@ def test_parse_appearance_prefers_new_profiles_over_legacy_entries():
         },
         "docked_landscape": {"style_variant": "enhanced"},
     }
-    appearance = parse_appearance(raw)
+    appearance = parse_appearance(raw, theme_library=library)
 
     assert appearance[APPEARANCE_FLOATING_PORTRAIT]["opacity"] == "0.55"
     assert appearance[APPEARANCE_FLOATING_PORTRAIT]["header"]["height"] == 64
     # A missing orientation still falls back to the legacy window mode.
     assert appearance[APPEARANCE_FLOATING_LANDSCAPE]["opacity"] == "0.30"
-    assert appearance[APPEARANCE_DOCKED_LANDSCAPE]["style_variant"] == (
-        "enhanced"
-    )
+    assert appearance[APPEARANCE_DOCKED_LANDSCAPE]["theme"] == "black"
     assert appearance[APPEARANCE_DOCKED_PORTRAIT] == (
         default_appearance()[APPEARANCE_DOCKED_PORTRAIT]
     )
@@ -352,14 +350,14 @@ def test_orientation_change_applies_the_matching_profile(keyboard, monkeypatch):
     appearance_ui = keyboard.appearance_ui
     header_ui = keyboard.header_ui
 
-    portrait_label, portrait_color = COLOR_CHOICES[1]
-    landscape_label, landscape_color = COLOR_CHOICES[2]
-    appearance_ui.set_theme(APPEARANCE_FLOATING_PORTRAIT, portrait_label)
+    portrait_id = "black"
+    landscape_id = "red"
+    appearance_ui.set_theme(APPEARANCE_FLOATING_PORTRAIT, portrait_id)
     appearance_ui.set_opacity(APPEARANCE_FLOATING_PORTRAIT, 0.55)
     appearance_ui.set_key_font_family(
         APPEARANCE_FLOATING_PORTRAIT, "Noto Sans"
     )
-    appearance_ui.set_theme(APPEARANCE_FLOATING_LANDSCAPE, landscape_label)
+    appearance_ui.set_theme(APPEARANCE_FLOATING_LANDSCAPE, landscape_id)
     appearance_ui.set_opacity(APPEARANCE_FLOATING_LANDSCAPE, 0.70)
     appearance_ui.set_key_font_family(
         APPEARANCE_FLOATING_LANDSCAPE, "DejaVu Serif"
@@ -377,8 +375,7 @@ def test_orientation_change_applies_the_matching_profile(keyboard, monkeypatch):
 
     assert keyboard.layouts.current_orientation == "landscape"
     assert appearance_ui.active_mode() == APPEARANCE_FLOATING_LANDSCAPE
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == landscape_color[1]
+    assert keyboard.theme_id == landscape_id
     assert keyboard.theme.opacity == "0.70"
     assert keyboard.key_font_family == "DejaVu Serif"
     assert keyboard.show_altgr_values is True
@@ -391,7 +388,7 @@ def test_orientation_change_applies_the_matching_profile(keyboard, monkeypatch):
     keyboard.layouts.refresh_orientation()
 
     assert appearance_ui.active_mode() == APPEARANCE_FLOATING_PORTRAIT
-    assert keyboard.bg_color == portrait_color[1]
+    assert keyboard.theme_id == portrait_id
     assert keyboard.theme.opacity == "0.55"
     assert keyboard.key_font_family == "Noto Sans"
     assert keyboard.show_altgr_values is False
@@ -402,9 +399,9 @@ def test_copy_appearance_keeps_target_header_and_persists(keyboard):
     appearance_ui = keyboard.appearance_ui
     target = APPEARANCE_DOCKED_PORTRAIT
     source = APPEARANCE_FLOATING_LANDSCAPE
-    label, color = COLOR_CHOICES[2]
+    theme_id = "red"
 
-    appearance_ui.set_theme(source, label)
+    appearance_ui.set_theme(source, theme_id)
     appearance_ui.set_opacity(source, 0.50)
     appearance_ui.set_show_altgr_values(source, True)
     appearance_ui.set_show_shifted_values(source, "all")
@@ -417,8 +414,7 @@ def test_copy_appearance_keeps_target_header_and_persists(keyboard):
     assert appearance_ui.copy_appearance("missing", target) is False
 
     copied = appearance_ui.get_mode(target)
-    assert copied["style_variant"] == "enhanced"
-    assert copied["bg_color"] == color[1]
+    assert copied["theme"] == theme_id
     assert copied["opacity"] == "0.50"
     assert copied["show_altgr_values"] is True
     assert copied["show_shifted_values"] == "all"
@@ -442,9 +438,9 @@ def test_copy_header_keeps_target_visuals_and_applies_when_active(keyboard):
     target = APPEARANCE_FLOATING_PORTRAIT
     source = APPEARANCE_DOCKED_LANDSCAPE
 
-    appearance_ui.set_theme(target, COLOR_CHOICES[1][0])
+    appearance_ui.set_theme(target, "black")
     appearance_ui.set_opacity(target, 0.45)
-    appearance_ui.set_theme(source, COLOR_CHOICES[2][0])
+    appearance_ui.set_theme(source, "red")
     keyboard.header_ui.set_header_height(source, 80)
     keyboard.header_ui.set_header_show_close(source, False)
     keyboard.header_ui.set_header_title_text(source, "Copied title")
@@ -453,7 +449,7 @@ def test_copy_header_keeps_target_visuals_and_applies_when_active(keyboard):
     assert appearance_ui.copy_header(source, source) is False
 
     target_data = keyboard.appearance[target]
-    assert target_data["style_variant"] == "enhanced"
+    assert target_data["theme"] == "black"
     assert target_data["opacity"] == "0.45"
     assert target_data["header"]["height"] == 80
     assert target_data["header"]["show_close"] is False
@@ -471,9 +467,9 @@ def test_copy_appearance_to_active_profile_updates_live_window(keyboard):
     appearance_ui = keyboard.appearance_ui
     source = APPEARANCE_FLOATING_LANDSCAPE
     target = appearance_ui.active_mode()
-    label, color = COLOR_CHOICES[3]
+    theme_id = "pink"
 
-    appearance_ui.set_theme(source, label)
+    appearance_ui.set_theme(source, theme_id)
     appearance_ui.set_opacity(source, 0.35)
     appearance_ui.set_show_altgr_values(source, True)
     appearance_ui.set_key_font_family(source, "Noto Sans")
@@ -482,8 +478,7 @@ def test_copy_appearance_to_active_profile_updates_live_window(keyboard):
 
     assert appearance_ui.copy_appearance(source, target) is True
 
-    assert keyboard.style_variant == "enhanced"
-    assert keyboard.bg_color == color[1]
+    assert keyboard.theme_id == theme_id
     assert keyboard.theme.opacity == "0.35"
     assert keyboard.show_altgr_values is True
     assert keyboard.key_font_family == "Noto Sans"
@@ -521,7 +516,8 @@ def test_parse_lockscreen_profiles_strips_invalid_lockscreen_items():
     assert [item["id"] for item in header["right"]] == ["opacity"]
 
 
-def test_legacy_appearance_migrates_lockscreen_profiles_with_opaque_look():
+def test_legacy_appearance_migrates_lockscreen_profiles_with_opaque_look(tmp_path):
+    library = ThemeLibrary(tmp_path / "themes.json")
     appearance = parse_appearance(
         {
             "docked": {
@@ -536,14 +532,16 @@ def test_legacy_appearance_migrates_lockscreen_profiles_with_opaque_look():
             }
         },
         lockscreen_source_mode="dock_bottom",
+        theme_library=library,
     )
+    custom = library.find_matching("enhanced", {"bg_color": "51,65,85"})
+    assert custom is not None
     for profile in (
         APPEARANCE_LOCKSCREEN_PORTRAIT,
         APPEARANCE_LOCKSCREEN_LANDSCAPE,
     ):
         data = appearance[profile]
-        assert data["style_variant"] == "enhanced"
-        assert data["bg_color"] == "51,65,85"
+        assert data["theme"] == custom.id
         assert data["key_font_family"] == "Noto Sans"
         assert data["opacity"] == LOCKSCREEN_DEFAULT_OPACITY
         assert [item["id"] for item in data["header"]["left"]] == [

@@ -12,9 +12,6 @@ from .constants import (
     ORIENTATION_PORTRAIT,
 )
 from .appearance import (
-    APPEARANCE_MODES,
-    APPEARANCE_FLOATING,
-    APPEARANCE_DOCKED,
     appearance_mode,
     dump_appearance,
     parse_appearance,
@@ -156,30 +153,24 @@ class SettingsIOController(ControllerBase):
                 appearance_raw = json.loads(appearance_raw)
             except (TypeError, ValueError):
                 appearance_raw = {}
-        self.host.appearance = dump_appearance(
-            parse_appearance(
-                appearance_raw,
-                lockscreen_source_mode=appearance_mode(
-                    self.host.window_mode
-                ),
-            )
+        library = getattr(self.host, "theme_library", None)
+        warnings = list(getattr(library, "warnings", [])) if library else []
+        appearance = parse_appearance(
+            appearance_raw,
+            lockscreen_source_mode=appearance_mode(
+                self.host.window_mode
+            ),
+            theme_library=library,
+            warnings=warnings,
         )
-        if isinstance(appearance_raw, dict):
-            for mode in (
-                *APPEARANCE_MODES,
-                APPEARANCE_FLOATING,
-                APPEARANCE_DOCKED,
-            ):
-                entry = appearance_raw.get(mode)
-                if not isinstance(entry, dict):
-                    continue
-                variant = entry.get("style_variant", "onboard")
-                if variant not in ("onboard", "enhanced"):
-                    self.host.theme_warning = (
-                        f'Unknown theme "{variant}" in settings.json; '
-                        "using the default Onboard theme."
-                    )
-                    break
+        self.host.appearance = dump_appearance(appearance)
+        if warnings:
+            # Keep the first occurrence order while avoiding duplicates.
+            seen = []
+            for message in warnings:
+                if message and message not in seen:
+                    seen.append(message)
+            self.host.theme_warning = "\n".join(seen)
         hold_priority = self._read_str(
             settings, "hold_priority", HOLD_PRIORITY_ALTERNATIVES
         ).strip().lower()
