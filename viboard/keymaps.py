@@ -4,6 +4,7 @@ Values are backend-agnostic symbolic event names (the Linux evdev naming
 convention is used as the default vocabulary).  Each backend resolves these
 symbols to its own concrete event codes, so layouts do not depend on uinput.
 """
+from typing import Any
 
 DEFAULT_KEY_MAP = {
     "Esc": "KEY_ESC",
@@ -72,7 +73,7 @@ DEFAULT_KEY_MAP = {
 }
 
 
-def merge_key_map(layout):
+def merge_key_map(layout: dict[str, Any]) -> dict[str, Any]:
     """Return the friendly-name → symbolic-event map for a layout.
 
     Layout-supplied entries override the default ones.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from types import SimpleNamespace
 
-from ..gtk import Gdk
+from ..gtk import Gdk, GLib
 from .panel import (
     DOCK_MONITOR_BUILT_IN,
     DOCK_MONITOR_LAST_USED,
@@ -14,6 +14,18 @@ from .panel import (
 )
 
 logger = logging.getLogger(__name__)
+
+_BOUNDARY_ERRORS = (
+    GLib.Error,
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    IndexError,
+)
+
 
 _INTERNAL_CONNECTOR_PREFIXES = ("edp", "lvds", "dsi")
 
@@ -123,7 +135,7 @@ class GnomeShellPanelBackend(PanelBackend):
             return self._monitors
         try:
             data = self.bridge.get_monitors()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend._load_monitors", exc_info=True)
             data = None
         if isinstance(data, list):
@@ -162,7 +174,7 @@ class GnomeShellPanelBackend(PanelBackend):
             return None
         try:
             connector = self.bridge.get_active_monitor()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend.query_active_output", exc_info=True)
             connector = None
         if connector and self._monitor_for_connector(connector) is not None:
@@ -233,7 +245,7 @@ class GnomeShellPanelBackend(PanelBackend):
                 self.bridge.remove_active_monitor_listener(
                     self._on_active_monitor_changed
                 )
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug(
                     "Could not remove active monitor listener", exc_info=True
                 )
@@ -256,7 +268,7 @@ class GnomeShellPanelBackend(PanelBackend):
             self.bridge.remove_monitors_changed_listener(
                 self._on_monitors_changed
             )
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug(
                 "Could not remove monitor change listener", exc_info=True
             )
@@ -305,7 +317,7 @@ class GnomeShellPanelBackend(PanelBackend):
         connector = monitor.connector
         try:
             ok = self.bridge.set_docked(edge, height, connector)
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend.attach", exc_info=True)
             ok = False
         if not ok:
@@ -325,7 +337,7 @@ class GnomeShellPanelBackend(PanelBackend):
             window.set_skip_taskbar_hint(True)
             window.set_skip_pager_hint(True)
             window.stick()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug(
                 "Could not configure GNOME panel window hints", exc_info=True
             )
@@ -340,7 +352,7 @@ class GnomeShellPanelBackend(PanelBackend):
             ok = self.bridge.set_docked(
                 self._edge, self._height, connector
             )
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend.set_monitor", exc_info=True)
             ok = False
         if ok:
@@ -357,7 +369,7 @@ class GnomeShellPanelBackend(PanelBackend):
         connector = self._monitor.connector
         try:
             ok = self.bridge.set_docked(self._edge, value, connector)
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend.set_height", exc_info=True)
             ok = False
         if ok:
@@ -395,7 +407,7 @@ class GnomeShellPanelBackend(PanelBackend):
             ok = self.bridge.show_resize_guide(
                 edge, target_height, connector
             )
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend.show_resize_guide", exc_info=True)
             ok = False
         guide.visible = bool(ok)
@@ -409,7 +421,7 @@ class GnomeShellPanelBackend(PanelBackend):
             return False
         try:
             return bool(self.bridge.hide_resize_guide())
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in GnomeShellPanelBackend.hide_resize_guide", exc_info=True)
             return False
 
@@ -428,7 +440,7 @@ class GnomeShellPanelBackend(PanelBackend):
         if self.bridge is not None and self.bridge.available:
             try:
                 self.bridge.clear_docked()
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug(
                     "Could not clear GNOME docked state", exc_info=True
                 )

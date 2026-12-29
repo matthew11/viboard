@@ -29,6 +29,12 @@ jobs:
       - name: Run mypy
         run: .venv/bin/mypy
 
+      - name: Check for duplicated code
+        run: |
+          .venv/bin/pylint --disable=all --enable=duplicate-code \
+            --ignore=shape_match.py,contour_match.py \
+            --min-similarity-lines=10 viboard
+
   pytest:
     runs-on: ubuntu-latest
 
@@ -56,6 +62,20 @@ jobs:
         run: |
           python3 -m venv --system-site-packages .venv
           .venv/bin/python -m pip install -r requirements-dev.txt
+
+      - name: Run startup smoke test
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/home" "$tmp/runtime" "$tmp/config" "$tmp/data" "$tmp/cache"
+          chmod 700 "$tmp/runtime"
+          HOME="$tmp/home" \
+            XDG_RUNTIME_DIR="$tmp/runtime" \
+            XDG_CONFIG_HOME="$tmp/config" \
+            XDG_DATA_HOME="$tmp/data" \
+            XDG_CACHE_HOME="$tmp/cache" \
+            timeout 30s dbus-run-session -- xvfb-run -a \
+            .venv/bin/python -m viboard --help | grep -q "Usage: viboard"
 
       - name: Run pytest with coverage
         run: |

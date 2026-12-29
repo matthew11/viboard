@@ -1,7 +1,7 @@
 """Onboard Droid style: fixed dark blue palette, no parameters."""
 
 from .base import StyleSpec
-from .colors import modifier_tokens, rgba
+from .colors import modifier_tokens, rgba, shared_surface_tokens
 
 
 def normalize_params(raw):
@@ -76,34 +76,35 @@ def resolve_tokens(params, opacity=0.90):
         "c_81_94_118": rgba((81, 94, 118), opacity, 1.0),
         "c_86_98_123": rgba((86, 98, 123), opacity, 1.0),
         "c_8_12_19_a9": rgba((8, 12, 19), opacity, 0.9),
-        # Shared style tokens.
-        "header_separator_subtle": header_separator_subtle,
-        "header_separator_strong": header_separator_strong,
-        "header_separator_accent": header_separator_accent,
-        "header_text": header_text,
-        "menu_background": menu_background,
-        "menu_text": menu_text,
-        "menu_border": menu_border,
-        "menu_hover_background": menu_hover_background,
-        "menu_hover_border": menu_hover_border,
-        "menu_hover_text": menu_hover_text,
-        "menu_separator": menu_separator,
-        "lock_key_border": lock_key_border,
-        "lock_key_background": lock_key_background,
-        "lock_key_image": lock_key_image,
-        "lock_key_color": lock_key_color,
-        "lock_base_background": "transparent",
-        "lock_base_border": "1px solid transparent",
-        "popup_background": "rgb(20, 24, 32)",
-        "popup_border": "1px solid rgba(255, 255, 255, 0.18)",
-        "popup_cell_background": "rgb(48, 58, 76)",
-        "popup_cell_border": "1px solid transparent",
-        "popup_cell_text": "rgba(244, 247, 251, 1.0)",
-        "popup_hover_background": "rgb(64, 76, 98)",
-        "popup_current_border": "1px solid #00CACB",
-        "popup_selected_background": "rgb(0, 202, 203)",
-        "popup_selected_text": "rgb(20, 24, 32)",
     }
+    tokens.update(
+        shared_surface_tokens(
+            (
+                header_separator_subtle, header_separator_strong,
+                header_separator_accent, header_text,
+            ),
+            (
+                menu_background, menu_text, menu_border,
+                menu_hover_background, menu_hover_border,
+                menu_hover_text, menu_separator,
+            ),
+            (
+                lock_key_border, lock_key_background,
+                lock_key_image, lock_key_color,
+            ),
+            (
+                "rgb(20, 24, 32)",
+                "1px solid rgba(255, 255, 255, 0.18)",
+                "rgb(48, 58, 76)",
+                "1px solid transparent",
+                "rgba(244, 247, 251, 1.0)",
+                "rgb(64, 76, 98)",
+                "1px solid #00CACB",
+                "rgb(0, 202, 203)",
+                "rgb(20, 24, 32)",
+            ),
+        )
+    )
     tokens.update(modifier_tokens((48, 58, 76), (0, 202, 203)))
     return tokens
 

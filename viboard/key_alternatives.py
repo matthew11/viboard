@@ -219,17 +219,85 @@ def _collect_visible_mapping(
             _add_alternative(alternatives, key_event, char)
 
 
+def _collect_explicit_alternatives(
+    alternatives: dict[str, list[str]],
+    config: Mapping[str, Any] | None,
+) -> None:
+    raw = (config or {}).get("alternatives", {})
+    if isinstance(raw, dict):
+        for key_event, chars in raw.items():
+            for char in chars:
+                _add_alternative(alternatives, key_event, char)
+
+
+def _collect_group_alternatives(
+    alternatives: dict[str, list[str]],
+    group: str,
+    config: Mapping[str, Any] | None,
+    context: KeyAlternativeContext,
+    visible: set[str],
+    key_map: Mapping[str, Any],
+    all_events: list[str],
+    hidden_keys: list[str],
+    visible_labels: set[str],
+) -> None:
+    if group in ("accents", "all_accents"):
+        _collect_accent_alternatives(
+            alternatives,
+            group == "all_accents",
+            context,
+            key_map,
+            all_events,
+            hidden_keys,
+            visible_labels,
+        )
+    elif group == "hidden":
+        _collect_hidden_alternatives(
+            alternatives,
+            (config or {}).get("hidden_alternatives", {}),
+            context,
+            visible,
+        )
+    elif group == "digit_shift":
+        _collect_digit_shift_alternatives(alternatives, context)
+    elif group in ("altgr", "altgr_shift"):
+        source = (
+            context.altgr_map
+            if group == "altgr"
+            else context.altgr_shift_map
+        )
+        _collect_visible_mapping(
+            alternatives,
+            source,
+            visible,
+            lambda char: not char.isalpha(),
+        )
+    elif group == "rare_letters":
+        for source in (context.altgr_map, context.altgr_shift_map):
+            _collect_visible_mapping(
+                alternatives,
+                source,
+                visible,
+                lambda char: char.isalpha(),
+            )
+    elif group == "shift":
+        _collect_visible_mapping(
+            alternatives,
+            context.shifted_map,
+            visible,
+            lambda _char: True,
+        )
+    else:
+        logger.warning("Unknown alternative_include group: %s", group)
+
+
 def collect_key_alternatives(
     config: Mapping[str, Any] | None,
     context: KeyAlternativeContext,
 ) -> dict[str, list[str]]:
     """Collect explicit and generated alternatives for the active layout."""
     alternatives: dict[str, list[str]] = {}
-    raw = (config or {}).get("alternatives", {})
-    if isinstance(raw, dict):
-        for key_event, chars in raw.items():
-            for char in chars:
-                _add_alternative(alternatives, key_event, char)
+    _collect_explicit_alternatives(alternatives, config)
 
     visible = set(context.key_events)
     labels = context.labels
@@ -248,55 +316,15 @@ def collect_key_alternatives(
     ]
 
     for group in (config or {}).get("alternative_include", ()):
-        if group in ("accents", "all_accents"):
-            _collect_accent_alternatives(
-                alternatives,
-                group == "all_accents",
-                context,
-                key_map,
-                all_events,
-                hidden_keys,
-                visible_labels,
-            )
-        elif group == "hidden":
-            _collect_hidden_alternatives(
-                alternatives,
-                (config or {}).get("hidden_alternatives", {}),
-                context,
-                visible,
-            )
-        elif group == "digit_shift":
-            _collect_digit_shift_alternatives(alternatives, context)
-        elif group == "altgr":
-            _collect_visible_mapping(
-                alternatives,
-                context.altgr_map,
-                visible,
-                lambda char: not char.isalpha(),
-            )
-        elif group == "altgr_shift":
-            _collect_visible_mapping(
-                alternatives,
-                context.altgr_shift_map,
-                visible,
-                lambda char: not char.isalpha(),
-            )
-        elif group == "rare_letters":
-            for source in (context.altgr_map, context.altgr_shift_map):
-                _collect_visible_mapping(
-                    alternatives,
-                    source,
-                    visible,
-                    lambda char: char.isalpha(),
-                )
-        elif group == "shift":
-            _collect_visible_mapping(
-                alternatives,
-                context.shifted_map,
-                visible,
-                lambda _char: True,
-            )
-        else:
-            logger.warning("Unknown alternative_include group: %s", group)
-
+        _collect_group_alternatives(
+            alternatives,
+            group,
+            config,
+            context,
+            visible,
+            key_map,
+            all_events,
+            hidden_keys,
+            visible_labels,
+        )
     return alternatives

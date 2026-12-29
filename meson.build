@@ -31,6 +31,7 @@ install_data(
     'viboard/__init__.py',
     'viboard/__main__.py',
     'viboard/app.py',
+    'viboard/app_lifecycle.py',
     'viboard/auto_show.py',
     'viboard/coercion.py',
     'viboard/constants.py',

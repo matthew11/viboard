@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import replace
+from typing import Any
 
 from .desktop import (
     DesktopBackend,
@@ -46,7 +47,7 @@ class GnomeDesktopBackend(DesktopBackend):
         support_export=True,
     )
 
-    def __init__(self, display_server=None):
+    def __init__(self, display_server: Any = None) -> None:
         super().__init__(display_server=display_server)
         if is_sandboxed():
             self.capabilities = replace(
@@ -54,17 +55,17 @@ class GnomeDesktopBackend(DesktopBackend):
                 support_install=False,
             )
         self._base_capabilities = self.capabilities
-        self._settings = None
-        self._settings_signal_id = None
-        self._bridge = None
+        self._settings: Any  =  None
+        self._settings_signal_id: Any  =  None
+        self._bridge: Any  =  None
 
-    def prepare_process_environment(self):
+    def prepare_process_environment(self) -> None:
         if os.environ.get("GDK_BACKEND"):
             return
         if is_wayland_session():
             os.environ["GDK_BACKEND"] = "x11"
 
-    def start(self, callbacks: DesktopCallbacks):
+    def start(self, callbacks: DesktopCallbacks) -> None:
         from ..gtk import Gio
 
         super().start(callbacks)
@@ -99,7 +100,7 @@ class GnomeDesktopBackend(DesktopBackend):
             self._bridge = None
         self.capabilities = self._compose_bridge_capabilities()
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         bridge = self._bridge
         self._bridge = None
         if bridge is not None:
@@ -121,7 +122,7 @@ class GnomeDesktopBackend(DesktopBackend):
         self._settings_signal_id = None
         super().shutdown()
 
-    def _compose_bridge_capabilities(self):
+    def _compose_bridge_capabilities(self) -> Any:
         capabilities = self._base_capabilities
         bridge = self._bridge
         if bridge is not None and bridge.available:
@@ -148,7 +149,7 @@ class GnomeDesktopBackend(DesktopBackend):
             )
         return capabilities
 
-    def create_panel_backend(self):
+    def create_panel_backend(self) -> Any:
         bridge = self._bridge
         if (
             bridge is not None
@@ -160,7 +161,7 @@ class GnomeDesktopBackend(DesktopBackend):
             return GnomeShellPanelBackend(bridge)
         return super().create_panel_backend()
 
-    def set_keyboard_visible(self, visible):
+    def set_keyboard_visible(self, visible: Any) -> None:
         bridge = self._bridge
         if bridge is None or not bridge.available:
             return
@@ -171,7 +172,7 @@ class GnomeDesktopBackend(DesktopBackend):
                 "Could not sync GNOME keyboard visibility", exc_info=True
             )
 
-    def set_shell_indicator_visible(self, visible):
+    def set_shell_indicator_visible(self, visible: Any) -> None:
         bridge = self._bridge
         if (
             bridge is None
@@ -186,7 +187,7 @@ class GnomeDesktopBackend(DesktopBackend):
                 "Could not sync GNOME indicator visibility", exc_info=True
             )
 
-    def _dispatch_callback(self, name, *args):
+    def _dispatch_callback(self, name: Any, *args: Any) -> None:
         callbacks = self.callbacks
         if callbacks is None:
             return
@@ -196,20 +197,20 @@ class GnomeDesktopBackend(DesktopBackend):
         if callback is not None:
             callback(*args)
 
-    def _on_bridge_changed(self, _bridge):
+    def _on_bridge_changed(self, _bridge: Any) -> None:
         self.capabilities = self._compose_bridge_capabilities()
         self._notify_bridge_screen_keyboard_state(_bridge)
         self._dispatch_callback("on_capabilities_changed")
 
-    def _on_bridge_focus_changed(self, active):
+    def _on_bridge_focus_changed(self, active: Any) -> None:
         self._dispatch_callback("on_focus_changed", bool(active))
 
-    def _on_bridge_screen_keyboard_changed(self, visible):
+    def _on_bridge_screen_keyboard_changed(self, visible: Any) -> None:
         self._dispatch_callback(
             "on_screen_keyboard_changed", bool(visible)
         )
 
-    def _notify_bridge_screen_keyboard_state(self, bridge):
+    def _notify_bridge_screen_keyboard_state(self, bridge: Any) -> None:
         if bridge is None or not bridge.available:
             self._on_bridge_screen_keyboard_changed(False)
             return
@@ -218,7 +219,7 @@ class GnomeDesktopBackend(DesktopBackend):
             visible if isinstance(visible, bool) else False
         )
 
-    def refresh_focus_state(self, callback):
+    def refresh_focus_state(self, callback: Any) -> None:
         bridge = self._bridge
         if bridge is None or not bridge.available:
             return
@@ -226,14 +227,14 @@ class GnomeDesktopBackend(DesktopBackend):
         if isinstance(active, bool):
             callback(active)
 
-    def supports_layout_signals(self):
+    def supports_layout_signals(self) -> Any:
         return self._settings_signal_id is not None
 
-    def _on_input_sources_changed(self, _settings, _key):
+    def _on_input_sources_changed(self, _settings: Any, _key: Any) -> None:
         self._dispatch_callback("on_layout_changed")
 
     @staticmethod
-    def _parse_source(source):
+    def _parse_source(source: Any) -> Any:
         if not isinstance(source, tuple) or len(source) < 2:
             return None
         source_type, source_id = source[0], source[1]
@@ -242,7 +243,18 @@ class GnomeDesktopBackend(DesktopBackend):
         layout, _, variant = source_id.partition("+")
         return layout, variant
 
-    def _detect_from_settings(self):
+    def _settings_value(self, settings: Any, key: str, default: Any) -> Any:
+        try:
+            return settings.get_value(key).unpack()
+        except Exception:
+            logger.debug(
+                "Recovered from error reading GNOME setting %s",
+                key,
+                exc_info=True,
+            )
+            return default
+
+    def _detect_from_settings(self) -> Any:
         from ..gtk import Gio
 
         try:
@@ -250,53 +262,52 @@ class GnomeDesktopBackend(DesktopBackend):
                 "org.gnome.desktop.input-sources"
             )
         except Exception:
-            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
+            logger.debug(
+                "Recovered from error in GnomeDesktopBackend._detect_from_settings",
+                exc_info=True,
+            )
             return None
 
-        try:
-            mru_sources = settings.get_value("mru-sources").unpack()
-        except Exception:
-            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
-            mru_sources = []
+        mru_sources = self._settings_value(settings, "mru-sources", [])
         if mru_sources:
             source = self._parse_source(mru_sources[0])
             if source is not None:
                 return source
 
-        try:
-            sources = settings.get_value("sources").unpack()
-        except Exception:
-            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
-            sources = []
+        sources = self._settings_value(settings, "sources", [])
         if not sources:
             return None
-
+        current_value = self._settings_value(settings, "current", 0)
         try:
-            current = int(settings.get_value("current").unpack())
+            current = int(current_value)
         except Exception:
-            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
+            logger.debug(
+                "Recovered from error in GnomeDesktopBackend._detect_from_settings",
+                exc_info=True,
+            )
             current = 0
         if 0 <= current < len(sources):
             source = self._parse_source(sources[current])
             if source is not None:
                 return source
-
         for source in sources:
             parsed = self._parse_source(source)
             if parsed is not None:
                 return parsed
         return None
 
-    def detect_layout(self):
+
+
+    def detect_layout(self) -> Any:
         return self._detect_from_settings()
 
-    def detect_layout_async(self, callback):
+    def detect_layout_async(self, callback: Any) -> None:
         callback(self._detect_from_settings())
 
-    def read_xkb_config(self):
+    def read_xkb_config(self) -> Any:
         from ..gtk import Gio
 
-        options = ()
+        options: tuple[str, ...] = ()
         model = ""
         try:
             settings = Gio.Settings.new("org.gnome.desktop.input-sources")
@@ -311,17 +322,17 @@ class GnomeDesktopBackend(DesktopBackend):
             return options, model or "pc105"
         return (), "pc105"
 
-    def theme_css_fixups(self):
+    def theme_css_fixups(self) -> Any:
         return "background-image: none;"
 
     # -- Desktop support (GNOME Shell extension) -------------------------
 
-    def _shell_extension_settings(self):
+    def _shell_extension_settings(self) -> Any:
         from ..gtk import Gio
 
         return Gio.Settings.new("org.gnome.shell")
 
-    def _extension_enabled_state(self):
+    def _extension_enabled_state(self) -> Any:
         try:
             settings = self._shell_extension_settings()
             if settings.get_boolean("disable-user-extensions"):
@@ -337,7 +348,7 @@ class GnomeDesktopBackend(DesktopBackend):
             return "enabled"
         return "disabled"
 
-    def _ensure_extension_enabled(self):
+    def _ensure_extension_enabled(self) -> Any:
         try:
             settings = self._shell_extension_settings()
             enabled = list(settings.get_strv("enabled-extensions"))
@@ -358,7 +369,7 @@ class GnomeDesktopBackend(DesktopBackend):
             changed = True
         return changed
 
-    def install_support_script(self, force=False):
+    def install_support_script(self, force: Any = False) -> Any:
         if not self.capabilities.support_install:
             return False
         source = get_extension_source_dir()
@@ -376,14 +387,14 @@ class GnomeDesktopBackend(DesktopBackend):
         changed_enabled = self._ensure_extension_enabled()
         return bool(changed_files or changed_enabled)
 
-    def export_support_script(self, path):
+    def export_support_script(self, path: Any) -> Any:
         if not self.capabilities.support_export:
             return False
         return write_extension_archive(
             get_extension_source_dir(), path
         )
 
-    def get_support_export_info(self):
+    def get_support_export_info(self) -> Any:
         return SupportExportInfo(
             dialog_title="Export GNOME Shell Extension",
             default_filename=(
@@ -402,7 +413,7 @@ class GnomeDesktopBackend(DesktopBackend):
             suffix=".zip",
         )
 
-    def get_sandbox_support_warning(self):
+    def get_sandbox_support_warning(self) -> Any:
         return (
             "GNOME Shell extension is not active",
             "Viboard is running in a sandbox and cannot install its GNOME "
@@ -410,52 +421,38 @@ class GnomeDesktopBackend(DesktopBackend):
             "Desktop support and install it with gnome-extensions install.",
         )
 
-    def get_support_status(self):
-        source = get_extension_source_dir()
-        destination = get_installed_extension_dir()
-        bundled_metadata = read_extension_metadata(source)
-        if bundled_metadata is None or not (
-            source / "extension.js"
-        ).is_file():
+    def _bridge_support_status(
+        self, bridge: Any, bundled_version: str
+    ) -> DesktopSupportStatus:
+        state = bridge.state or {}
+        loaded_version = str(state.get("extensionVersion", "?"))
+        if not bridge.available:
             return DesktopSupportStatus(
-                "unavailable",
-                "GNOME Shell extension support files are missing",
-                f"Expected the bundled extension in {source}.",
+                "incompatible",
+                f"GNOME Shell extension v{loaded_version} uses an "
+                "unsupported API",
+                bridge.last_error
+                or "Update the extension and log out and back in.",
             )
-        bundled_version = get_extension_version(source) or "?"
-
-        bridge = self._bridge
-        if bridge is not None and bridge.connected:
-            state = bridge.state or {}
-            loaded_version = str(
-                state.get("extensionVersion", "?")
-            )
-            if not bridge.available:
-                return DesktopSupportStatus(
-                    "incompatible",
-                    f"GNOME Shell extension v{loaded_version} uses an "
-                    "unsupported API",
-                    bridge.last_error
-                    or "Update the extension and log out and back in.",
-                )
-            if loaded_version != bundled_version:
-                return DesktopSupportStatus(
-                    "update-required",
-                    f"GNOME Shell extension v{bundled_version} is installed; "
-                    f"v{loaded_version} is running",
-                    "Log out and back in to load the updated extension.",
-                )
+        if loaded_version != bundled_version:
             return DesktopSupportStatus(
-                "active",
-                f"GNOME Shell extension v{bundled_version} is active",
-                "GNOME Shell integration is connected.",
+                "update-required",
+                f"GNOME Shell extension v{bundled_version} is installed; "
+                f"v{loaded_version} is running",
+                "Log out and back in to load the updated extension.",
             )
-
-        installed_metadata = read_extension_metadata(destination)
-        installed_matches = (
-            installed_metadata is not None
-            and extension_files_match(source, destination)
+        return DesktopSupportStatus(
+            "active",
+            f"GNOME Shell extension v{bundled_version} is active",
+            "GNOME Shell integration is connected.",
         )
+
+    def _installed_support_status(
+        self,
+        bundled_version: str,
+        installed_metadata: Any,
+        installed_matches: bool,
+    ) -> DesktopSupportStatus:
         if not self.capabilities.support_install:
             if installed_matches:
                 return DesktopSupportStatus(
@@ -505,4 +502,29 @@ class GnomeDesktopBackend(DesktopBackend):
             "restart-required",
             f"GNOME Shell extension v{bundled_version} is installed",
             "Log out and back in to activate it.",
+        )
+
+    def get_support_status(self) -> Any:
+        source = get_extension_source_dir()
+        destination = get_installed_extension_dir()
+        bundled_metadata = read_extension_metadata(source)
+        if bundled_metadata is None or not (
+            source / "extension.js"
+        ).is_file():
+            return DesktopSupportStatus(
+                "unavailable",
+                "GNOME Shell extension support files are missing",
+                f"Expected the bundled extension in {source}.",
+            )
+        bundled_version = get_extension_version(source) or "?"
+        bridge = self._bridge
+        if bridge is not None and bridge.connected:
+            return self._bridge_support_status(bridge, bundled_version)
+        installed_metadata = read_extension_metadata(destination)
+        installed_matches = (
+            installed_metadata is not None
+            and extension_files_match(source, destination)
+        )
+        return self._installed_support_status(
+            bundled_version, installed_metadata, installed_matches
         )

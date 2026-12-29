@@ -7,7 +7,6 @@ Hunspell preloading) are replaced with lightweight fakes so the tests run
 without root privileges, a physical keyboard or a system tray.
 """
 
-import configparser
 import json
 import os
 import sys
@@ -19,61 +18,49 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-DEFAULT_CONFIG = """\
-[DEFAULT]
-bg_color = 0,0,0
-opacity = 0.90
-style_variant = onboard
-text_prediction_enabled = False
-start_minimized = False
-gesture_enabled = False
-gesture_visual_feedback_enabled = False
-language = en
-auto_layout = False
-window_mode = floating
-dock_height = 320
-dock_monitor = built_in
-width = 480
-height = 370
-pos_x = 0
-pos_y = 0
-"""
+DEFAULT_CONFIG = {
+    "bg_color": "0,0,0",
+    "opacity": "0.90",
+    "style_variant": "onboard",
+    "text_prediction_enabled": False,
+    "start_minimized": False,
+    "gesture_enabled": False,
+    "gesture_visual_feedback_enabled": False,
+    "language": "en",
+    "auto_layout": False,
+    "window_mode": "floating",
+    "dock_height": 320,
+    "dock_monitor": "built_in",
+    "width": 480,
+    "height": 370,
+    "pos_x": 0,
+    "pos_y": 0,
+}
 
 
-def config_data_from_text(config_text=None):
-    """Build settings.json data for tests.
+def config_data(raw=None):
+    """Build settings.json data for tests from a dict or JSON string.
 
-    Tests may pass JSON/dict data or the compact INI snippets used by the
-    pre-JSON suite. The latter are converted here so the production reader can
-    stay JSON-only.
+    A flat dict/JSON object is treated as settings values; a full config
+    object with ``version``, ``settings`` and ``languages`` is passed through.
     """
-    if config_text is None:
-        config_text = DEFAULT_CONFIG
-    if isinstance(config_text, dict):
-        return config_text
-    text = config_text.strip()
-    if text.startswith("{"):
-        return json.loads(text)
-
-    parser = configparser.ConfigParser()
-    parser.read_string(config_text)
-    languages = {}
-    for section in parser.sections():
-        preferences = {}
-        for orientation in ("portrait", "landscape"):
-            layout_key = parser.get(
-                section, f"layout_{orientation}", fallback=None
-            )
-            if layout_key:
-                preferences[orientation] = layout_key
-        if preferences:
-            languages[section] = {"layout_preferences": preferences}
+    if raw is None:
+        return {
+            "version": 1,
+            "settings": dict(DEFAULT_CONFIG),
+            "languages": {},
+        }
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if not isinstance(raw, dict):
+        raise TypeError("config data must be a dict or JSON object")
+    if {"version", "settings", "languages"} <= raw.keys():
+        return raw
     return {
         "version": 1,
-        "settings": dict(parser.defaults()),
-        "languages": languages,
+        "settings": dict(raw),
+        "languages": {},
     }
-
 
 from viboard.input_backends import InputBackend
 
@@ -121,6 +108,14 @@ def isolated_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def desktop_env(monkeypatch):
+    """Isolate desktop/session environment variables for one test."""
+    environment = {}
+    monkeypatch.setattr(os, "environ", environment)
+    return environment
+
+
+@pytest.fixture
 def make_keyboard(isolated_home, gtk, monkeypatch):
     """Factory that builds a VirtualKeyboard with the desktop bits stubbed out."""
     from viboard.keyboard_input import KeyboardInputController
@@ -133,7 +128,6 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
 
     monkeypatch.setattr(window, "UInputBackend", FakeInputBackend)
     monkeypatch.setattr(window, "NullInputBackend", FakeInputBackend)
-    monkeypatch.setattr(TrayController, "create_tray_icon", lambda self: None)
     monkeypatch.setattr(
         KeyboardInputController, "enable_gesture_typing", lambda self, **kwargs: None
     )
@@ -153,15 +147,27 @@ def make_keyboard(isolated_home, gtk, monkeypatch):
 
     created = []
 
-    def _make(config_text=None, **kwargs):
+    def _make(config=None, **kwargs):
         config_file = isolated_home / "settings.json"
-        data = config_data_from_text(config_text)
+        data = config_data(config)
         config_file.write_text(
             json.dumps(data, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         kwargs.setdefault("desktop_backend", GenericDesktopBackend())
-        instance = window.VirtualKeyboard(**kwargs)
+        original_create_tray_icon = TrayController.create_tray_icon
+        monkeypatch.setattr(
+            TrayController, "create_tray_icon", lambda self: None
+        )
+        try:
+            instance = window.VirtualKeyboard(**kwargs)
+        finally:
+            monkeypatch.setattr(
+                TrayController,
+                "create_tray_icon",
+                original_create_tray_icon,
+            )
+        instance.tray.create_tray_icon = lambda: None
         pump()
         created.append(instance)
         return instance

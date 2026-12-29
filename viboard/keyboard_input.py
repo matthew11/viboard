@@ -76,6 +76,16 @@ class KeyboardInputController(ControllerBase[InputHost]):
         self._modifier_double_key = None
         self._modifier_last_single = {}
 
+    @property
+    def press_state(self):
+        """Current key press session state (pending/alternatives/swipe/repeat)."""
+        return self._press_state
+
+    @property
+    def press_pending_samples(self):
+        """Raw pointer samples captured for a pending gesture."""
+        return tuple(self._press_pending_samples)
+
     def sync_caps_lock_from_system(self, keymap=None, connect=False):
         try:
             keymap = keymap or Gdk.Keymap.get_default()

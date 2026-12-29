@@ -84,6 +84,16 @@ class DockResizeHandle(Gtk.EventBox):
     def get_handle_size(self):
         return self._handle_height or self.GRIP_HEIGHT
 
+    @property
+    def drag_gesture(self):
+        """The drag gesture wired to this handle."""
+        return self._drag_gesture
+
+    @property
+    def is_dragging(self) -> bool:
+        """Whether a pointer drag is currently in progress."""
+        return self._dragging
+
     def set_edge(self, edge):
         self.edge = edge or "bottom"
 

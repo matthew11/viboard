@@ -23,7 +23,7 @@ def release(keyboard, widget, key_event, x=5, y=5):
 def select_cell(popup, index):
     pump()
     cell = popup.cells[index]
-    rect = popup._get_cell_rect(cell)
+    rect = popup.get_cell_rect(cell)
     assert rect is not None
     center = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
     return popup.update_selection(center)
@@ -71,7 +71,7 @@ def install_takeover_layout(
             "takeover_rows": references(c_takeover),
         },
     )
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.hidden_row_ids = set()
     keyboard.layouts.refresh_layout_character_lookup()
     keyboard.grid_ui.rebuild_keyboard_grid()

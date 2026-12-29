@@ -16,7 +16,7 @@ def install_gaps(keyboard, gaps):
         item["gap_bottom"] = bottom
         settings.append(item)
     config["row_settings"] = tuple(settings)
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.hidden_row_ids = set()
     keyboard.grid_ui.rebuild_keyboard_grid()
     pump()
@@ -53,7 +53,7 @@ def test_hidden_row_gaps_are_ignored(keyboard):
     settings = list(config["row_settings"])
     settings[0] = {**settings[0], "hideable": True}
     config["row_settings"] = tuple(settings)
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
 
     assert keyboard.layouts.set_row_hidden(settings[0]["id"], True) is True
     pump()
@@ -95,14 +95,14 @@ def test_shape_join_suppresses_gap_at_boundary(keyboard):
             "gap_bottom": 0,
         },
     )
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.hidden_row_ids = set()
     keyboard.grid_ui.rebuild_keyboard_grid()
     pump()
 
     gui = keyboard.grid_ui
-    assert 0 in gui._suppressed_row_boundaries()
-    _key_height, top_px, bottom_px = gui._row_gap_metrics(
+    assert 0 in gui.suppressed_row_boundaries()
+    _key_height, top_px, bottom_px = gui.row_gap_metrics(
         config["row_settings"], gui.grid.get_allocated_height()
     )
     assert bottom_px[0] == 0
@@ -120,13 +120,13 @@ def test_apply_row_gaps_is_idempotent(keyboard, monkeypatch):
     last_height = gui._row_gap_last_height
     assert last_height is not None
     calls = []
-    original = gui._row_gap_metrics
+    original = gui.row_gap_metrics
 
     def counted(*args, **kwargs):
         calls.append(1)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(gui, "_row_gap_metrics", counted)
+    monkeypatch.setattr(gui, "row_gap_metrics", counted)
 
     assert gui.apply_row_gaps(last_height) is False
     assert calls == []
@@ -178,7 +178,7 @@ def _install_shaped_enter(keyboard, rows, shape):
         }
         for index in range(len(rows))
     )
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.hidden_row_ids = set()
     keyboard.grid_ui.rebuild_keyboard_grid()
     pump()

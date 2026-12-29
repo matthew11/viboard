@@ -10,6 +10,7 @@ keyboard session decides which cell is selected from the pointer position.
 """
 
 from collections import namedtuple
+from typing import Any
 
 from ..gtk import Gtk, Pango
 from ..layouts import KeyAlternative
@@ -152,14 +153,9 @@ class AlternativesPopup:
             char_mode=True,
         )
 
-    def show_options(
-        self,
-        key_widget,
-        key_event,
-        options,
-        current_value=None,
-        char_mode=False,
-    ):
+    def _initialize_options(
+        self, key_widget: Any, options: Any, current_value: Any, char_mode: Any
+    ) -> None:
         self.items = [self._normalize_option(option) for option in options]
         self.values = [item.value for item in self.items]
         self.labels = [item.label for item in self.items]
@@ -173,111 +169,136 @@ class AlternativesPopup:
         self.key_widget = key_widget
         self._clear_grid()
 
-        if not self.items:
-            self.hide()
-            return
-
+    def _update_overlay_size(self) -> None:
         overlay_width = self.overlay.get_allocated_width()
         overlay_height = self.overlay.get_allocated_height()
         if overlay_width > 0 and overlay_height > 0:
             self.layer.set_size_request(overlay_width, overlay_height)
 
+    def _create_cell_widget(
+        self, cell_width: Any, cell_height: Any, tooltip: Any
+    ) -> Any:
+        cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        cell.get_style_context().add_class("alternatives-cell")
+        cell.set_can_focus(False)
+        cell.set_size_request(cell_width, cell_height)
+        if not getattr(self.keyboard, "lockscreen_mode", False):
+            cell.set_tooltip_text(tooltip)
+        return cell
+
+    def _create_char_cell(
+        self, option: Any, cell_width: Any, cell_height: Any
+    ) -> Any:
+        cell = self._create_cell_widget(
+            cell_width, cell_height, option.label
+        )
+        label = Gtk.Label(label=option.label)
+        label.set_halign(Gtk.Align.CENTER)
+        label.set_valign(Gtk.Align.CENTER)
+        label.set_xalign(0.5)
+        label.set_yalign(0.5)
+        label.set_hexpand(True)
+        label.set_vexpand(True)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        if isinstance(option.value, KeyAlternative):
+            self._apply_option_font(label)
+            self.key_cell_labels.add(label)
+        else:
+            self._apply_cell_font(label)
+        self.cell_labels.append(label)
+        cell.pack_start(label, True, True, 0)
+        return cell
+
+    def _create_content_cell(
+        self, option: Any, cell_width: Any, cell_height: Any
+    ) -> Any:
+        cell = self._create_cell_widget(
+            cell_width, cell_height, option.label
+        )
+        content = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        content.set_halign(Gtk.Align.CENTER)
+        content.set_valign(Gtk.Align.CENTER)
+        icon_name = option.icon
+        if icon_name and not self._icon_available(icon_name):
+            icon_name = None
+        show_label = option.show_label or icon_name is None
+        if icon_name:
+            content.pack_start(
+                Gtk.Image.new_from_icon_name(
+                    icon_name,
+                    (
+                        Gtk.IconSize.BUTTON
+                        if show_label
+                        else Gtk.IconSize.DIALOG
+                    ),
+                ),
+                False,
+                False,
+                0,
+            )
+        if show_label:
+            label = Gtk.Label(label=option.label)
+            label.set_halign(Gtk.Align.CENTER)
+            label.set_valign(Gtk.Align.CENTER)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            self._apply_option_font(label)
+            self.cell_labels.append(label)
+            content.pack_start(label, False, False, 0)
+        cell.pack_start(content, True, True, 0)
+        return cell
+
+    def _finish_options_display(self, key_widget: Any) -> None:
+        self._font_size = self.keyboard.grid_ui.key_font_size
+        self._font_family = getattr(self.keyboard, "key_font_family", "")
+        self._show_grid()
+        self.overlay.check_resize()
+        self._position(key_widget)
+
+    def show_options(
+        self,
+        key_widget: Any,
+        key_event: Any,
+        options: Any,
+        current_value: Any = None,
+        char_mode: Any = False,
+    ) -> None:
+        self._initialize_options(
+            key_widget, options, current_value, char_mode
+        )
+        if not self.items:
+            self.hide()
+            return
+        self._update_overlay_size()
         cell_width, cell_height = self._get_cell_size(key_widget)
         max_columns = self._get_max_columns(cell_width)
         self.cell_width = cell_width
         self.cell_height = cell_height
         self.max_columns = max_columns
-
         for index, option in enumerate(self.items):
-            # Use a windowless widget for the cell. EventBox would create a
-            # GdkWindow above the pressed key, which can swallow the release
-            # event on some backends (notably touch input), leaving the
-            # keyboard session stuck without emitting anything.
-            cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-            cell.get_style_context().add_class("alternatives-cell")
-            cell.set_can_focus(False)
-            cell.set_size_request(cell_width, cell_height)
-            if not getattr(self.keyboard, "lockscreen_mode", False):
-                cell.set_tooltip_text(option.label)
-
             if self.char_mode:
-                label = Gtk.Label(label=option.label)
-                label.set_halign(Gtk.Align.CENTER)
-                label.set_valign(Gtk.Align.CENTER)
-                label.set_xalign(0.5)
-                label.set_yalign(0.5)
-                label.set_hexpand(True)
-                label.set_vexpand(True)
-                label.set_ellipsize(Pango.EllipsizeMode.END)
-                if isinstance(option.value, KeyAlternative):
-                    # Key labels can be longer than a single character, so
-                    # use the smaller option font and let the label ellipsize.
-                    self._apply_option_font(label)
-                    self.key_cell_labels.add(label)
-                else:
-                    self._apply_cell_font(label)
-                self.cell_labels.append(label)
-                cell.pack_start(label, True, True, 0)
-            else:
-                content = Gtk.Box(
-                    orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+                cell = self._create_char_cell(
+                    option, cell_width, cell_height
                 )
-                content.set_halign(Gtk.Align.CENTER)
-                content.set_valign(Gtk.Align.CENTER)
-
-                icon_name = option.icon
-                if icon_name and not self._icon_available(icon_name):
-                    icon_name = None
-                show_label = option.show_label or icon_name is None
-
-                if icon_name:
-                    content.pack_start(
-                        Gtk.Image.new_from_icon_name(
-                            icon_name,
-                            (
-                                Gtk.IconSize.BUTTON
-                                if show_label
-                                else Gtk.IconSize.DIALOG
-                            ),
-                        ),
-                        False,
-                        False,
-                        0,
-                    )
-
-                if show_label:
-                    label = Gtk.Label(label=option.label)
-                    label.set_halign(Gtk.Align.CENTER)
-                    label.set_valign(Gtk.Align.CENTER)
-                    label.set_ellipsize(Pango.EllipsizeMode.END)
-                    self._apply_option_font(label)
-                    self.cell_labels.append(label)
-                    content.pack_start(label, False, False, 0)
-
-                cell.pack_start(content, True, True, 0)
-
+            else:
+                cell = self._create_content_cell(
+                    option, cell_width, cell_height
+                )
             if current_value is not None and option.value == current_value:
                 cell.get_style_context().add_class("current")
-
             row = index // max_columns
             column = index % max_columns
             self.grid.attach(cell, column, row, 1, 1)
             self.cells.append(cell)
+        self._finish_options_display(key_widget)
 
-        self._font_size = self.keyboard.grid_ui.key_font_size
-        self._font_family = getattr(self.keyboard, "key_font_family", "")
-        self._show_grid()
-        # GtkOverlay does not re-run allocation for newly added overlay
-        # children until something asks it to; force it so the popup grid and
-        # its cells receive real allocations immediately.
-        self.overlay.check_resize()
-        self._position(key_widget)
 
     def update_selection(self, point):
         selected = None
         if point is not None:
             for index, cell in enumerate(self.cells):
-                rect = self._get_cell_rect(cell)
+                rect = self.get_cell_rect(cell)
                 if rect is None:
                     continue
                 x, y, width, height = rect
@@ -457,7 +478,8 @@ class AlternativesPopup:
         self.popup_position = (x, y)
         self.layer.move(self.grid, x, y)
 
-    def _get_cell_rect(self, cell):
+    def get_cell_rect(self, cell):
+        """Return the cell's rectangle in overlay coordinates, if laid out."""
         translated = cell.translate_coordinates(self.overlay, 0, 0)
         allocation = cell.get_allocation()
         if (

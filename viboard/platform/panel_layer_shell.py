@@ -17,7 +17,7 @@ from .panel import (
     PanelBackend,
     PanelOutputProvider,
 )
-from .panel_geometry import get_display
+from .panel_geometry import draw_resize_guide, get_display
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +38,31 @@ class LayerShellPanelBackend(PanelBackend):
 
     name = "gtk-layer-shell"
 
-    def __init__(self, output_provider=None):
+    def __init__(
+        self,
+        output_provider=None,
+        *,
+        load=True,
+        library_loader=None,
+        display_getter=None,
+        pointer_getter=None,
+        gtk=None,
+        gdk=None,
+    ):
         self._output_provider = output_provider or PanelOutputProvider()
+        self._library_loader = library_loader or ctypes.CDLL
+        self._display_getter = display_getter or get_display
+        self._pointer_getter = pointer_getter or _gpointer
+        self._gtk = gtk or Gtk
+        self._gdk = gdk or Gdk
         self._lib = None
         self._available = False
         self._has_auto_zone = False
         self._has_margin = False
         self._keyboard_mode_name = "gtk_layer_set_keyboard_mode"
         self.reason = None
-        self._load()
+        if load:
+            self._load()
 
     def _load(self):
         try:
@@ -55,7 +71,7 @@ class LayerShellPanelBackend(PanelBackend):
                 or ctypes.util.find_library("gtk-layer-shell")
                 or "libgtk-layer-shell.so.0"
             )
-            lib = ctypes.CDLL(library_path)
+            lib = self._library_loader(library_path)
             lib.gtk_layer_is_supported.restype = ctypes.c_int
             lib.gtk_layer_init_for_window.argtypes = [ctypes.c_void_p]
             lib.gtk_layer_set_namespace.argtypes = [
@@ -115,7 +131,7 @@ class LayerShellPanelBackend(PanelBackend):
                 self._has_margin = True
 
             self._lib = lib
-            if get_display() is None:
+            if self._display_getter() is None:
                 self.reason = "no GDK display"
                 return
             self._available = bool(lib.gtk_layer_is_supported())
@@ -149,7 +165,7 @@ class LayerShellPanelBackend(PanelBackend):
     def attach(self, window, edge, height, monitor=None):
         if not self._available or self._lib is None:
             return False
-        window_ptr = _gpointer(window)
+        window_ptr = self._pointer_getter(window)
         self._lib.gtk_layer_init_for_window(window_ptr)
         self._lib.gtk_layer_set_namespace(window_ptr, b"viboard-panel")
         self._lib.gtk_layer_set_layer(window_ptr, LAYER_TOP)
@@ -157,7 +173,9 @@ class LayerShellPanelBackend(PanelBackend):
         for anchor_edge in (EDGE_LEFT, EDGE_RIGHT, vertical_edge):
             self._lib.gtk_layer_set_anchor(window_ptr, anchor_edge, 1)
         if monitor is not None:
-            self._lib.gtk_layer_set_monitor(window_ptr, _gpointer(monitor))
+            self._lib.gtk_layer_set_monitor(
+                window_ptr, self._pointer_getter(monitor)
+            )
         getattr(self._lib, self._keyboard_mode_name)(
             window_ptr, KEYBOARD_MODE_NONE
         )
@@ -175,7 +193,9 @@ class LayerShellPanelBackend(PanelBackend):
     def set_monitor(self, window, monitor):
         if not self._available or self._lib is None or monitor is None:
             return False
-        self._lib.gtk_layer_set_monitor(_gpointer(window), _gpointer(monitor))
+        self._lib.gtk_layer_set_monitor(
+            self._pointer_getter(window), self._pointer_getter(monitor)
+        )
         return True
 
     def set_height(self, window, height):
@@ -186,7 +206,7 @@ class LayerShellPanelBackend(PanelBackend):
             return False
         if hasattr(self._lib, "gtk_layer_set_exclusive_zone"):
             self._lib.gtk_layer_set_exclusive_zone(
-                _gpointer(window), max(1, int(height))
+                self._pointer_getter(window), max(1, int(height))
             )
             return True
         return False
@@ -237,11 +257,17 @@ class LayerShellResizeGuide:
     def __init__(self, backend, monitor=None, edge="bottom"):
         self.backend = backend
         self._lib = backend._lib
+        gtk = getattr(backend, "_gtk", Gtk)
+        self._gtk = gtk
+        self._gdk = getattr(backend, "_gdk", Gdk)
+        self._pointer_getter = getattr(
+            backend, "_pointer_getter", _gpointer
+        )
         self.edge = edge if edge in ("top", "bottom") else "bottom"
         self._margin_edge = (
             EDGE_BOTTOM if self.edge == "bottom" else EDGE_TOP
         )
-        self.window = Gtk.Window()
+        self.window = gtk.Window()
         self.window.set_decorated(False)
         self.window.set_resizable(False)
         self.window.set_can_focus(False)
@@ -250,7 +276,7 @@ class LayerShellResizeGuide:
         self.window.set_skip_taskbar_hint(True)
         self.window.set_skip_pager_hint(True)
         self.window.set_size_request(-1, RESIZE_GUIDE_HEIGHT)
-        self._area = Gtk.DrawingArea()
+        self._area = gtk.DrawingArea()
         self._area.connect("draw", self.on_draw)
         self.window.add(self._area)
         self.window.connect("realize", self.on_realize)
@@ -286,7 +312,7 @@ class LayerShellResizeGuide:
             pass
         if width <= 1:
             try:
-                screen = Gdk.Screen.get_default()
+                screen = self._gdk.Screen.get_default()
                 if screen is not None:
                     monitor_index = max(0, screen.get_primary_monitor())
                     geometry = screen.get_monitor_geometry(monitor_index)
@@ -302,7 +328,7 @@ class LayerShellResizeGuide:
 
     def _attach(self, monitor=None):
         lib = self._lib
-        window_ptr = _gpointer(self.window)
+        window_ptr = self._pointer_getter(self.window)
         lib.gtk_layer_init_for_window(window_ptr)
         lib.gtk_layer_set_namespace(
             window_ptr, b"viboard-resize-guide"
@@ -319,7 +345,9 @@ class LayerShellResizeGuide:
         ):
             lib.gtk_layer_set_anchor(window_ptr, anchor_edge, 1)
         if monitor is not None:
-            lib.gtk_layer_set_monitor(window_ptr, _gpointer(monitor))
+            lib.gtk_layer_set_monitor(
+                window_ptr, self._pointer_getter(monitor)
+            )
         getattr(self._lib, self.backend._keyboard_mode_name)(
             window_ptr, KEYBOARD_MODE_NONE
         )
@@ -330,9 +358,11 @@ class LayerShellResizeGuide:
 
     def show(self, margin_top, monitor=None):
         lib = self._lib
-        window_ptr = _gpointer(self.window)
+        window_ptr = self._pointer_getter(self.window)
         if monitor is not None:
-            lib.gtk_layer_set_monitor(window_ptr, _gpointer(monitor))
+            lib.gtk_layer_set_monitor(
+                window_ptr, self._pointer_getter(monitor)
+            )
             self._apply_monitor_size(monitor)
         lib.gtk_layer_set_margin(
             window_ptr, self._margin_edge, int(round(margin_top))
@@ -347,15 +377,7 @@ class LayerShellResizeGuide:
         self.window.destroy()
 
     def on_draw(self, widget, cr):
-        width = widget.get_allocated_width()
-        height = widget.get_allocated_height()
-        if width <= 0 or height <= 0:
-            return False
-        cr.set_source_rgba(0.04, 0.06, 0.09, 1.0)
-        cr.rectangle(0, 0, width, height)
-        cr.fill()
-        if height > 2:
-            cr.set_source_rgba(0.24, 0.82, 1.0, 1.0)
-            cr.rectangle(0, 1, width, height - 2)
-            cr.fill()
+        draw_resize_guide(
+            cr, widget.get_allocated_width(), widget.get_allocated_height()
+        )
         return False

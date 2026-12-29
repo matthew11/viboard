@@ -331,6 +331,77 @@ def test_bridge_shutdown_unsubscribes_and_clears_state():
     assert bridge.screen_keyboard_visible is None
 
 
+def test_bridge_start_handles_bus_connection_error(monkeypatch):
+    from viboard.platform import gnome_bridge as bridge_module
+
+    def fail_bus(*args):
+        raise GLib.Error("session bus unavailable")
+
+    monkeypatch.setattr(bridge_module.Gio, "bus_get_sync", fail_bus)
+    bridge = GnomeBridge()
+
+    assert bridge.start() is False
+    assert bridge.connected is False
+    assert bridge.available is False
+    assert "session bus unavailable" in bridge.last_error
+
+
+def test_bridge_start_handles_subscription_error(monkeypatch):
+    from viboard.platform import gnome_bridge as bridge_module
+
+    class FailingConnection(FakeConnection):
+        def signal_subscribe(self, *args, **kwargs):
+            raise GLib.Error("subscribe failed")
+
+    closed = []
+    connection = FailingConnection(state_json())
+    connection.close_sync = lambda cancellable: closed.append(cancellable)
+    monkeypatch.setattr(
+        bridge_module.Gio, "bus_get_sync", lambda *args: connection
+    )
+    bridge = GnomeBridge()
+
+    assert bridge.start() is False
+    assert bridge.connected is False
+    assert bridge.last_error == "subscribe failed"
+    assert closed == [None]
+
+
+def test_bridge_async_refresh_error_reports_unavailable():
+    class FailingConnection(FakeConnection):
+        def call(
+            self,
+            bus_name,
+            object_path,
+            interface,
+            method,
+            parameters,
+            reply_type,
+            flags,
+            timeout,
+            cancellable,
+            callback,
+            user_data,
+        ):
+            self.calls.append((bus_name, object_path, interface, method))
+            callback(self, "error", user_data)
+
+        def call_finish(self, result):
+            raise GLib.Error("extension state failed")
+
+    changes = []
+    connection = FailingConnection(state_json())
+    bridge = GnomeBridge(on_changed=changes.append, connection=connection)
+    bridge.start()
+
+    assert bridge.refresh() is True
+
+    assert bridge.connected is False
+    assert bridge.available is False
+    assert "extension state failed" in bridge.last_error
+    assert len(changes) == 2
+
+
 @pytest.mark.parametrize(
     "text",
     [

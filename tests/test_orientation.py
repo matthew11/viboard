@@ -169,16 +169,15 @@ def test_lock_button_behaviour(keyboard):
 def test_lock_button_hover_matches_resting_style(make_keyboard):
     from viboard.gtk import Gtk
 
-    config = (
-        "[DEFAULT]\n"
-        "bg_color = 0,0,0\n"
-        "opacity = 0.9\n"
-        "style_variant = enhanced\n"
-        "gesture_enabled = False\n"
-        "text_prediction_enabled = False\n"
-        "language = en\n"
-        "auto_layout = False\n"
-    )
+    config = {
+        "bg_color": "0,0,0",
+        "opacity": "0.9",
+        "style_variant": "enhanced",
+        "gesture_enabled": False,
+        "text_prediction_enabled": False,
+        "language": "en",
+        "auto_layout": False,
+    }
     keyboard = make_keyboard(config)
     style = keyboard.header_ui.lock_button.get_style_context()
     for prop in ("background-color", "border-top-color"):

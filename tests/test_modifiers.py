@@ -93,7 +93,7 @@ def double_press(keyboard, key_event="Shift_L"):
     return press_modifier(
         keyboard,
         key_event,
-        FakeEvent(event_type=Gdk.EventType._2BUTTON_PRESS),
+        FakeEvent(event_type=getattr(Gdk.EventType, "2BUTTON_PRESS")),
     )
 
 

@@ -33,8 +33,12 @@ class TrayController(ControllerBase[TrayHost]):
     ABOUT_HOMEPAGE_RESPONSE = 100
     ABOUT_REPORT_BUGS_RESPONSE = 101
 
-    def __init__(self, host):
+    def __init__(
+        self, host, *, url_opener=None, disabled_hint_handler=None
+    ):
         super().__init__(host)
+        self.url_opener = url_opener
+        self.disabled_hint_handler = disabled_hint_handler
         self.tray_icon = None
         self.tray_menu = None
         self.tray_toggle_item = None
@@ -441,6 +445,8 @@ class TrayController(ControllerBase[TrayHost]):
 
     def open_url(self, url):
         try:
+            if self.url_opener is not None:
+                return self.url_opener(url)
             return Gio.AppInfo.launch_default_for_uri(url, None)
         except Exception:
             logger.debug("Recovered from error in TrayController.open_url", exc_info=True)
@@ -478,6 +484,9 @@ class TrayController(ControllerBase[TrayHost]):
         return detail
 
     def show_tray_disabled_hint(self):
+        if self.disabled_hint_handler is not None:
+            self.disabled_hint_handler()
+            return
         parent = self.host.settings_ui.get_dialog_parent()
         dialog = Gtk.MessageDialog(
             transient_for=parent,

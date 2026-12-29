@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from ..gtk import Gio, GLib
 
@@ -37,14 +38,14 @@ CONTROL_XML = f"""
 """
 
 
-def _error_text(exc):
+def _error_text(exc: Any) -> Any:
     return exc.message if isinstance(exc, GLib.Error) else str(exc)
 
 
 class GnomeControlServer:
     """Export Viboard show/hide/settings/quit controls on the session bus."""
 
-    def __init__(self, host, connection=None):
+    def __init__(self, host: Any, connection: Any = None) -> None:
         self.host = host
         self._connection = connection
         self._owns_connection = connection is None
@@ -53,7 +54,7 @@ class GnomeControlServer:
         self._started = False
         self.last_error = ""
 
-    def _close_owned_connection(self):
+    def _close_owned_connection(self) -> None:
         if not self._owns_connection:
             return
         connection = self._connection
@@ -64,7 +65,7 @@ class GnomeControlServer:
             except (GLib.Error, AttributeError, TypeError):
                 pass
 
-    def start(self):
+    def start(self) -> bool:
         if self._started:
             return True
         connection = self._connection
@@ -118,7 +119,7 @@ class GnomeControlServer:
         self._started = True
         return True
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         connection = self._connection
         if connection is not None and self._registration_id:
             try:
@@ -134,14 +135,14 @@ class GnomeControlServer:
 
     def _on_method_call(
         self,
-        _connection,
-        _sender,
-        _object_path,
-        _interface_name,
-        method_name,
-        _parameters,
-        invocation,
-    ):
+        _connection: Any,
+        _sender: Any,
+        _object_path: Any,
+        _interface_name: Any,
+        method_name: Any,
+        _parameters: Any,
+        invocation: Any,
+    ) -> None:
         try:
             if method_name == "GetVisible":
                 visible = bool(self.host._control_visible())

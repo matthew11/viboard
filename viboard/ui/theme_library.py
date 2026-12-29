@@ -4,12 +4,12 @@ System themes are shipped as package data.  User themes live in
 ``~/.config/viboard/themes.json`` and may contain user-created themes as well
 as overrides for system preset ids.  Profiles reference theme ids only.
 """
-
 import copy
 import json
 import os
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from ..styles import DEFAULT_STYLE_ID, get_style
 
@@ -34,18 +34,18 @@ class Theme:
     params: dict
     source: str = "system"
 
-    def to_dict(self):
+    def to_dict(self) -> Any:
         return {
             "name": self.name,
             "style": self.style,
             "params": copy.deepcopy(self.params),
         }
 
-    def to_system_dict(self):
+    def to_system_dict(self) -> Any:
         return self.to_dict()
 
 
-def _normalize_theme(theme_id, raw, source, warnings):
+def _normalize_theme(theme_id: Any, raw: Any, source: Any, warnings: Any) -> Any:
     if not isinstance(raw, dict):
         warnings.append(f'Theme "{theme_id}" is not an object; ignored.')
         return None
@@ -80,30 +80,32 @@ def _normalize_theme(theme_id, raw, source, warnings):
 class ThemeLibrary:
     """Load, merge, validate and persist themes from two JSON documents."""
 
-    def __init__(self, user_path=None, system_path=None):
+    def __init__(self, user_path: Any = None, system_path: Any = None) -> None:
         self.user_path = user_path
         self.system_path = system_path or SYSTEM_THEMES_FILE
-        self.system_themes = {}
-        self.user_themes = {}
-        self.effective = {}
-        self.selector = []
-        self.default_selector = []
-        self.warnings = []
+        self.system_themes: dict[str, Theme] = {}
+        self.user_themes: dict[str, Theme] = {}
+        self.effective: dict[str, Theme] = {}
+        self.selector: list[str] = []
+        self.default_selector: list[str] = []
+        self.warnings: list[str] = []
         self.user_status = "missing"
-        self._user_document = None
-        self._preserved_entries = {}
+        self._user_document: dict[str, Any] | None = None
+        self._preserved_entries: dict[str, Any] = {}
+        self._has_user_selector = False
+        self._raw_user_selector: list[str] = []
         self.load()
 
     # -- Loading ---------------------------------------------------------
 
-    def _read_json(self, path, label):
+    def _read_json(self, path: Any, label: Any) -> Any:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
         if not isinstance(data, dict):
             raise ValueError(f"{label} root must be an object")
         return data
 
-    def load(self):
+    def load(self) -> None:
         self.warnings = []
         self.system_themes = {}
         self.user_themes = {}
@@ -120,7 +122,7 @@ class ThemeLibrary:
         self._merge()
         self._resolve_selector()
 
-    def _load_system(self):
+    def _read_system_document(self) -> Any:
         data = None
         try:
             data = self._read_json(self.system_path, "system themes file")
@@ -134,41 +136,51 @@ class ThemeLibrary:
                     "Unsupported system themes schema; using fallback theme."
                 )
                 data = None
-        if data is not None:
-            raw_themes = data.get("themes", {})
-            if isinstance(raw_themes, dict):
-                for theme_id, raw in raw_themes.items():
-                    theme = _normalize_theme(
-                        theme_id, raw, "system", self.warnings
-                    )
-                    if theme is not None:
-                        self.system_themes[theme_id] = theme
-            default_selector = data.get("default_selector", [])
-            if isinstance(default_selector, list):
-                self.default_selector = [
-                    str(item)
-                    for item in default_selector
-                    if isinstance(item, str)
-                    and item in self.system_themes
-                ]
-            if not self.default_selector:
-                self.default_selector = list(self.system_themes)
-        if DEFAULT_THEME_ID not in self.system_themes:
-            # Guaranteed fallback even if the packaged theme file is broken.
-            self.system_themes.setdefault(
-                DEFAULT_THEME_ID,
-                Theme(
-                    id=DEFAULT_THEME_ID,
-                    name="Onboard Droid Theme",
-                    style=DEFAULT_STYLE_ID,
-                    params={},
-                    source="system",
-                ),
-            )
-            if DEFAULT_THEME_ID not in self.default_selector:
-                self.default_selector.insert(0, DEFAULT_THEME_ID)
+        return data
 
-    def _load_user(self):
+    def _load_system_themes(self, data: Any) -> None:
+        raw_themes = data.get("themes", {})
+        if isinstance(raw_themes, dict):
+            for theme_id, raw in raw_themes.items():
+                theme = _normalize_theme(
+                    theme_id, raw, "system", self.warnings
+                )
+                if theme is not None:
+                    self.system_themes[theme_id] = theme
+        default_selector = data.get("default_selector", [])
+        if isinstance(default_selector, list):
+            self.default_selector = [
+                str(item)
+                for item in default_selector
+                if isinstance(item, str) and item in self.system_themes
+            ]
+        if not self.default_selector:
+            self.default_selector = list(self.system_themes)
+
+    def _ensure_default_system_theme(self) -> None:
+        if DEFAULT_THEME_ID in self.system_themes:
+            return
+        self.system_themes.setdefault(
+            DEFAULT_THEME_ID,
+            Theme(
+                id=DEFAULT_THEME_ID,
+                name="Onboard Droid Theme",
+                style=DEFAULT_STYLE_ID,
+                params={},
+                source="system",
+            ),
+        )
+        if DEFAULT_THEME_ID not in self.default_selector:
+            self.default_selector.insert(0, DEFAULT_THEME_ID)
+
+    def _load_system(self) -> None:
+        data = self._read_system_document()
+        if data is not None:
+            self._load_system_themes(data)
+        self._ensure_default_system_theme()
+
+
+    def _load_user(self) -> None:
         if not self.user_path:
             return
         if not os.path.exists(self.user_path):
@@ -220,7 +232,7 @@ class ThemeLibrary:
         else:
             self._has_user_selector = False
 
-    def _merge(self):
+    def _merge(self) -> None:
         self.effective = {}
         for theme_id, theme in self.system_themes.items():
             self.effective[theme_id] = Theme(
@@ -249,7 +261,7 @@ class ThemeLibrary:
                 )
             self.effective[theme_id] = merged
 
-    def _resolve_selector(self):
+    def _resolve_selector(self) -> None:
         if getattr(self, "_has_user_selector", False):
             raw = getattr(self, "_raw_user_selector", [])
             self.selector = []
@@ -274,37 +286,37 @@ class ThemeLibrary:
 
     # -- Queries ---------------------------------------------------------
 
-    def get(self, theme_id):
+    def get(self, theme_id: Any) -> Any:
         return self.effective.get(theme_id)
 
-    def all_themes(self):
+    def all_themes(self) -> Any:
         return list(self.effective.values())
 
-    def selector_ids(self):
+    def selector_ids(self) -> Any:
         return list(self.selector)
 
-    def is_system(self, theme_id):
+    def is_system(self, theme_id: Any) -> Any:
         return theme_id in self.system_themes
 
-    def is_override(self, theme_id):
+    def is_override(self, theme_id: Any) -> Any:
         return (
             theme_id in self.system_themes
             and theme_id in self.user_themes
         )
 
-    def is_user_owned(self, theme_id):
+    def is_user_owned(self, theme_id: Any) -> Any:
         return theme_id in self.user_themes
 
-    def can_edit(self, theme_id):
+    def can_edit(self, theme_id: Any) -> Any:
         return theme_id in self.user_themes
 
-    def can_delete(self, theme_id):
+    def can_delete(self, theme_id: Any) -> Any:
         return theme_id in self.user_themes
 
-    def can_reset(self, theme_id):
+    def can_reset(self, theme_id: Any) -> Any:
         return self.is_override(theme_id)
 
-    def find_matching(self, style_id, params):
+    def find_matching(self, style_id: Any, params: Any) -> Any:
         style = get_style(style_id)
         if style is None:
             return None
@@ -318,13 +330,13 @@ class ThemeLibrary:
 
     # -- Validation / persistence ---------------------------------------
 
-    def _require_writable(self):
+    def _require_writable(self) -> None:
         if self.user_status in ("invalid", "future"):
             raise ThemeLibraryError(
                 "The user themes file cannot be modified because it is invalid."
             )
 
-    def _validate_name(self, name, exclude_id=None):
+    def _validate_name(self, name: Any, exclude_id: Any = None) -> Any:
         if not isinstance(name, str) or not name.strip():
             raise ThemeLibraryError("Theme name must not be empty.")
         clean = name.strip()
@@ -338,7 +350,7 @@ class ThemeLibrary:
                 )
         return clean
 
-    def _validate_style_params(self, style_id, params):
+    def _validate_style_params(self, style_id: Any, params: Any) -> Any:
         style = get_style(style_id)
         if style is None:
             raise ThemeLibraryError(f'Unknown theme style "{style_id}".')
@@ -348,13 +360,13 @@ class ThemeLibrary:
             raise ThemeLibraryError("Theme params must be an object.")
         return style.normalize_params(params)
 
-    def _new_id(self):
+    def _new_id(self) -> Any:
         while True:
             candidate = "user-" + uuid.uuid4().hex[:8]
             if candidate not in self.effective and candidate not in self.user_themes:
                 return candidate
 
-    def _unique_copy_name(self, base):
+    def _unique_copy_name(self, base: Any) -> Any:
         base = str(base).strip() or "Theme"
         candidate = f"{base} copy"
         if not self._name_exists(candidate):
@@ -366,21 +378,21 @@ class ThemeLibrary:
                 return candidate
             index += 1
 
-    def _name_exists(self, name):
+    def _name_exists(self, name: Any) -> Any:
         folded = name.casefold()
         return any(
             theme.name.casefold() == folded
             for theme in self.effective.values()
         )
 
-    def suggest_name(self, base):
+    def suggest_name(self, base: Any) -> Any:
         """Return *base* or a suffix if the name is already used."""
         base = str(base).strip() or "Theme"
         if not self._name_exists(base):
             return base
         return self._unique_copy_name(base)
 
-    def _rebuild_after_mutation(self):
+    def _rebuild_after_mutation(self) -> None:
         self._merge()
         if self.user_status == "missing":
             self.user_status = "ok"
@@ -390,7 +402,7 @@ class ThemeLibrary:
             item for item in self.selector if item in self.effective
         ]
 
-    def save(self):
+    def save(self) -> None:
         self._require_writable()
         if not self.user_path:
             self.user_status = "ok"
@@ -398,13 +410,13 @@ class ThemeLibrary:
         directory = os.path.dirname(self.user_path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        document = {}
+        document: dict[str, Any] = {}
         if isinstance(self._user_document, dict):
             for key, value in self._user_document.items():
                 if key not in ("schema", "themes", "selector"):
                     document[key] = copy.deepcopy(value)
         document["schema"] = THEME_SCHEMA_VERSION
-        themes = {
+        themes: dict[str, Any] = {
             key: copy.deepcopy(value)
             for key, value in self._preserved_entries.items()
         }
@@ -436,7 +448,7 @@ class ThemeLibrary:
 
     # -- Mutations -------------------------------------------------------
 
-    def create_theme(self, name, style_id, params=None):
+    def create_theme(self, name: Any, style_id: Any, params: Any = None) -> Any:
         self._require_writable()
         clean_name = self._validate_name(name)
         clean_params = self._validate_style_params(style_id, params)
@@ -454,7 +466,7 @@ class ThemeLibrary:
         self.save()
         return self.effective[theme_id]
 
-    def copy_theme(self, source_id, name=None):
+    def copy_theme(self, source_id: Any, name: Any = None) -> Any:
         self._require_writable()
         source = self.get(source_id)
         if source is None:
@@ -479,7 +491,7 @@ class ThemeLibrary:
         self.save()
         return self.effective[theme_id]
 
-    def update_theme(self, theme_id, name=None, style=None, params=None):
+    def update_theme(self, theme_id: Any, name: Any = None, style: Any = None, params: Any = None) -> Any:
         self._require_writable()
         current = self.user_themes.get(theme_id)
         if current is None:
@@ -509,7 +521,7 @@ class ThemeLibrary:
         self.save()
         return self.effective[theme_id]
 
-    def save_override(self, theme_id, name=None, style=None, params=None):
+    def save_override(self, theme_id: Any, name: Any = None, style: Any = None, params: Any = None) -> Any:
         """Write a user entry overriding a system theme id."""
         self._require_writable()
         base = self.system_themes.get(theme_id)
@@ -535,7 +547,7 @@ class ThemeLibrary:
         self.save()
         return self.effective[theme_id]
 
-    def delete_theme(self, theme_id):
+    def delete_theme(self, theme_id: Any) -> Any:
         self._require_writable()
         if theme_id not in self.user_themes:
             raise ThemeLibraryError(
@@ -550,7 +562,7 @@ class ThemeLibrary:
         self.save()
         return theme_id in self.effective
 
-    def reset_override(self, theme_id):
+    def reset_override(self, theme_id: Any) -> Any:
         self._require_writable()
         if theme_id not in self.system_themes:
             raise ThemeLibraryError("Only preset overrides can be reset.")
@@ -561,7 +573,7 @@ class ThemeLibrary:
         self.save()
         return self.effective[theme_id]
 
-    def set_selector(self, ids):
+    def set_selector(self, ids: Any) -> Any:
         self._require_writable()
         new_selector = []
         seen = set()

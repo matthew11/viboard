@@ -22,20 +22,35 @@ from .panel import (
     PanelOutputProvider,
 )
 from .panel_geometry import (
+    draw_resize_guide,
     first_monitor,
     get_display,
     monitor_rect,
     screen_primary_monitor,
 )
+from .x11_ctypes import configure_x11_property_api
 
 logger = logging.getLogger(__name__)
+
+_BOUNDARY_ERRORS = (
+    GLib.Error,
+    ImportError,
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    IndexError,
+)
+
 
 try:
     import gi
 
     gi.require_version("GdkX11", "3.0")
     from gi.repository import GdkX11
-except Exception:  # pragma: no cover - defensive on non-X11 builds
+except _BOUNDARY_ERRORS:  # pragma: no cover - defensive on non-X11 builds
     logger.debug("Recovered from error in <module>", exc_info=True)
     GdkX11 = None
 
@@ -158,7 +173,9 @@ def compute_guide_geometry(edge, monitor_rect, base_height, margin_top, screen_s
 class X11DisplayConnection:
     """Small ctypes wrapper around the Xlib/Xrandr calls needed by the panel."""
 
-    def __init__(self):
+    def __init__(self, find_library=None, cdll_factory=None):
+        self._find_library = find_library or ctypes.util.find_library
+        self._cdll_factory = cdll_factory or ctypes.CDLL
         self._lib = None
         self._xrandr = None
         self._display = None
@@ -171,37 +188,11 @@ class X11DisplayConnection:
         if self._display:
             return True
         try:
-            library_name = ctypes.util.find_library("X11")
+            library_name = self._find_library("X11")
             if not library_name:
                 return False
-            lib = ctypes.CDLL(library_name)
-            lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
-            lib.XOpenDisplay.restype = ctypes.c_void_p
-            lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
-            lib.XCloseDisplay.restype = ctypes.c_int
-            lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-            lib.XDefaultRootWindow.restype = ctypes.c_ulong
-            lib.XInternAtom.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_char_p,
-                ctypes.c_int,
-            ]
-            lib.XInternAtom.restype = ctypes.c_ulong
-            lib.XGetWindowProperty.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_ulong,
-                ctypes.c_ulong,
-                ctypes.c_long,
-                ctypes.c_long,
-                ctypes.c_int,
-                ctypes.c_ulong,
-                ctypes.POINTER(ctypes.c_ulong),
-                ctypes.POINTER(ctypes.c_int),
-                ctypes.POINTER(ctypes.c_ulong),
-                ctypes.POINTER(ctypes.c_ulong),
-                ctypes.POINTER(ctypes.c_void_p),
-            ]
-            lib.XGetWindowProperty.restype = ctypes.c_int
+            lib = self._cdll_factory(library_name)
+            configure_x11_property_api(lib)
             lib.XChangeProperty.argtypes = [
                 ctypes.c_void_p,
                 ctypes.c_ulong,
@@ -264,7 +255,7 @@ class X11DisplayConnection:
             self._display = display
             self._root = lib.XDefaultRootWindow(display)
             return True
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11DisplayConnection.open", exc_info=True)
             self.close()
             return False
@@ -280,7 +271,7 @@ class X11DisplayConnection:
             self._atoms[name] = atom
         return atom
 
-    def _get_property_values(self, window, name, property_type):
+    def get_property_values(self, window, name, property_type):
         if not self.open():
             return None
         actual_type = ctypes.c_ulong()
@@ -317,7 +308,7 @@ class X11DisplayConnection:
             self._lib.XFree(prop)
 
     def active_window(self):
-        values = self._get_property_values(
+        values = self.get_property_values(
             self._root, "_NET_ACTIVE_WINDOW", _XA_WINDOW
         )
         if values and values[0]:
@@ -420,7 +411,7 @@ class X11DisplayConnection:
             self._set_cardinal_property(window, name, values)
             self._lib.XFlush(self._display)
             return True
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11DisplayConnection.set_window_property_values", exc_info=True)
             return False
 
@@ -437,7 +428,7 @@ class X11DisplayConnection:
             )
             self._lib.XSync(self._display, 0)
             return True
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11DisplayConnection.delete_window_property", exc_info=True)
             return False
         finally:
@@ -482,10 +473,10 @@ class X11DisplayConnection:
         if not self.open():
             return {}
         try:
-            xrandr_name = ctypes.util.find_library("Xrandr")
+            xrandr_name = self._find_library("Xrandr")
             if not xrandr_name:
                 return {}
-            xrandr = ctypes.CDLL(xrandr_name)
+            xrandr = self._cdll_factory(xrandr_name)
             xrandr.XRRGetScreenResourcesCurrent.argtypes = [
                 ctypes.c_void_p,
                 ctypes.c_ulong,
@@ -533,7 +524,7 @@ class X11DisplayConnection:
             finally:
                 xrandr.XRRFreeScreenResources(resources)
             return dict(self._output_names)
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11DisplayConnection.output_names", exc_info=True)
             self._output_names = {}
             return {}
@@ -546,7 +537,7 @@ class X11DisplayConnection:
         if self._display and self._lib:
             try:
                 self._lib.XCloseDisplay(self._display)
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug("Could not close X11 display", exc_info=True)
         self._display = None
         self._root = None
@@ -558,7 +549,7 @@ def _monitor_output_id(monitor):
         return None
     try:
         return int(GdkX11.X11Monitor.get_output(monitor))
-    except Exception:
+    except _BOUNDARY_ERRORS:
         logger.debug("Recovered from error in _monitor_output_id", exc_info=True)
         return None
 
@@ -601,7 +592,7 @@ class X11PanelOutputProvider(PanelOutputProvider):
     def _display(self):
         try:
             return self._display_getter()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelOutputProvider._display", exc_info=True)
             return None
 
@@ -616,7 +607,7 @@ class X11PanelOutputProvider(PanelOutputProvider):
                 return name
         try:
             model = monitor.get_model()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelOutputProvider.connector_for_monitor", exc_info=True)
             model = None
         if _looks_like_connector(model):
@@ -779,7 +770,7 @@ class X11ResizeGuide:
             import cairo
 
             gdk_window.input_shape_combine_region(cairo.Region(), 0, 0)
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug(
                 "Could not clear X11 input shape", exc_info=True
             )
@@ -826,15 +817,7 @@ class X11ResizeGuide:
     def on_draw(self, widget, cr):
         width = widget.get_allocated_width()
         height = widget.get_allocated_height()
-        if width <= 0 or height <= 0:
-            return False
-        cr.set_source_rgba(0.04, 0.06, 0.09, 1.0)
-        cr.rectangle(0, 0, width, height)
-        cr.fill()
-        if height > 2:
-            cr.set_source_rgba(0.24, 0.82, 1.0, 1.0)
-            cr.rectangle(0, 1, width, height - 2)
-            cr.fill()
+        draw_resize_guide(cr, width, height)
         return False
 
 
@@ -850,11 +833,15 @@ class X11PanelBackend(PanelBackend):
         output_provider=None,
         display_getter=None,
         screen_size_getter=None,
+        screen_getter=None,
+        guide_factory=None,
     ):
         self._connection = connection or X11DisplayConnection()
         self._owns_connection = connection is None
         self._display_getter = display_getter or get_display
         self._screen_size_getter = screen_size_getter
+        self._screen_getter = screen_getter or Gdk.Screen.get_default
+        self._guide_factory = guide_factory or X11ResizeGuide
         self._output_provider = output_provider or X11PanelOutputProvider(
             connection=self._connection,
             display_getter=self._display_getter,
@@ -885,7 +872,7 @@ class X11PanelBackend(PanelBackend):
     def _get_display(self):
         try:
             return self._display_getter()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelBackend._get_display", exc_info=True)
             return None
 
@@ -893,7 +880,7 @@ class X11PanelBackend(PanelBackend):
         if self._screen_size_getter is not None:
             return self._screen_size_getter()
         try:
-            screen = Gdk.Screen.get_default()
+            screen = self._screen_getter()
             if screen is not None:
                 width = int(screen.get_width())
                 height = int(screen.get_height())
@@ -927,13 +914,13 @@ class X11PanelBackend(PanelBackend):
         if GdkX11 is not None:
             try:
                 return int(GdkX11.X11Window.get_xid(gdk_window))
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug(
                     "Could not read X11 window id via GdkX11", exc_info=True
                 )
         try:
             return int(gdk_window.get_xid())
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelBackend._window_xid_for", exc_info=True)
             return None
 
@@ -1091,8 +1078,8 @@ class X11PanelBackend(PanelBackend):
         if monitor is None:
             return None
         try:
-            return X11ResizeGuide(self, monitor, edge)
-        except Exception:
+            return self._guide_factory(self, monitor, edge)
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelBackend.create_resize_guide", exc_info=True)
             return None
 
@@ -1101,7 +1088,7 @@ class X11PanelBackend(PanelBackend):
             return False
         try:
             return bool(guide.show(margin_top, monitor or self._monitor))
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelBackend.show_resize_guide", exc_info=True)
             return False
 
@@ -1110,7 +1097,7 @@ class X11PanelBackend(PanelBackend):
             return False
         try:
             return bool(guide.hide())
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelBackend.hide_resize_guide", exc_info=True)
             return False
 
@@ -1119,7 +1106,7 @@ class X11PanelBackend(PanelBackend):
             return False
         try:
             return bool(guide.destroy())
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11PanelBackend.destroy_resize_guide", exc_info=True)
             return False
 
@@ -1128,7 +1115,7 @@ class X11PanelBackend(PanelBackend):
         if self._window_xid is not None:
             try:
                 self._connection.clear_strut(self._window_xid)
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug(
                     "Could not clear X11 window strut", exc_info=True
                 )

@@ -129,10 +129,12 @@ class StatusNotifierTrayIcon:
     MENU_SECOND_SEPARATOR_ID = 100
     MENU_LAYOUT_ID_OFFSET = 1000
 
-    def __init__(self, window, icon_name):
+    def __init__(self, window, icon_name, *, register=True, connection=None):
         self.window = window
         self.icon_name = icon_name
-        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        if register and connection is None:
+            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.connection = connection if register else None
         self.bus_name = f"org.freedesktop.StatusNotifierItem-{os.getpid()}-1"
         self.registration_id = None
         self.menu_registration_id = None
@@ -140,6 +142,8 @@ class StatusNotifierTrayIcon:
         self.name_acquired = False
         self._icon_pixmap = None
         self._property_values = None
+        if not register:
+            return
         try:
             request_result = self.connection.call_sync(
                 self.DBUS_NAME,

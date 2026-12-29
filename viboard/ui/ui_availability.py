@@ -77,7 +77,7 @@ GNOME_INDICATOR_UNAVAILABLE_TOOLTIP = (
 )
 
 
-def auto_visibility_available(host):
+def auto_visibility_available(host: Any) -> bool:
     capabilities = getattr(getattr(host, "desktop", None), "capabilities", None)
     return bool(getattr(capabilities, "focus_reporting", False))
 

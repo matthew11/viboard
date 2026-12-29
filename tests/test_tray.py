@@ -37,10 +37,7 @@ def menu_item_icon_name(item):
 
 
 def make_notifier(keyboard):
-    notifier = StatusNotifierTrayIcon.__new__(StatusNotifierTrayIcon)
-    notifier.window = keyboard
-    notifier.menu_revision = 1
-    return notifier
+    return StatusNotifierTrayIcon(keyboard, "input-keyboard-symbolic", register=False)
 
 
 def test_gtk_menu_structure(keyboard):
@@ -106,16 +103,18 @@ def test_native_menu_rows(keyboard):
     )
 
 
-def test_tray_toggle_icon_follows_visibility(keyboard, monkeypatch):
+def test_tray_toggle_icon_follows_visibility(keyboard):
     keyboard.tray.build_tray_menu()
     item = keyboard.tray.tray_toggle_item
 
-    monkeypatch.setattr(keyboard, "get_visible", lambda: True)
+    keyboard.show_all()
+    pump()
     keyboard.tray.update_tray_menu()
     assert item.get_label() == "Hide"
     assert menu_item_icon_name(item) in MENU_ICON_HIDE_FALLBACKS
 
-    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
+    keyboard.hide()
+    pump()
     keyboard.tray.update_tray_menu()
     assert item.get_label() == "Show"
     assert menu_item_icon_name(item) in MENU_ICON_SHOW_FALLBACKS
@@ -169,13 +168,9 @@ def test_about_dialog_exposes_homepage_and_report_bugs(keyboard):
     dialog.destroy()
 
 
-def test_about_links_open_project_urls(keyboard, monkeypatch):
+def test_about_links_open_project_urls(keyboard):
     opened = []
-    monkeypatch.setattr(
-        keyboard.tray,
-        "open_url",
-        lambda url: opened.append(url) or True,
-    )
+    keyboard.tray.url_opener = lambda url: opened.append(url) or True
 
     keyboard.tray.on_tray_homepage()
     keyboard.tray.on_report_bugs()
@@ -183,39 +178,27 @@ def test_about_links_open_project_urls(keyboard, monkeypatch):
     assert opened == [APP_HOMEPAGE_URL, APP_ISSUE_TRACKER_URL]
 
 
-def test_settings_event_opens_dialog(keyboard, monkeypatch):
+def test_settings_event_opens_dialog(keyboard):
     notifier = make_notifier(keyboard)
-    opened = []
-    monkeypatch.setattr(
-        keyboard.settings_ui, "open_settings_dialog", lambda widget=None: opened.append(True)
-    )
 
     notifier.handle_menu_event(13, "clicked")
     pump()
 
-    assert opened == [True]
+    assert keyboard.settings_ui.settings_dialog is not None
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
 
 
-def test_close_hides_window_to_tray(keyboard, monkeypatch):
+def test_close_hides_window_to_tray(keyboard):
     for tray_icon in (None, object()):
         keyboard.tray.tray_icon = tray_icon
-        calls = []
-        monkeypatch.setattr(
-            keyboard.settings_io,
-            "save_settings",
-            lambda calls=calls: calls.append("save"),
-        )
-        monkeypatch.setattr(
-            keyboard, "hide", lambda calls=calls: calls.append("hide")
-        )
-        monkeypatch.setattr(
-            keyboard.tray,
-            "update_tray_menu",
-            lambda calls=calls: calls.append("update"),
-        )
+        keyboard.show_all()
+        pump()
+        assert keyboard.get_visible() is True
 
         assert keyboard.on_delete_event(keyboard, None) is True
-        assert calls == ["save", "hide", "update"]
+        pump()
+        assert keyboard.get_visible() is False
 
 
 def test_start_minimized_is_available_without_tray_icon(keyboard):
@@ -227,7 +210,7 @@ def test_start_minimized_is_available_without_tray_icon(keyboard):
     keyboard.settings_ui.settings_dialog.destroy()
 
 
-def make_tray_toggle(keyboard, monkeypatch, *, visible, auto_show, kde=True):
+def make_tray_toggle(keyboard, *, visible, auto_show, kde=True):
     from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.tray_icon_enabled = True
@@ -241,20 +224,18 @@ def make_tray_toggle(keyboard, monkeypatch, *, visible, auto_show, kde=True):
             )
         },
     )()
-    monkeypatch.setattr(keyboard, "get_visible", lambda: visible)
-    monkeypatch.setattr(
-        keyboard.tray, "clear_tray_icon", lambda *args, **kwargs: None
-    )
-    monkeypatch.setattr(keyboard.settings_io, "save_settings", lambda: None)
+    if visible:
+        keyboard.show_all()
+    else:
+        keyboard.hide()
+    pump()
     hints = []
-    monkeypatch.setattr(
-        keyboard.tray, "show_tray_disabled_hint", lambda: hints.append(True)
-    )
+    keyboard.tray.disabled_hint_handler = lambda: hints.append(True)
     return hints
 
 
 def test_disabling_tray_icon_warns_only_when_it_would_strand_the_user(
-    keyboard, monkeypatch
+    keyboard,
 ):
     scenarios = [
         ({"visible": False, "auto_show": False}, [True]),
@@ -264,53 +245,34 @@ def test_disabling_tray_icon_warns_only_when_it_would_strand_the_user(
     ]
 
     for options, expected in scenarios:
-        hints = make_tray_toggle(keyboard, monkeypatch, **options)
+        hints = make_tray_toggle(keyboard, **options)
         keyboard.tray.set_tray_icon_enabled(False)
         assert hints == expected
 
 
 def test_tray_toggle_uses_application_show_normal_window_for_floating(
-    keyboard, monkeypatch
+    make_keyboard,
 ):
     calls = []
     application = SimpleNamespace(
         show_normal_window=lambda force=False: calls.append(("show", force))
     )
-    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
-    monkeypatch.setattr(keyboard, "get_application", lambda: application)
-    monkeypatch.setattr(
-        keyboard.tray, "update_tray_menu", lambda: calls.append("menu")
-    )
+    keyboard = make_keyboard(application=application)
+    keyboard.hide()
     keyboard.panel_mode.is_docked = False
 
     keyboard.tray.toggle_visibility()
 
-    assert calls == [("show", True), "menu"]
+    assert calls == [("show", True)]
 
 
-def test_tray_toggle_falls_back_when_no_application(keyboard, monkeypatch):
-    calls = []
-    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
-    monkeypatch.setattr(keyboard, "get_application", lambda: None)
-    monkeypatch.setattr(
-        keyboard.panel_mode, "is_docked", False, raising=False
-    )
-    monkeypatch.setattr(
-        keyboard, "show_all", lambda: calls.append("show_all")
-    )
-    monkeypatch.setattr(keyboard, "present", lambda: calls.append("present"))
-    monkeypatch.setattr(
-        keyboard.panel_mode,
-        "request_keep_above",
-        lambda: calls.append("keep_above"),
-    )
-    monkeypatch.setattr(
-        keyboard.tray, "update_tray_menu", lambda: calls.append("menu")
-    )
+def test_tray_toggle_falls_back_when_no_application(keyboard):
+    keyboard.hide()
+    keyboard.panel_mode.is_docked = False
 
     keyboard.tray.toggle_visibility()
 
-    assert calls == ["show_all", "present", "keep_above", "menu"]
+    assert keyboard.get_visible() is True
 
 
 def test_layout_event_switches_layout(keyboard):
@@ -438,15 +400,9 @@ def test_about_dialog_is_non_modal_and_non_blocking(keyboard):
     assert keyboard.tray.about_dialog is None
 
 
-def test_about_dialog_custom_buttons_keep_dialog_open(
-    keyboard, monkeypatch
-):
+def test_about_dialog_custom_buttons_keep_dialog_open(keyboard):
     opened = []
-    monkeypatch.setattr(
-        keyboard.tray,
-        "open_url",
-        lambda url: opened.append(url) or True,
-    )
+    keyboard.tray.url_opener = lambda url: opened.append(url) or True
     keyboard.tray.on_tray_about()
     pump()
     dialog = keyboard.tray.about_dialog

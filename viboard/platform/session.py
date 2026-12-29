@@ -5,14 +5,14 @@ from __future__ import annotations
 import os
 
 
-def get_desktop_environment():
+def get_desktop_environment() -> str:
     desktop_env = os.environ.get("XDG_CURRENT_DESKTOP", "")
     if desktop_env:
         return desktop_env.upper()
     return ""
 
 
-def _desktop_tokens():
+def _desktop_tokens() -> set[str]:
     return {
         token
         for token in get_desktop_environment().split(":")
@@ -20,7 +20,7 @@ def _desktop_tokens():
     }
 
 
-def is_gnome_environment():
+def is_gnome_environment() -> bool:
     desktop_tokens = _desktop_tokens()
     session_hint = " ".join(
         filter(
@@ -35,7 +35,7 @@ def is_gnome_environment():
     return "GNOME" in desktop_tokens or "GNOME" in session_hint
 
 
-def is_kde_environment():
+def is_kde_environment() -> bool:
     session_hint = " ".join(
         filter(
             None,
@@ -49,12 +49,12 @@ def is_kde_environment():
     return "KDE" in session_hint or "PLASMA" in session_hint
 
 
-def is_wayland_session():
+def is_wayland_session() -> bool:
     session_type = os.environ.get("XDG_SESSION_TYPE", "").upper()
     if session_type == "WAYLAND":
         return True
     return bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
-def is_x11_session():
+def is_x11_session() -> bool:
     return not is_wayland_session() and bool(os.environ.get("DISPLAY"))

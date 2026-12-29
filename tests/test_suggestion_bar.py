@@ -4,18 +4,17 @@ from helpers import pump, write_broken_test_layout
 
 from viboard.gtk import Gtk
 
-CONFIG = """\
-[DEFAULT]
-language = en
-auto_layout = False
-width = 480
-height = 370
-text_prediction_enabled = True
-"""
+CONFIG = {
+    "language": "en",
+    "auto_layout": False,
+    "width": 480,
+    "height": 370,
+    "text_prediction_enabled": True,
+}
 
 
 def test_suggestion_strip_does_not_raise_the_window_minimum(make_keyboard):
-    keyboard = make_keyboard(config_text=CONFIG)
+    keyboard = make_keyboard(config=CONFIG)
 
     # The spacer only contributes a natural height, so the strip cannot push
     # the window minimum upwards.
@@ -26,7 +25,7 @@ def test_suggestion_strip_does_not_raise_the_window_minimum(make_keyboard):
 def test_suggestions_expand_and_undo_is_packed_at_the_right_edge(
     make_keyboard,
 ):
-    keyboard = make_keyboard(config_text=CONFIG)
+    keyboard = make_keyboard(config=CONFIG)
     suggestions = keyboard.suggestions_ui
     bar = suggestions.suggestion_bar
     list_box = suggestions.suggestion_list_box
@@ -53,7 +52,7 @@ def test_suggestions_expand_and_undo_is_packed_at_the_right_edge(
 def test_undo_button_aligns_to_the_right_edge_after_allocation(
     make_keyboard,
 ):
-    keyboard = make_keyboard(config_text=CONFIG)
+    keyboard = make_keyboard(config=CONFIG)
     keyboard.show_all()
     pump()
     suggestions = keyboard.suggestions_ui
@@ -77,7 +76,7 @@ def test_undo_button_aligns_to_the_right_edge_after_allocation(
 
 def test_layout_error_hides_the_suggestion_strip(make_keyboard, isolated_home):
     write_broken_test_layout(isolated_home)
-    keyboard = make_keyboard(config_text=CONFIG)
+    keyboard = make_keyboard(config=CONFIG)
     suggestions = keyboard.suggestions_ui
     assert suggestions.suggestion_revealer.get_reveal_child() is True
 

@@ -117,11 +117,11 @@ def test_write_kwin_rule_preserves_unrelated_rules(tmp_path):
 
 
 def test_kde_backend_reports_focus_and_rule_capabilities(
-    monkeypatch, tmp_path
+    monkeypatch, desktop_env, tmp_path
 ):
+    environment = desktop_env
+    environment.clear()
     monkeypatch.setattr(desktop, "FLATPAK_INFO_FILE", str(tmp_path / "missing"))
-    for name in ("FLATPAK_ID", "SNAP", "SNAP_NAME"):
-        monkeypatch.delenv(name, raising=False)
     backend = desktop_kde.KdeDesktopBackend()
 
     assert backend.capabilities.focus_reporting is True
@@ -129,11 +129,13 @@ def test_kde_backend_reports_focus_and_rule_capabilities(
     assert backend.capabilities.support_export is True
 
 
-def test_sandbox_detection_recognizes_flatpak_and_snap(monkeypatch, tmp_path):
+def test_sandbox_detection_recognizes_flatpak_and_snap(
+    monkeypatch, desktop_env, tmp_path
+):
+    environment = desktop_env
     sandbox_file = tmp_path / ".flatpak-info"
     monkeypatch.setattr(desktop, "FLATPAK_INFO_FILE", str(sandbox_file))
-    for name in ("FLATPAK_ID", "SNAP", "SNAP_NAME"):
-        monkeypatch.delenv(name, raising=False)
+    environment.clear()
 
     assert desktop.get_sandbox_kind() == ""
     assert desktop.is_sandboxed() is False
@@ -143,11 +145,11 @@ def test_sandbox_detection_recognizes_flatpak_and_snap(monkeypatch, tmp_path):
     assert desktop.is_sandboxed() is True
 
     sandbox_file.unlink()
-    monkeypatch.setenv("FLATPAK_ID", "io.github.matthew11.viboard")
+    environment["FLATPAK_ID"] = "io.github.matthew11.viboard"
     assert desktop.get_sandbox_kind() == "flatpak"
 
-    monkeypatch.delenv("FLATPAK_ID")
-    monkeypatch.setenv("SNAP", "/snap/viboard/1")
+    environment.pop("FLATPAK_ID")
+    environment["SNAP"] = "/snap/viboard/1"
     assert desktop.get_sandbox_kind() == "snap"
     assert desktop.is_sandboxed() is True
 
@@ -169,9 +171,11 @@ def test_export_kwin_rule_writes_single_group_for_import(tmp_path):
 
 
 def test_sandboxed_kde_backend_skips_direct_install_and_exports(
-    monkeypatch, tmp_path
+    monkeypatch, desktop_env, tmp_path
 ):
-    monkeypatch.setenv("FLATPAK_ID", "io.github.matthew11.viboard")
+    environment = desktop_env
+    environment.clear()
+    environment["FLATPAK_ID"] = "io.github.matthew11.viboard"
 
     def unexpected_install(force=False):
         raise AssertionError("direct KWin rule install must be skipped")
@@ -188,33 +192,32 @@ def test_sandboxed_kde_backend_skips_direct_install_and_exports(
     assert path.exists()
 
 
-def test_factory_selects_backend_from_session(monkeypatch):
+def test_factory_selects_backend_from_session(desktop_env):
     from viboard.platform import desktop
     from viboard.platform.desktop_gnome import GnomeDesktopBackend
 
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
-    monkeypatch.delenv("KDE_FULL_SESSION", raising=False)
-    monkeypatch.delenv("DESKTOP_SESSION", raising=False)
+    environment = desktop_env
+    environment.clear()
+    environment["XDG_CURRENT_DESKTOP"] = "KDE"
     assert isinstance(
         desktop.create_desktop_backend(), desktop_kde.KdeDesktopBackend
     )
 
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
-    monkeypatch.delenv("GNOME_DESKTOP_SESSION_ID", raising=False)
+    environment["XDG_CURRENT_DESKTOP"] = "GNOME"
     assert isinstance(
         desktop.create_desktop_backend(), GnomeDesktopBackend
     )
 
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "XFCE")
+    environment["XDG_CURRENT_DESKTOP"] = "XFCE"
     assert isinstance(
         desktop.create_desktop_backend(), desktop.GenericDesktopBackend
     )
 
 
-def test_generic_backend_is_a_safe_fallback(monkeypatch):
+def test_generic_backend_is_a_safe_fallback(desktop_env):
     from viboard.platform import desktop
 
-    monkeypatch.delenv("DISPLAY", raising=False)
+    desktop_env.clear()
     backend = desktop.GenericDesktopBackend()
 
     assert backend.capabilities.focus_reporting is False
@@ -244,20 +247,17 @@ def test_gnome_backend_keeps_partial_support_behind_capabilities():
     assert backend.theme_css_fixups() == "background-image: none;"
 
 
-def test_gnome_backend_prepares_xwayland_fallback(monkeypatch):
-    import os
-
+def test_gnome_backend_prepares_xwayland_fallback(desktop_env):
     from viboard.platform import desktop
 
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
-    monkeypatch.delenv("GNOME_DESKTOP_SESSION_ID", raising=False)
-    monkeypatch.delenv("DESKTOP_SESSION", raising=False)
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.delenv("GDK_BACKEND", raising=False)
+    environment = desktop_env
+    environment.clear()
+    environment["XDG_CURRENT_DESKTOP"] = "GNOME"
+    environment["WAYLAND_DISPLAY"] = "wayland-0"
 
     desktop.prepare_process_environment()
 
-    assert os.environ["GDK_BACKEND"] == "x11"
+    assert environment["GDK_BACKEND"] == "x11"
 
 
 class FakeVariant:
@@ -357,6 +357,39 @@ def test_gnome_backend_listens_to_all_input_source_changes(monkeypatch):
     assert fake_settings.signals == ["changed"]
     assert backend.supports_layout_signals() is True
     assert backend.detect_layout() == ("hu", "")
+
+def test_application_main_prepares_environment_before_app_start(monkeypatch):
+    import viboard
+    from viboard import app as app_module
+    from viboard.platform import desktop as desktop_module
+
+    calls = []
+
+    monkeypatch.setattr(
+        desktop_module,
+        "prepare_process_environment",
+        lambda: calls.append("prepare"),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "main",
+        lambda argv=None: calls.append(("main", argv)) or 7,
+    )
+
+    assert viboard.main(["viboard"]) == 7
+    assert calls == ["prepare", ("main", ["viboard"])]
+
+
+def test_dynamic_import_targets_resolve():
+    import importlib.util
+
+    for module_name in (
+        "viboard.gesture",
+        "viboard.ui.alternatives",
+        "viboard.dictionary.pre_generation",
+    ):
+        assert importlib.util.find_spec(module_name) is not None
+
 
 def test_desktop_import_does_not_import_gtk_before_process_setup():
     import subprocess

@@ -580,7 +580,8 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             and self.suggestion_revealer.get_reveal_child()
         )
 
-    def _scale_metrics(self, scale):
+    def scale_metrics(self, scale):
+        """Return the scaled suggestion spacing and vertical margins."""
         spacing = max(1, int(round(self.host.BASE_SUGGESTION_SPACING * scale)))
         margin = max(1, int(round(self.host.BASE_SUGGESTION_MARGIN * scale)))
         margin_bottom = max(
@@ -597,7 +598,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         """
         if not self.is_suggestion_strip_visible():
             return 0
-        spacing, margin, margin_bottom = self._scale_metrics(scale)
+        spacing, margin, margin_bottom = self.scale_metrics(scale)
         rows = len(self.host.layouts.get_active_key_rows())
         bar_height = self.compute_suggestion_bar_height(
             available, rows, margin, margin_bottom
@@ -637,7 +638,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             return False
 
         scale = self.host.grid_ui.get_layout_scale()
-        spacing, margin, margin_bottom = self._scale_metrics(scale)
+        spacing, margin, margin_bottom = self.scale_metrics(scale)
 
         grid = self.host.grid_ui.grid
         revealer = self.suggestion_revealer

@@ -1,55 +1,69 @@
 """Tests for the application lifecycle and activation behavior."""
 
+from types import SimpleNamespace
+
 from viboard.app import ViboardApplication
+from viboard.app_lifecycle import ApplicationLifecycle
 
 
-def make_app():
-    app = ViboardApplication.__new__(ViboardApplication)
-    # These tests exercise Python lifecycle methods on an uninitialized
-    # GObject wrapper; skip the real GApplication hold call.
-    app._viboard_held = True
-    return app
+def make_lifecycle(desktop=None, auto_show=None, **kwargs):
+    if desktop is None:
+        desktop = SimpleNamespace(
+            capabilities=SimpleNamespace(focus_reporting=False)
+        )
+    if auto_show is None:
+        auto_show = SimpleNamespace(
+            applying=False,
+            cancel=lambda: None,
+            cancel_hide=lambda: None,
+            cancel_show=lambda: None,
+            set_window_visible=lambda visible: None,
+        )
+    kwargs.setdefault("window_factory", lambda **kwargs: None)
+    return ApplicationLifecycle(
+        desktop=desktop,
+        auto_show=auto_show,
+        **kwargs,
+    )
 
 
 def test_first_activation_creates_the_window():
-    app = make_app()
-    app.window = None
+    lifecycle = make_lifecycle()
     calls = []
-    app.ensure_window = lambda: calls.append("ensure")
-    app.refresh_auto_show = lambda: calls.append("refresh")
+    lifecycle.ensure_window = lambda: calls.append("ensure")
+    lifecycle.refresh_auto_show = lambda: calls.append("refresh")
 
-    ViboardApplication.do_activate(app)
+    lifecycle.activate()
 
     assert calls == ["ensure", "refresh"]
 
 
 def test_reactivating_an_existing_window_forces_it_visible():
-    app = make_app()
-    app.window = object()
+    lifecycle = make_lifecycle()
+    lifecycle.window = object()
     calls = []
-    app.show_normal_window = lambda force=False: calls.append(("show", force))
-    app.refresh_auto_show = lambda: calls.append("refresh")
+    lifecycle.show_normal_window = lambda force=False: calls.append(
+        ("show", force)
+    )
+    lifecycle.refresh_auto_show = lambda: calls.append("refresh")
 
-    ViboardApplication.do_activate(app)
+    lifecycle.activate()
 
     assert calls == [("show", True), "refresh"]
 
 
 def test_start_minimized_hides_even_without_a_tray_icon(keyboard):
-    app = make_app()
-    app.window = keyboard
-    app._screen_locked = False
-    app.plasma_input_panel = None
-    app.panel_backend = None
-    app.get_or_create_normal_window = lambda: keyboard
+    lifecycle = make_lifecycle(desktop=keyboard.desktop)
+    lifecycle.window = keyboard
+    lifecycle.get_or_create_normal_window = lambda: keyboard
     keyboard.start_minimized = True
     keyboard.tray.tray_icon = None
 
-    ViboardApplication.show_normal_window(app)
+    lifecycle.show_normal_window()
 
     assert keyboard.get_visible() is False
 
-    ViboardApplication.show_normal_window(app, force=True)
+    lifecycle.show_normal_window(force=True)
 
     assert keyboard.get_visible() is True
 
@@ -69,7 +83,7 @@ class FakeCommandLine:
         self.printed.append(text)
 
 
-def test_enable_tray_command_enables_or_recreates_the_icon():
+def test_enable_tray_enables_or_recreates_the_icon():
     scenarios = [
         (False, [("enable", True), "menu"]),
         (True, ["create", "menu"]),
@@ -94,13 +108,26 @@ def test_enable_tray_command_enables_or_recreates_the_icon():
 
         window = FakeWindow()
         window.tray_icon_enabled = enabled
-        app = make_app()
-        app.window = None
-        app.get_or_create_normal_window = lambda window=window: window
-        command_line = FakeCommandLine(["--enable-tray"])
+        lifecycle = make_lifecycle()
+        lifecycle.get_or_create_normal_window = lambda window=window: window
 
-        assert ViboardApplication.do_command_line(app, command_line) == 0
+        lifecycle.enable_tray()
         assert calls == expected
+
+
+def test_enable_tray_command_delegates_to_lifecycle():
+    calls = []
+    lifecycle = SimpleNamespace(enable_tray=lambda: calls.append("enable"))
+    app = ViboardApplication(
+        desktop=SimpleNamespace(),
+        lifecycle=lifecycle,
+    )
+    app._viboard_held = True
+    command_line = FakeCommandLine(["--enable-tray"])
+
+    assert ViboardApplication.do_command_line(app, command_line) == 0
+    assert calls == ["enable"]
+
 
 def test_application_avoids_gtk_application_portal_startup():
     from viboard.gtk import Gio, Gtk
@@ -115,19 +142,25 @@ def test_window_keeps_non_gtk_application_reference(make_keyboard):
 
     assert keyboard.get_application() is application
 
+
 def test_activation_holds_gio_application_for_lifetime(monkeypatch):
-    app = ViboardApplication.__new__(ViboardApplication)
+    calls = []
+
+    class FakeLifecycle:
+        def activate(self):
+            calls.append("activate")
+
+    app = ViboardApplication(
+        desktop=SimpleNamespace(),
+        lifecycle=FakeLifecycle(),
+    )
     app._viboard_held = False
-    app.window = None
-    holds = []
-    app.hold = lambda: holds.append("hold")
-    app.ensure_window = lambda: holds.append("ensure")
-    app.refresh_auto_show = lambda: holds.append("refresh")
+    monkeypatch.setattr(app, "hold", lambda: calls.append("hold"))
 
     ViboardApplication.do_activate(app)
     ViboardApplication.do_activate(app)
 
-    assert holds == ["hold", "ensure", "refresh", "ensure", "refresh"]
+    assert calls == ["hold", "activate", "activate"]
 
 
 def test_window_move_notifies_auto_show():
@@ -153,54 +186,41 @@ def test_window_move_notifies_auto_show():
         def get_mapped(self):
             return self.mapped
 
-    app = make_app()
-    app.auto_show = FakeAutoShow()
-    app._last_configure_signature = None
+    lifecycle = make_lifecycle(auto_show=FakeAutoShow())
     window = FakeWindow()
-    app.window = window
+    lifecycle.window = window
 
-    assert app._on_normal_window_configure(window, None) is False
-    assert app.auto_show.calls == 0
+    assert lifecycle.on_normal_window_configure(window, None) is False
+    assert lifecycle.auto_show.calls == 0
 
     window.pos_x = 160
-    assert app._on_normal_window_configure(window, None) is False
-    assert app.auto_show.calls == 1
+    assert lifecycle.on_normal_window_configure(window, None) is False
+    assert lifecycle.auto_show.calls == 1
 
     # A size change (docked/undocked resize) is also own window activity.
     window.height = 420
-    assert app._on_normal_window_configure(window, None) is False
-    assert app.auto_show.calls == 2
+    assert lifecycle.on_normal_window_configure(window, None) is False
+    assert lifecycle.auto_show.calls == 2
 
     # Configure events for an unmapped window do not count as interaction.
     window.visible = False
     window.pos_x = 200
-    assert app._on_normal_window_configure(window, None) is False
-    assert app.auto_show.calls == 2
+    assert lifecycle.on_normal_window_configure(window, None) is False
+    assert lifecycle.auto_show.calls == 2
 
 
 def test_shown_and_unmapped_reset_configure_baseline():
-    app = make_app()
-    app.auto_show = type(
-        "FakeAutoShow",
-        (),
-        {
-            "applying": False,
-            "cancel_hide": lambda self: None,
-            "cancel_show": lambda self: None,
-            "set_window_visible": lambda self, visible: None,
-        },
-    )()
-    app.desktop = type(
-        "FakeDesktop",
-        (),
-        {"set_keyboard_visible": lambda self, visible: None},
-    )()
-    app.window = object()
-    app._last_configure_signature = (1, 2, 3, 4)
+    lifecycle = make_lifecycle(
+        desktop=SimpleNamespace(
+            set_keyboard_visible=lambda visible: None
+        )
+    )
+    lifecycle.window = object()
+    lifecycle._last_configure_signature = (1, 2, 3, 4)
 
-    app._on_normal_window_unmapped(app.window, None)
-    assert app._last_configure_signature is None
+    lifecycle.on_normal_window_unmapped(lifecycle.window, None)
+    assert lifecycle._last_configure_signature is None
 
-    app._last_configure_signature = (1, 2, 3, 4)
-    app._on_normal_window_shown(app.window)
-    assert app._last_configure_signature is None
+    lifecycle._last_configure_signature = (1, 2, 3, 4)
+    lifecycle.on_normal_window_shown(lifecycle.window)
+    assert lifecycle._last_configure_signature is None

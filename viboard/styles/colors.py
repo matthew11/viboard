@@ -288,6 +288,75 @@ def paint_rgb(rgb_values: RGB, opacity: float = 1.0) -> str:
     return f"rgba({red}, {green}, {blue}, {alpha:.3f})"
 
 
+def shared_surface_tokens(
+    header_tokens: tuple[str, str, str, str],
+    menu_tokens: tuple[str, str, str, str, str, str, str],
+    lock_tokens: tuple[str, str, str, str],
+    popup_tokens: tuple[str, str, str, str, str, str, str, str, str],
+) -> dict[str, str]:
+    """Return the menu, popup and lock-key tokens shared by style resolvers."""
+    (
+        header_separator_subtle,
+        header_separator_strong,
+        header_separator_accent,
+        header_text,
+    ) = header_tokens
+    (
+        menu_background,
+        menu_text,
+        menu_border,
+        menu_hover_background,
+        menu_hover_border,
+        menu_hover_text,
+        menu_separator,
+    ) = menu_tokens
+    (
+        lock_key_border,
+        lock_key_background,
+        lock_key_image,
+        lock_key_color,
+    ) = lock_tokens
+    (
+        popup_background,
+        popup_border,
+        popup_cell_background,
+        popup_cell_border,
+        popup_cell_text,
+        popup_hover_background,
+        popup_current_border,
+        popup_selected_background,
+        popup_selected_text,
+    ) = popup_tokens
+    return {
+        "header_separator_subtle": header_separator_subtle,
+        "header_separator_strong": header_separator_strong,
+        "header_separator_accent": header_separator_accent,
+        "header_text": header_text,
+        "menu_background": menu_background,
+        "menu_text": menu_text,
+        "menu_border": menu_border,
+        "menu_hover_background": menu_hover_background,
+        "menu_hover_border": menu_hover_border,
+        "menu_hover_text": menu_hover_text,
+        "menu_separator": menu_separator,
+        "lock_key_border": lock_key_border,
+        "lock_key_background": lock_key_background,
+        "lock_key_image": lock_key_image,
+        "lock_key_color": lock_key_color,
+        "lock_base_background": "transparent",
+        "lock_base_border": "1px solid transparent",
+        "popup_background": popup_background,
+        "popup_border": popup_border,
+        "popup_cell_background": popup_cell_background,
+        "popup_cell_border": popup_cell_border,
+        "popup_cell_text": popup_cell_text,
+        "popup_hover_background": popup_hover_background,
+        "popup_current_border": popup_current_border,
+        "popup_selected_background": popup_selected_background,
+        "popup_selected_text": popup_selected_text,
+    }
+
+
 def modifier_tokens(
     key_rgb: RGB,
     accent_seed: RGB,

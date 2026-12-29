@@ -18,6 +18,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import Any
 
 from ..constants import KEY_WIDTHS
 from ..key_templates import DEFAULT_ARRANGEMENT, get_template, render_template, validate_arrangement
@@ -419,7 +420,61 @@ def _rules_path():
 
 
 @lru_cache(maxsize=1)
-def available_layouts():
+def _parse_layout_variants(layout: Any) -> tuple[Any, ...]:
+    variants = []
+    variant_list = layout.find("variantList")
+    if variant_list is None:
+        return ()
+    for variant in variant_list.iter("variant"):
+        variant_config = variant.find("configItem")
+        if variant_config is None:
+            continue
+        variant_name = (variant_config.findtext("name") or "").strip()
+        if not variant_name:
+            continue
+        variants.append(
+            LayoutVariantInfo(
+                name=variant_name,
+                description=(
+                    variant_config.findtext("description") or ""
+                ).strip(),
+            )
+        )
+    return tuple(variants)
+
+
+def _parse_layout_info(layout: Any) -> tuple[str, LayoutInfo] | None:
+    config = layout.find("configItem")
+    if config is None:
+        return None
+    name = (config.findtext("name") or "").strip()
+    if not name:
+        return None
+    iso_codes = tuple(
+        value.strip()
+        for value in (element.text for element in config.iter("iso639Id"))
+        if value
+    )
+    country_codes = tuple(
+        value.strip()
+        for value in (element.text for element in config.iter("iso3166Id"))
+        if value
+    )
+    info = LayoutInfo(
+        name=name,
+        description=(config.findtext("description") or name).strip(),
+        short_description=(
+            config.findtext("shortDescription") or ""
+        ).strip(),
+        iso_codes=iso_codes,
+        country_codes=country_codes,
+        variants=_parse_layout_variants(layout),
+    )
+    return name, info
+
+
+@lru_cache(maxsize=1)
+def available_layouts() -> Any:
     """Return layout metadata from the system xkeyboard-config rules."""
     path = _rules_path()
     if path is None:
@@ -431,51 +486,14 @@ def available_layouts():
 
     layouts = {}
     for layout in root.iter("layout"):
-        config = layout.find("configItem")
-        if config is None:
+        parsed = _parse_layout_info(layout)
+        if parsed is None:
             continue
-        name = (config.findtext("name") or "").strip()
-        if not name:
-            continue
-        iso_codes = tuple(
-            value.strip()
-            for value in (element.text for element in config.iter("iso639Id"))
-            if value
-        )
-        country_codes = tuple(
-            value.strip()
-            for value in (element.text for element in config.iter("iso3166Id"))
-            if value
-        )
-        variants = []
-        variant_list = layout.find("variantList")
-        if variant_list is not None:
-            for variant in variant_list.iter("variant"):
-                variant_config = variant.find("configItem")
-                if variant_config is None:
-                    continue
-                variant_name = (variant_config.findtext("name") or "").strip()
-                if not variant_name:
-                    continue
-                variants.append(
-                    LayoutVariantInfo(
-                        name=variant_name,
-                        description=(
-                            variant_config.findtext("description") or ""
-                        ).strip(),
-                    )
-                )
-        layouts[name] = LayoutInfo(
-            name=name,
-            description=(config.findtext("description") or name).strip(),
-            short_description=(
-                config.findtext("shortDescription") or ""
-            ).strip(),
-            iso_codes=iso_codes,
-            country_codes=country_codes,
-            variants=tuple(variants),
-        )
+        name, info = parsed
+        layouts[name] = info
     return layouts
+
+
 
 
 def get_layout_info(name):
@@ -807,6 +825,153 @@ def normalize_styles(styles):
     return tuple(selected)
 
 
+def _generated_metadata(layout, variant, options, model, arrangement):
+    return {
+        "source": "xkb",
+        "layout": layout,
+        "variant": variant or "",
+        "options": list(options),
+        "model": model or "pc105",
+        "arrangement": arrangement,
+    }
+
+
+def _generated_key_attributes(key, width, height, template, keymap):
+    if key in CHARACTER_KEYS:
+        attributes = _character_attributes(key, keymap)
+        if key == "LSGT" and attributes.get("label") == "LSGT":
+            # Generic pc symbols for the ISO extra key when the selected
+            # XKB layout defines no printable level there.
+            attributes = {
+                "label": "<",
+                "shifted": ">",
+                "altgr": "|",
+                "altgr_shift": "¦",
+            }
+    else:
+        attributes = _control_attributes(key)
+    default_width = KEY_WIDTHS.get(key, 2)
+    if width != default_width:
+        attributes["width"] = width
+    if height > 1:
+        attributes["height"] = height
+    shape_parts = template.shapes.get(key)
+    if shape_parts:
+        shape_attributes = []
+        for part in shape_parts:
+            dx, dy, part_width, part_height = part[:4]
+            part_attributes = {
+                "dx": dx,
+                "dy": dy,
+                "width": part_width,
+                "height": part_height,
+            }
+            if len(part) == 5:
+                part_attributes["visible_when"] = part[4]
+            shape_attributes.append(part_attributes)
+        attributes["shape"] = shape_attributes
+    elif height > 1:
+        attributes["shape"] = [
+            {
+                "dx": 0,
+                "dy": 0,
+                "width": width,
+                "height": height,
+            }
+        ]
+    _strip_default_label(key, attributes)
+    return attributes
+
+
+def _generated_keys(template, geometry, keymap):
+    keys = {}
+    for key, (width, height) in geometry.items():
+        attributes = _generated_key_attributes(
+            key, width, height, template, keymap
+        )
+        if attributes:
+            keys[key] = attributes
+    for key in template.hidden:
+        attributes = _character_attributes(key, keymap, force_label=True)
+        _strip_default_label(key, attributes)
+        if attributes:
+            keys[key] = attributes
+    return keys
+
+
+def _generated_style_alternatives(style, rows, keys, template):
+    hidden_alternatives = {}
+    include_groups = []
+    if style == "mini":
+        hidden_alternatives = {
+            visible: list(hidden_keys)
+            for visible, hidden_keys in template.hidden_alternatives.items()
+        }
+        # Attach the actual digits to Q..P.  The physical number row is
+        # not the digit row on every layout (Hungarian puts 0 on the grave
+        # key, AZERTY makes digits shifted), so look the character up in
+        # the hidden keys instead of relying on physical positions.
+        for visible, digit in zip(
+            "QWERTYUIOP", "1234567890", strict=False
+        ):
+            host = _find_hidden_key_for_char(keys, template.hidden, digit)
+            if host is not None:
+                hidden_alternatives[visible] = [host]
+        include_groups = ["all_accents", "hidden"]
+    elif style == "compact":
+        include_groups = [
+            "all_accents",
+            "altgr",
+            "altgr_shift",
+            "rare_letters",
+            "hidden",
+        ]
+        _add_compact_backspace_swap(rows, keys, hidden_alternatives)
+    _add_function_key_alternatives(hidden_alternatives, style)
+    return hidden_alternatives, include_groups
+
+
+def _generated_layout_dict(
+    language,
+    layout,
+    variant,
+    style,
+    style_label,
+    description,
+    index,
+    rows,
+    keys,
+    hidden_alternatives,
+    include_groups,
+    template,
+    generated,
+):
+    layout_dict = {
+        "language": language,
+        "variant": f"xkb-{style}",
+        "id": _generated_id(layout, variant, style),
+        "label": f"{description} ({style_label}, generated)",
+        "order": 1000 + index,
+    }
+    if hidden_alternatives:
+        layout_dict["hidden_alternatives"] = hidden_alternatives
+    if include_groups:
+        layout_dict["alternative_include"] = include_groups
+    if template.row_settings:
+        layout_dict["row_settings"] = {
+            str(row): dict(settings)
+            for row, settings in template.row_settings.items()
+        }
+    layout_dict["generated"] = {
+        **generated,
+        "style": style,
+    }
+    layout_dict["rows"] = rows
+    layout_dict["keys"] = keys
+    validate_keyboard_layout(layout_dict, "<generated>")
+    return layout_dict
+
+
 def generate_layouts(
     language,
     layout,
@@ -828,15 +993,9 @@ def generate_layouts(
     options = tuple(option for option in (options or ()) if option)
     keymap = _compile_keymap(layout, variant, options, model)
     description = description_for(layout, variant, language)
-
-    generated = {
-        "source": "xkb",
-        "layout": layout,
-        "variant": variant or "",
-        "options": list(options),
-        "model": model or "pc105",
-        "arrangement": arrangement,
-    }
+    generated = _generated_metadata(
+        layout, variant, options, model, arrangement
+    )
 
     result = {}
     for index, (style, style_label) in enumerate(STYLES):
@@ -844,121 +1003,26 @@ def generate_layouts(
             continue
         template = get_template(style, arrangement=arrangement)
         rows, geometry = render_template(template)
-        keys = {}
-
-        for key, (width, height) in geometry.items():
-            if key in CHARACTER_KEYS:
-                attributes = _character_attributes(key, keymap)
-                if key == "LSGT" and attributes.get("label") == "LSGT":
-                    # Generic pc symbols for the ISO extra key when the
-                    # selected XKB layout defines no printable level there.
-                    attributes = {
-                        "label": "<",
-                        "shifted": ">",
-                        "altgr": "|",
-                        "altgr_shift": "¦",
-                    }
-            else:
-                attributes = _control_attributes(key)
-            default_width = KEY_WIDTHS.get(key, 2)
-            if width != default_width:
-                attributes["width"] = width
-            if height > 1:
-                attributes["height"] = height
-            shape_parts = template.shapes.get(key)
-            if shape_parts:
-                shape_attributes = []
-                for part in shape_parts:
-                    dx, dy, part_width, part_height = part[:4]
-                    part_attributes = {
-                        "dx": dx,
-                        "dy": dy,
-                        "width": part_width,
-                        "height": part_height,
-                    }
-                    if len(part) == 5:
-                        part_attributes["visible_when"] = part[4]
-                    shape_attributes.append(part_attributes)
-                attributes["shape"] = shape_attributes
-            elif height > 1:
-                attributes["shape"] = [
-                    {
-                        "dx": 0,
-                        "dy": 0,
-                        "width": width,
-                        "height": height,
-                    }
-                ]
-            _strip_default_label(key, attributes)
-            if attributes:
-                keys[key] = attributes
-
-        for key in template.hidden:
-            attributes = _character_attributes(
-                key, keymap, force_label=True
-            )
-            _strip_default_label(key, attributes)
-            if attributes:
-                keys[key] = attributes
-
-        hidden_alternatives = {}
-        include_groups = []
-        if style == "mini":
-            hidden_alternatives = {
-                visible: list(hidden_keys)
-                for visible, hidden_keys in template.hidden_alternatives.items()
-            }
-            # Attach the actual digits to Q..P.  The physical number row is
-            # not the digit row on every layout (Hungarian puts 0 on the grave
-            # key, AZERTY makes digits shifted), so look the character up in
-            # the hidden keys instead of relying on physical positions.
-            for visible, digit in zip(
-                "QWERTYUIOP", "1234567890", strict=False
-            ):
-                host = _find_hidden_key_for_char(
-                    keys, template.hidden, digit
-                )
-                if host is not None:
-                    hidden_alternatives[visible] = [host]
-            include_groups = ["all_accents", "hidden"]
-        elif style == "compact":
-            include_groups = [
-                "all_accents",
-                "altgr",
-                "altgr_shift",
-                "rare_letters",
-                "hidden",
-            ]
-            _add_compact_backspace_swap(rows, keys, hidden_alternatives)
-        _add_function_key_alternatives(hidden_alternatives, style)
-
+        keys = _generated_keys(template, geometry, keymap)
+        hidden_alternatives, include_groups = _generated_style_alternatives(
+            style, rows, keys, template
+        )
         keys[" "] = {"width": 1}
-
-        layout_dict = {
-            "language": language,
-            "variant": f"xkb-{style}",
-            "id": _generated_id(layout, variant, style),
-            "label": f"{description} ({style_label}, generated)",
-            "order": 1000 + index,
-        }
-        if hidden_alternatives:
-            layout_dict["hidden_alternatives"] = hidden_alternatives
-        if include_groups:
-            layout_dict["alternative_include"] = include_groups
-        if template.row_settings:
-            layout_dict["row_settings"] = {
-                str(row): dict(settings)
-                for row, settings in template.row_settings.items()
-            }
-        layout_dict["generated"] = {
-            **generated,
-            "style": style,
-        }
-        layout_dict["rows"] = rows
-        layout_dict["keys"] = keys
-        validate_keyboard_layout(layout_dict, "<generated>")
-        result[style] = layout_dict
-
+        result[style] = _generated_layout_dict(
+            language,
+            layout,
+            variant,
+            style,
+            style_label,
+            description,
+            index,
+            rows,
+            keys,
+            hidden_alternatives,
+            include_groups,
+            template,
+            generated,
+        )
     return result
 
 
@@ -1040,16 +1104,54 @@ def _language_codes(language, xkb_layout, description):
     return result
 
 
+def _write_generated_metadata(
+    language_dir: str,
+    language: Any,
+    layout: Any,
+    variant: Any,
+    description: Any,
+    metadata_path: str,
+    selected: list[str],
+) -> None:
+    metadata: Any = {}
+    if os.path.isfile(metadata_path):
+        try:
+            with open(metadata_path, "r", encoding="utf-8") as source:
+                metadata = json.load(source)
+        except (OSError, ValueError):
+            metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    metadata["id"] = language
+    metadata.setdefault("label", description)
+    metadata.setdefault("xkb_layout", layout)
+    metadata.setdefault("xkb_variant", variant or "")
+    codes = []
+    for code in (
+        *_language_codes(language, layout, description),
+        *metadata.get("system_codes", ()),
+    ):
+        if isinstance(code, str) and code and code not in codes:
+            codes.append(code)
+    metadata["system_codes"] = codes
+    default_style = (
+        DEFAULT_STYLE if DEFAULT_STYLE in selected else selected[0]
+    )
+    metadata.setdefault("default_portrait", f"xkb-{default_style}")
+    metadata.setdefault("default_landscape", f"xkb-{default_style}")
+    _atomic_json_write(metadata_path, metadata)
+
+
 def write_generated_layouts(
-    user_layout_dir,
-    language,
-    layout,
-    variant,
-    layouts,
+    user_layout_dir: Any,
+    language: Any,
+    layout: Any,
+    variant: Any,
+    layouts: Any,
     *,
-    description,
-    write_metadata,
-):
+    description: Any,
+    write_metadata: Any,
+) -> Any:
     """Write the generated layout files and, for new languages, metadata."""
     selected = [style for style in STYLE_NAMES if style in layouts]
     if not selected:
@@ -1065,33 +1167,13 @@ def write_generated_layouts(
         written.append(path)
 
     if write_metadata:
-        metadata_path = os.path.join(language_dir, "metadata.json")
-        metadata = {}
-        if os.path.isfile(metadata_path):
-            try:
-                with open(metadata_path, "r", encoding="utf-8") as source:
-                    metadata = json.load(source)
-            except (OSError, ValueError):
-                metadata = {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-        metadata["id"] = language
-        metadata.setdefault("label", description)
-        metadata.setdefault("xkb_layout", layout)
-        metadata.setdefault("xkb_variant", variant or "")
-        codes = []
-        for code in (
-            *_language_codes(language, layout, description),
-            *metadata.get("system_codes", ()),
-        ):
-            if isinstance(code, str) and code and code not in codes:
-                codes.append(code)
-        metadata["system_codes"] = codes
-        default_style = (
-            DEFAULT_STYLE if DEFAULT_STYLE in selected else selected[0]
+        _write_generated_metadata(
+            language_dir,
+            language,
+            layout,
+            variant,
+            description,
+            os.path.join(language_dir, "metadata.json"),
+            selected,
         )
-        metadata.setdefault("default_portrait", f"xkb-{default_style}")
-        metadata.setdefault("default_landscape", f"xkb-{default_style}")
-        _atomic_json_write(metadata_path, metadata)
-
     return written

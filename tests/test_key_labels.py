@@ -93,10 +93,10 @@ def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
     assert set(altgr_only_labels) == {"w", "|"}
     assert altgr_only_labels["w"].get_xalign() == 0.0
     assert altgr_only_labels["w"].get_yalign() == 0.0
-    assert altgr_only_labels["w"]._min_fit_scale == (
+    assert altgr_only_labels["w"].min_fit_scale == (
         ShrinkableLabel.MIN_FIT_SCALE
     )
-    assert altgr_only_labels["|"]._min_fit_scale == 0.0
+    assert altgr_only_labels["|"].min_fit_scale == 0.0
 
 
 def test_secondary_font_stays_proportional_to_the_primary(keyboard):
@@ -116,18 +116,18 @@ def test_secondary_font_stays_proportional_to_the_primary(keyboard):
     }
     primary = labels["q"]
     secondary = labels["\\"]
-    assert primary._fit_font is not None
-    assert secondary._fit_font is not None
+    assert primary.fit_font is not None
+    assert secondary.fit_font is not None
 
-    primary_size = primary._fit_font.get_size()
-    secondary_size = secondary._fit_font.get_size()
+    primary_size = primary.fit_font.get_size()
+    secondary_size = secondary.fit_font.get_size()
     assert secondary_size <= primary_size * 0.75
 
     keyboard.grid_ui.key_font_size = max(1, keyboard.grid_ui.key_font_size // 2)
     keyboard.grid_ui.fit_label_sizes()
 
-    assert primary._fit_font.get_size() < primary_size
-    assert secondary._fit_font.get_size() <= primary._fit_font.get_size() * 0.75
+    assert primary.fit_font.get_size() < primary_size
+    assert secondary.fit_font.get_size() <= primary.fit_font.get_size() * 0.75
 
 
 def test_key_labels_follow_configured_font_family(keyboard):
@@ -152,7 +152,7 @@ def test_key_labels_follow_configured_font_family(keyboard):
 
     labels = q_labels()
     assert len(labels) == 3
-    initial_family = labels[0]._fit_font.get_family()
+    initial_family = labels[0].fit_font.get_family()
     custom_family = (
         "DejaVu Sans Mono"
         if initial_family != "DejaVu Sans Mono"
@@ -165,7 +165,7 @@ def test_key_labels_follow_configured_font_family(keyboard):
     keyboard.grid_ui.fit_label_sizes()
     pump()
     assert {
-        label._fit_font.get_family() for label in q_labels()
+        label.fit_font.get_family() for label in q_labels()
     } == {custom_family}
 
     assert keyboard.appearance_ui.set_key_font_family(mode, "")
@@ -173,7 +173,7 @@ def test_key_labels_follow_configured_font_family(keyboard):
     keyboard.grid_ui.fit_label_sizes()
     pump()
     assert {
-        label._fit_font.get_family() for label in q_labels()
+        label.fit_font.get_family() for label in q_labels()
     } == {initial_family}
 
 
@@ -203,7 +203,7 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
         ]
         draw_states.append(
             bool(labels)
-            and all(label._fit_font is not None for label in labels)
+            and all(label.fit_font is not None for label in labels)
         )
         return False
 
@@ -225,7 +225,7 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
     primary.set_label_text("MMMM")
     primary.set_xalign(0.0)
     primary.set_margin_start(4)
-    primary._key_label_role = "primary"
+    primary.key_label_role = "primary"
 
     secondary = ShrinkableLabel(
         font_scale=0.7, min_fit_scale=0.0
@@ -235,7 +235,7 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
     secondary.set_yalign(0.0)
     secondary.set_margin_end(4)
     secondary.set_margin_top(1)
-    secondary._key_label_role = "shifted"
+    secondary.key_label_role = "shifted"
 
     overlay.add(primary)
     overlay.add_overlay(secondary)
@@ -247,15 +247,15 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
     pump()
 
     primary.fit_text(30)
-    secondary.fit_text(30 * primary._fit_scale)
-    primary_size = primary._fit_font.get_size()
-    secondary_size = secondary._fit_font.get_size()
+    secondary.fit_text(30 * primary.fit_scale)
+    primary_size = primary.fit_font.get_size()
+    secondary_size = secondary.fit_font.get_size()
 
     keyboard.grid_ui.shrink_key_labels_to_fit(overlay, [primary, secondary])
 
-    assert primary._fit_font.get_size() < primary_size
-    assert secondary._fit_font.get_size() < secondary_size
-    assert secondary._fit_font.get_size() <= primary._fit_font.get_size() * 0.75
+    assert primary.fit_font.get_size() < primary_size
+    assert secondary.fit_font.get_size() < secondary_size
+    assert secondary.fit_font.get_size() <= primary.fit_font.get_size() * 0.75
 
     window.destroy()
     pump()
@@ -328,11 +328,11 @@ def test_modifier_toggle_reuses_cached_key_labels(keyboard):
 def test_sync_label_fit_cancels_a_pending_regular_fit(keyboard):
     grid = keyboard.grid_ui
     grid.schedule_fit_labels()
-    assert grid._fit_update_pending is True
+    assert grid.fit_update_pending is True
 
     grid.schedule_sync_label_fit()
 
-    assert grid._fit_update_pending is False
-    assert grid._fit_idle_source_id is None
-    assert grid._sync_label_fit_pending is True
-    grid._cancel_fit_sources()
+    assert grid.fit_update_pending is False
+    assert grid.fit_idle_source_id is None
+    assert grid.sync_label_fit_pending is True
+    grid.cancel_fit_sources()

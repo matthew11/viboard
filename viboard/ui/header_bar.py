@@ -1,6 +1,7 @@
 """Header bar construction, layout and its lock/repeat controls."""
 import copy
 import logging
+from typing import Any
 
 from ..constants import (
     APP_DISPLAY_NAME,
@@ -106,12 +107,26 @@ class HeaderController(ControllerBase[HeaderHost]):
     def create_settings(self):
         if self.header is None:
             return
+        self._create_title_widgets()
+        self._create_opacity_control()
+        self._create_lock_button()
+        self._create_key_repeat_button()
+        self._create_auto_visibility_button()
+        self._create_dock_buttons()
+        self._create_theme_selector()
+        self._create_window_buttons()
+        self._create_layout_selector()
+        self.menu_button = self.create_hamburger_menu()
+        self.apply_header_layout()
+
+    def _create_title_widgets(self) -> None:
         self.title_label = self.host.make_shrinkable(Gtk.Label(label=APP_DISPLAY_NAME))
         self.title_label.set_name("header-title")
         self.empty_title_label = Gtk.Label(label="")
         self.empty_title_label.set_can_focus(False)
         self.header.set_custom_title(self.title_label)
 
+    def _create_opacity_control(self) -> None:
         self.opacity_adjustment = Gtk.Adjustment.new(
             float(self.host.theme.opacity), 0.0, 1.0, 0.05, 0.05, 0.0
         )
@@ -139,6 +154,7 @@ class HeaderController(ControllerBase[HeaderHost]):
         self.opacity_control.pack_start(self.opacity_icon, False, False, 0)
         self.opacity_control.pack_start(self.opacity_scale, True, True, 0)
 
+    def _create_lock_button(self) -> None:
         self.lock_button = Gtk.Button()
         self.lock_button.set_name("layout-lock-button")
         self.lock_button.set_relief(Gtk.ReliefStyle.NONE)
@@ -164,6 +180,7 @@ class HeaderController(ControllerBase[HeaderHost]):
         )
         self.update_lock_button_appearance()
 
+    def _create_key_repeat_button(self) -> None:
         self.key_repeat_button = Gtk.Button()
         self.key_repeat_button.set_name("key-repeat-button")
         self.key_repeat_button.set_relief(Gtk.ReliefStyle.NONE)
@@ -185,6 +202,7 @@ class HeaderController(ControllerBase[HeaderHost]):
         )
         self.update_key_repeat_button_appearance()
 
+    def _create_auto_visibility_button(self) -> None:
         self.auto_visibility_button = Gtk.Button()
         self.auto_visibility_button.set_name("auto-visibility-button")
         self.auto_visibility_button.set_relief(Gtk.ReliefStyle.NONE)
@@ -209,6 +227,7 @@ class HeaderController(ControllerBase[HeaderHost]):
         )
         self.update_auto_visibility_button_appearance()
 
+    def _create_dock_buttons(self) -> None:
         self.dock_bottom_button = self.create_dock_button(
             "dock-bottom-button",
             "Dock the keyboard to the bottom edge",
@@ -224,6 +243,7 @@ class HeaderController(ControllerBase[HeaderHost]):
         self.update_dock_button_appearance()
         self.sync_capability_controls()
 
+    def _create_theme_selector(self) -> None:
         self.theme_selector = Gtk.MenuButton()
         self._set_tooltip(self.theme_selector, "Theme")
         self.theme_selector.set_name("theme-selector")
@@ -238,6 +258,7 @@ class HeaderController(ControllerBase[HeaderHost]):
         self.populate_theme_menu()
         self.refresh_theme_selector()
 
+    def _create_window_buttons(self) -> None:
         self.close_button = Gtk.Button()
         self.close_button.set_name("close-keyboard-button")
         self.close_button.set_relief(Gtk.ReliefStyle.NONE)
@@ -262,6 +283,7 @@ class HeaderController(ControllerBase[HeaderHost]):
             "clicked", self.on_reload_layout_button_clicked
         )
 
+    def _create_layout_selector(self) -> None:
         self.layout_selector = Gtk.MenuButton()
         self._set_tooltip(
             self.layout_selector,
@@ -283,8 +305,6 @@ class HeaderController(ControllerBase[HeaderHost]):
             choices = self.host.layouts.keyboard_layout_choices
         self.set_layout_choices(choices, self.host.layouts.keyboard_layout)
 
-        self.menu_button = self.create_hamburger_menu()
-        self.apply_header_layout()
 
     def set_layout_choices(self, choices, active_layout):
         if self.layout_selector is None or self.layout_selector_menu is None:
@@ -739,33 +759,22 @@ class HeaderController(ControllerBase[HeaderHost]):
     def _restore_titlebar_header(self):
         self.header.show()
 
-    def apply_header_layout(self):
-        """Pack the header widgets according to the configured layout."""
-        if self.header is None:
-            return
-        for child in list(self.header.get_children()):
-            self.header.remove(child)
-        self.header_key_buttons = []
-        layout = self.host.appearance_ui.get_header(
-            self.host.appearance_ui.active_mode()
-        )
-        if not layout.get("enabled", True):
-            self._content_header = False
-            if (
-                not self.host.panel_mode.is_docked
-                and not self.host.lockscreen_mode
-            ):
-                self._collapse_floating_titlebar()
-            else:
-                parent = self.header.get_parent()
-                if parent is not None and parent is not self:
-                    parent.remove(self.header)
-                self.host.set_titlebar(None)
-            self._place_dock_resize_handle()
-            self.host.set_title(APP_DISPLAY_NAME)
-            return
-        self._restore_titlebar_header()
-        self.header.set_show_close_button(layout.get("show_close", True))
+    def _hide_disabled_header(self) -> None:
+        self._content_header = False
+        if (
+            not self.host.panel_mode.is_docked
+            and not self.host.lockscreen_mode
+        ):
+            self._collapse_floating_titlebar()
+        else:
+            parent = self.header.get_parent()
+            if parent is not None and parent is not self:
+                parent.remove(self.header)
+            self.host.set_titlebar(None)
+        self._place_dock_resize_handle()
+        self.host.set_title(APP_DISPLAY_NAME)
+
+    def _sync_header_title(self, layout: Any) -> None:
         title_item = self._find_title_item(layout)
         show_title = (
             bool(get_item_option(title_item, "show"))
@@ -782,48 +791,45 @@ class HeaderController(ControllerBase[HeaderHost]):
         if show_title and self.title_label is not None:
             self.header.set_custom_title(self.title_label)
         else:
-            # Keep the toplevel title stable for desktop window rules even
-            # while the visible header title is hidden.
             self.header.set_custom_title(self.empty_title_label)
             self.header.set_title("")
+
+    def _pack_header_items(self, layout: Any) -> list[tuple[Any, Any]]:
         packed_items = []
         for item in layout.get("left", []):
             widget = self.create_header_item(item)
             if widget is not None:
                 self.header.pack_start(widget)
                 packed_items.append((item, widget))
-        # Gtk.HeaderBar's pack_end() prepends each child, so pack the visual
-        # right-to-left order.
         for item in reversed(layout.get("right", [])):
             widget = self.create_header_item(item)
             if widget is not None:
                 self.header.pack_end(widget)
                 packed_items.append((item, widget))
+        return packed_items
+
+    def _bind_header_titlebar(self) -> None:
         if (
             not self._content_header
             and not self.host.panel_mode.is_docked
             and not self.host.lockscreen_mode
         ):
             self.host.set_titlebar(self.header)
+
+    def _compact_header_children(self) -> None:
         for child in self.header.get_children():
             self.host.make_shrinkable(child)
-        # make_shrinkable() lets labels expand so long text can ellipsize.  The
-        # label inside a menu button must not expand, otherwise the header bar
-        # hands the extra width to the button and it stretches across the bar.
         self._keep_header_button_label_compact(self.layout_selector)
         self._keep_header_button_label_compact(self.theme_selector)
         self._keep_header_button_label_compact(self.menu_button)
         for entry in self.header_key_buttons:
             self._keep_header_button_label_compact(entry["button"])
         if self.opacity_icon is not None:
-            # The opacity icon is a label, but it is a fixed-size glyph.  Keep
-            # it next to the slider instead of letting it absorb half the
-            # available header width.
             self.opacity_icon.set_hexpand(False)
-        # Options may set explicit size requests and visibility, so they must
-        # run after make_shrinkable(), which clears the size requests.  Show the
-        # widgets first: show_all() would make an option-hidden icon visible
-        # again.
+
+    def _finalize_header_layout(
+        self, packed_items: list[tuple[Any, Any]]
+    ) -> None:
         self.header.show_all()
         for item, widget in packed_items:
             self.apply_header_item_options(item, widget)
@@ -836,6 +842,28 @@ class HeaderController(ControllerBase[HeaderHost]):
         self._sync_menu_button_width()
         self.sync_capability_controls()
         self.host.set_title(APP_DISPLAY_NAME)
+
+    def apply_header_layout(self) -> None:
+        """Pack the header widgets according to the configured layout."""
+        if self.header is None:
+            return
+        for child in list(self.header.get_children()):
+            self.header.remove(child)
+        self.header_key_buttons = []
+        layout = self.host.appearance_ui.get_header(
+            self.host.appearance_ui.active_mode()
+        )
+        if not layout.get("enabled", True):
+            self._hide_disabled_header()
+            return
+        self._restore_titlebar_header()
+        self.header.set_show_close_button(layout.get("show_close", True))
+        self._sync_header_title(layout)
+        packed_items = self._pack_header_items(layout)
+        self._bind_header_titlebar()
+        self._compact_header_children()
+        self._finalize_header_layout(packed_items)
+
 
     def _place_dock_resize_handle(self):
         panel_mode = getattr(self.host, "panel_mode", None)
@@ -940,6 +968,11 @@ class HeaderController(ControllerBase[HeaderHost]):
         ):
             self.header.queue_resize()
         return False
+
+    @property
+    def uses_content_header(self) -> bool:
+        """Whether the header is packed into the window content area."""
+        return self._content_header
 
     def use_content_header(self, enabled):
         """Use the header as regular content instead of a window titlebar.

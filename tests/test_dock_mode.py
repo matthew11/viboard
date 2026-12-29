@@ -5,20 +5,19 @@ from helpers import FakeEvent, pump
 from viboard.gtk import Gdk
 from viboard.platform.panel import WINDOW_MODE_DOCK_BOTTOM, WINDOW_MODE_DOCK_TOP, WINDOW_MODE_FLOATING
 
-DOCK_CONFIG = """\
-[DEFAULT]
-bg_color = 0,0,0
-opacity = 0.90
-style_variant = onboard
-text_prediction_enabled = False
-gesture_enabled = False
-language = en
-auto_layout = False
-tray_icon_enabled = False
-window_mode = dock_bottom
-dock_height = 260
-dock_monitor = built_in
-"""
+DOCK_CONFIG = {
+    "bg_color": "0,0,0",
+    "opacity": "0.90",
+    "style_variant": "onboard",
+    "text_prediction_enabled": False,
+    "gesture_enabled": False,
+    "language": "en",
+    "auto_layout": False,
+    "tray_icon_enabled": False,
+    "window_mode": "dock_bottom",
+    "dock_height": 260,
+    "dock_monitor": "built_in",
+}
 
 
 from viboard.platform.panel import PanelBackend
@@ -99,24 +98,20 @@ def test_dock_settings_defaults_and_clamp(make_keyboard):
     assert keyboard.dock_monitor == "built_in"
     assert keyboard.dock_last_output == ""
 
-    too_small = make_keyboard("[DEFAULT]\ndock_height = -5\n")
+    too_small = make_keyboard({"dock_height": -5})
     assert too_small.dock_height == 120
 
-    too_large = make_keyboard("[DEFAULT]\ndock_height = 99999\n")
+    too_large = make_keyboard({"dock_height": 99999})
     assert too_large.dock_height == 1200
 
-    handle_small = make_keyboard(
-        "[DEFAULT]\ndock_resize_handle_height = -5\n"
-    )
+    handle_small = make_keyboard({"dock_resize_handle_height": -5})
     assert handle_small.dock_resize_handle_height == 6
 
-    handle_large = make_keyboard(
-        "[DEFAULT]\ndock_resize_handle_height = 99999\n"
-    )
+    handle_large = make_keyboard({"dock_resize_handle_height": 99999})
     assert handle_large.dock_resize_handle_height == 48
 
     invalid = make_keyboard(
-        "[DEFAULT]\nwindow_mode = sideways\ndock_monitor = random\n"
+        {"window_mode": "sideways", "dock_monitor": "random"}
     )
     assert invalid.window_mode == "floating"
     assert invalid.dock_monitor == "built_in"
@@ -165,7 +160,7 @@ def test_floating_window_does_not_attach(make_keyboard):
 
 def test_release_dock_closes_backend_and_resets_state(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
 
     assert keyboard.panel_mode.is_docked is True
     assert keyboard.panel_mode.release_dock() is True
@@ -174,14 +169,14 @@ def test_release_dock_closes_backend_and_resets_state(make_keyboard):
     assert keyboard.panel_mode.dock_edge is None
     assert keyboard.panel_mode.current_monitor is None
     assert keyboard.panel_mode.current_output_name is None
-    assert keyboard.panel_mode._initial_dock_geometry_pending is False
+    assert keyboard.panel_mode.initial_dock_geometry_pending is False
 
 
 def test_docked_window_attaches_to_the_requested_edge(make_keyboard):
     for mode, edge in (("dock_bottom", "bottom"), ("dock_top", "top")):
         backend = FakePanelBackend()
-        config = DOCK_CONFIG.replace("dock_bottom", mode)
-        keyboard = make_keyboard(config_text=config, panel_backend=backend)
+        config = {**DOCK_CONFIG, "window_mode": mode}
+        keyboard = make_keyboard(config=config, panel_backend=backend)
 
         assert keyboard.panel_mode.is_docked is True
         assert keyboard.panel_mode.dock_edge == edge
@@ -193,7 +188,7 @@ def test_docked_window_attaches_to_the_requested_edge(make_keyboard):
 def test_attach_failure_falls_back_to_floating(make_keyboard):
     backend = FakePanelBackend()
     backend.attach_result = False
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
 
     assert keyboard.panel_mode.is_docked is False
     assert keyboard.warning_banner.is_showing() is True
@@ -201,7 +196,7 @@ def test_attach_failure_falls_back_to_floating(make_keyboard):
 
 def test_apply_dock_height_updates_request_and_backend(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
 
     keyboard.dock_height = 310
     keyboard.panel_mode.apply_dock_height()
@@ -214,7 +209,7 @@ def test_dock_shrink_updates_grid_row_heights_before_resize(
     make_keyboard, monkeypatch
 ):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     grid_ui = keyboard.grid_ui
     grid_ui.apply_row_gaps(640)
     before = {
@@ -229,7 +224,7 @@ def test_dock_shrink_updates_grid_row_heights_before_resize(
     keyboard.panel_mode.apply_dock_height(300)
 
     # The grid is 60 px shorter than the window; the new grid height is 240.
-    assert grid_ui._row_gap_last_height == 240
+    assert grid_ui.row_gap_last_height == 240
     after = {
         key: button.get_row_height()
         for key, button in grid_ui.key_buttons.items()
@@ -244,18 +239,15 @@ def test_dock_shrink_updates_grid_row_heights_before_resize(
         grid_ui.grid, "get_allocated_height", lambda: 240
     )
     keyboard.panel_mode.apply_dock_height(700)
-    assert grid_ui._row_gap_last_height == 640
+    assert grid_ui.row_gap_last_height == 640
 
 
 def test_dock_shrink_prepares_suggestion_strip_for_target_height(
     make_keyboard, monkeypatch
 ):
     backend = FakePanelBackend()
-    config = DOCK_CONFIG.replace(
-        "text_prediction_enabled = False",
-        "text_prediction_enabled = True",
-    )
-    keyboard = make_keyboard(config_text=config, panel_backend=backend)
+    config = {**DOCK_CONFIG, "text_prediction_enabled": True}
+    keyboard = make_keyboard(config=config, panel_backend=backend)
     grid_ui = keyboard.grid_ui
     suggestions = keyboard.suggestions_ui
     grid_ui.apply_row_gaps(640)
@@ -274,7 +266,7 @@ def test_dock_shrink_prepares_suggestion_strip_for_target_height(
     # Fixed chrome = 700 - 640 - 40 = 20 px; available grid+strip = 280 px.
     width, _height = keyboard.get_size()
     scale = grid_ui.get_layout_scale_for_size(width, 300)
-    _spacing, margin, margin_bottom = suggestions._scale_metrics(scale)
+    _spacing, margin, margin_bottom = suggestions.scale_metrics(scale)
     bar_height = suggestions.compute_suggestion_bar_height(
         280,
         len(keyboard.layouts.get_active_key_rows()),
@@ -287,15 +279,15 @@ def test_dock_shrink_prepares_suggestion_strip_for_target_height(
     keyboard.panel_mode.apply_dock_height(300)
 
     # The old strip allocation must not be treated as permanently fixed.
-    assert grid_ui._row_gap_last_height == expected_grid
-    assert suggestions.suggestion_height_spacer._target_height == bar_height
+    assert grid_ui.row_gap_last_height == expected_grid
+    assert suggestions.suggestion_height_spacer.target_height == bar_height
     assert suggestions.suggestion_bar.get_margin_top() == margin
     assert suggestions.suggestion_bar.get_margin_bottom() == margin_bottom
 
 
 def test_apply_dock_height_forces_gdk_window_resize(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     resized = []
 
     class FakeGdkWindow:
@@ -318,7 +310,7 @@ def test_apply_dock_height_forces_gdk_window_resize(make_keyboard):
 def test_apply_dock_height_leaves_geometry_to_managing_backend(make_keyboard):
     backend = FakePanelBackend()
     backend.manages_window_geometry = True
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     resized = []
 
     class FakeGdkWindow:
@@ -341,7 +333,7 @@ def test_apply_dock_height_leaves_geometry_to_managing_backend(make_keyboard):
 
 def test_apply_dock_monitor_policy_moves_the_panel(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     sentinel = object()
     backend.resolved_monitor = sentinel
     backend.monitor_value = "DP-1"
@@ -356,7 +348,7 @@ def test_apply_dock_monitor_policy_moves_the_panel(make_keyboard):
 
 def test_active_output_change_is_ignored_for_same_monitor(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     backend.resolved_monitor = object()
     backend.monitor_value = "DP-1"
     keyboard.dock_monitor = "active"
@@ -374,13 +366,13 @@ def test_active_output_change_is_ignored_for_same_monitor(make_keyboard):
 
 def test_docked_header_and_handle_initial_packing(make_keyboard):
     bottom = make_keyboard(
-        config_text=DOCK_CONFIG, panel_backend=FakePanelBackend()
+        config=DOCK_CONFIG, panel_backend=FakePanelBackend()
     )
     content = bottom.get_child()
     handle = bottom.dock_resize_handle
     header = bottom.header_ui.header
     assert bottom.panel_mode.is_docked is True
-    assert bottom.header_ui._content_header is True
+    assert bottom.header_ui.uses_content_header is True
     assert header.get_parent() is content
     assert header.get_visible() is True
     assert content.get_children()[0] is handle
@@ -390,7 +382,7 @@ def test_docked_header_and_handle_initial_packing(make_keyboard):
     assert handle.edge == "bottom"
 
     top = make_keyboard(
-        config_text=DOCK_CONFIG.replace("dock_bottom", "dock_top"),
+        config={**DOCK_CONFIG, "window_mode": "dock_top"},
         panel_backend=FakePanelBackend(),
     )
     top_content = top.get_child()
@@ -401,8 +393,10 @@ def test_docked_header_and_handle_initial_packing(make_keyboard):
     assert top_handle.edge == "top"
 
     disabled = make_keyboard(
-        config_text=DOCK_CONFIG
-        + 'appearance = {"docked":{"header":{"enabled":false}}}\n',
+        config={
+            **DOCK_CONFIG,
+            "appearance": {"docked": {"header": {"enabled": False}}},
+        },
         panel_backend=FakePanelBackend(),
     )
     assert disabled.panel_mode.is_docked is True
@@ -414,7 +408,7 @@ def test_docked_header_toggle_keeps_resize_handle_at_inner_edge(
     make_keyboard,
 ):
     bottom = make_keyboard(
-        config_text=DOCK_CONFIG, panel_backend=FakePanelBackend()
+        config=DOCK_CONFIG, panel_backend=FakePanelBackend()
     )
     content = bottom.get_child()
     handle = bottom.dock_resize_handle
@@ -425,20 +419,20 @@ def test_docked_header_toggle_keeps_resize_handle_at_inner_edge(
     header_ui.set_header_enabled("docked_portrait", False)
     pump()
     assert header.get_parent() is None
-    assert header_ui._content_header is False
+    assert header_ui.uses_content_header is False
     assert bottom.get_titlebar() is None
     assert content.get_children()[0] is handle
 
     header_ui.set_header_enabled("docked_portrait", True)
     pump()
     assert header.get_parent() is content
-    assert header_ui._content_header is True
+    assert header_ui.uses_content_header is True
     assert content.get_children()[0] is handle
     assert content.get_children()[1] is header
 
-    top_config = DOCK_CONFIG.replace("dock_bottom", "dock_top")
+    top_config = {**DOCK_CONFIG, "window_mode": "dock_top"}
     top = make_keyboard(
-        config_text=top_config, panel_backend=FakePanelBackend()
+        config=top_config, panel_backend=FakePanelBackend()
     )
     top_content = top.get_child()
     top_handle = top.dock_resize_handle
@@ -455,15 +449,24 @@ def test_docked_header_toggle_keeps_resize_handle_at_inner_edge(
 
 def test_docked_opacity_icon_respects_show_icon_option(make_keyboard):
     backend = FakePanelBackend()
-    config = DOCK_CONFIG + (
-        'appearance = {"docked":{"header":{"right":['
-        '{"id":"opacity","options":{"show_icon":false}},"menu"]}}}\n'
-    )
-    keyboard = make_keyboard(config_text=config, panel_backend=backend)
+    config = {
+        **DOCK_CONFIG,
+        "appearance": {
+            "docked": {
+                "header": {
+                    "right": [
+                        {"id": "opacity", "options": {"show_icon": False}},
+                        "menu",
+                    ]
+                }
+            }
+        },
+    }
+    keyboard = make_keyboard(config=config, panel_backend=backend)
     pump()
 
     header_ui = keyboard.header_ui
-    assert header_ui._content_header is True
+    assert header_ui.uses_content_header is True
     assert header_ui.opacity_icon.get_visible() is False
 
     keyboard.show_all()
@@ -473,7 +476,7 @@ def test_docked_opacity_icon_respects_show_icon_option(make_keyboard):
 
 def test_docked_settings_dialog_is_independent_top_level(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     keyboard.settings_ui.open_settings_dialog()
     pump()
 
@@ -490,7 +493,7 @@ def test_floating_window_has_no_resize_handle(keyboard):
 
 def test_dock_resize_handle_requests_button_motion_events(make_keyboard):
     keyboard = make_keyboard(
-        config_text=DOCK_CONFIG, panel_backend=FakePanelBackend()
+        config=DOCK_CONFIG, panel_backend=FakePanelBackend()
     )
     events = keyboard.dock_resize_handle.get_events()
     assert events & Gdk.EventMask.BUTTON_MOTION_MASK
@@ -500,7 +503,7 @@ def test_dock_resize_handle_drag_previews_and_commits_on_release(
     make_keyboard, monkeypatch
 ):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     keyboard.panel_mode.get_dock_height_limit = lambda: 1200
     saves = []
     original_save = keyboard.settings_io.save_settings
@@ -514,18 +517,18 @@ def test_dock_resize_handle_drag_previews_and_commits_on_release(
 
     # Dragging up increases a bottom-docked panel.  The preview must start at
     # the current panel height before any pointer offset arrives.
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
     assert keyboard.dock_resize_preview.get_visible() is True
     assert keyboard.dock_resize_preview.get_text() == "260 px"
 
-    handle.on_drag_update(handle._drag_gesture, 0, -30)
+    handle.on_drag_update(handle.drag_gesture, 0, -30)
     assert keyboard.dock_height == 260
     assert backend.height is None
     assert keyboard.get_size_request() == (-1, 260)
     assert keyboard.dock_resize_preview.get_text() == "290 px"
     assert saves == []
 
-    handle.on_drag_end(handle._drag_gesture, 0, -30)
+    handle.on_drag_end(handle.drag_gesture, 0, -30)
     # The surface resize is deferred until after the release handler returns.
     assert keyboard.dock_height == 260
     assert keyboard.dock_resize_preview.get_visible() is False
@@ -536,19 +539,19 @@ def test_dock_resize_handle_drag_previews_and_commits_on_release(
     assert saves == [290]
 
     # The next drag starts from the newly applied height; dragging down shrinks.
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
     assert keyboard.dock_resize_preview.get_text() == "290 px"
-    handle.on_drag_update(handle._drag_gesture, 0, 40)
+    handle.on_drag_update(handle.drag_gesture, 0, 40)
     assert keyboard.dock_resize_preview.get_text() == "250 px"
-    handle.on_drag_end(handle._drag_gesture, 0, 40)
+    handle.on_drag_end(handle.drag_gesture, 0, 40)
     pump()
     assert keyboard.dock_height == 250
     assert backend.height == 250
     assert keyboard.get_size_request() == (-1, 250)
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, -20)
-    handle.on_drag_end(handle._drag_gesture, 0, -20)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, -20)
+    handle.on_drag_end(handle.drag_gesture, 0, -20)
     pump()
     assert keyboard.dock_height == 270
     assert backend.height == 270
@@ -556,24 +559,24 @@ def test_dock_resize_handle_drag_previews_and_commits_on_release(
     # Rounding to the step and clamping to the configured limits.
     keyboard.dock_height = 260
     keyboard.panel_mode.get_dock_height_limit = lambda: 500
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, -43)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, -43)
     assert keyboard.dock_height == 260
     assert keyboard.dock_resize_preview.get_text() == "300 px"
 
-    handle.on_drag_update(handle._drag_gesture, 0, 1000)
+    handle.on_drag_update(handle.drag_gesture, 0, 1000)
     assert keyboard.dock_resize_preview.get_text() == "120 px"
 
-    handle.on_drag_update(handle._drag_gesture, 0, -10003)
+    handle.on_drag_update(handle.drag_gesture, 0, -10003)
     assert keyboard.dock_resize_preview.get_text() == "500 px"
-    handle.on_drag_end(handle._drag_gesture, 0, -10003)
+    handle.on_drag_end(handle.drag_gesture, 0, -10003)
     pump()
     assert keyboard.dock_height == 500
     assert backend.height == 500
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, 10000)
-    handle.on_drag_end(handle._drag_gesture, 0, 10000)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, 10000)
+    handle.on_drag_end(handle.drag_gesture, 0, 10000)
     pump()
     assert keyboard.dock_height == 120
     assert backend.height == 120
@@ -581,16 +584,16 @@ def test_dock_resize_handle_drag_previews_and_commits_on_release(
 
 def test_dock_resize_handle_follows_top_dock_direction(make_keyboard):
     backend = FakePanelBackend()
-    config = DOCK_CONFIG.replace("dock_bottom", "dock_top")
-    keyboard = make_keyboard(config_text=config, panel_backend=backend)
+    config = {**DOCK_CONFIG, "window_mode": "dock_top"}
+    keyboard = make_keyboard(config=config, panel_backend=backend)
     keyboard.panel_mode.get_dock_height_limit = lambda: 1200
     handle = keyboard.dock_resize_handle
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, 50)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, 50)
     assert keyboard.dock_height == 260
     assert keyboard.dock_resize_preview.get_text() == "310 px"
-    handle.on_drag_end(handle._drag_gesture, 0, 50)
+    handle.on_drag_end(handle.drag_gesture, 0, 50)
     pump()
     assert keyboard.dock_height == 310
     assert backend.height == 310
@@ -598,44 +601,44 @@ def test_dock_resize_handle_follows_top_dock_direction(make_keyboard):
 
 def test_dock_resize_guide_follows_projected_edge(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     assert keyboard.panel_mode.get_resize_guide_margin(260) == -3
     assert keyboard.panel_mode.get_resize_guide_margin(300) == 37
     assert keyboard.panel_mode.get_resize_guide_margin(200) == -63
     handle = keyboard.dock_resize_handle
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
     assert backend.guide_created == 1
     assert backend.guide_edge == "bottom"
     # The strip straddles the current panel edge (height 6, margin -3).
     assert backend.guide_shows[-1] == ("guide", -3, None)
 
-    handle.on_drag_update(handle._drag_gesture, 0, -30)
+    handle.on_drag_update(handle.drag_gesture, 0, -30)
     assert backend.guide_shows[-1][1] == 27
 
-    handle.on_drag_end(handle._drag_gesture, 0, -30)
+    handle.on_drag_end(handle.drag_gesture, 0, -30)
     assert backend.guide_hidden == 1
     pump()
 
     top_backend = FakePanelBackend()
     top = make_keyboard(
-        config_text=DOCK_CONFIG.replace("dock_bottom", "dock_top"),
+        config={**DOCK_CONFIG, "window_mode": "dock_top"},
         panel_backend=top_backend,
     )
     top_handle = top.dock_resize_handle
-    top_handle.on_drag_begin(top_handle._drag_gesture, 0, 3)
+    top_handle.on_drag_begin(top_handle.drag_gesture, 0, 3)
     assert top_backend.guide_edge == "top"
     assert top_backend.guide_shows[-1][1] == -3
 
-    top_handle.on_drag_update(top_handle._drag_gesture, 0, 50)
+    top_handle.on_drag_update(top_handle.drag_gesture, 0, 50)
     assert top_backend.guide_shows[-1][1] == 47
 
-    top_handle.on_drag_end(top_handle._drag_gesture, 0, 50)
+    top_handle.on_drag_end(top_handle.drag_gesture, 0, 50)
     assert top_backend.guide_hidden == 1
     pump()
-    top_handle.on_drag_begin(top_handle._drag_gesture, 0, 3)
-    top_handle.on_drag_update(top_handle._drag_gesture, 0, -30)
-    top_handle.on_drag_cancel(top_handle._drag_gesture)
+    top_handle.on_drag_begin(top_handle.drag_gesture, 0, 3)
+    top_handle.on_drag_update(top_handle.drag_gesture, 0, -30)
+    top_handle.on_drag_cancel(top_handle.drag_gesture)
     assert top_backend.guide_hidden == 2
     assert top.dock_height == 310
     assert top_backend.height == 310
@@ -645,48 +648,48 @@ def test_dock_resize_interrupted_stale_and_pending_commit_cases(
     make_keyboard, monkeypatch
 ):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     keyboard.panel_mode.get_dock_height_limit = lambda: 1200
     handle = keyboard.dock_resize_handle
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, -30)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, -30)
     assert keyboard.dock_resize_preview.get_visible() is True
     handle.on_host_hidden()
-    assert handle._dragging is False
+    assert handle.is_dragging is False
     assert keyboard.dock_resize_preview.get_visible() is False
     assert backend.guide_hidden == 1
     assert keyboard.dock_height == 260
     pump()
     assert keyboard.dock_height == 260
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
     assert keyboard.dock_resize_preview.get_text() == "260 px"
-    handle.on_drag_update(handle._drag_gesture, 0, -30)
-    handle.on_drag_end(handle._drag_gesture, 0, -30)
+    handle.on_drag_update(handle.drag_gesture, 0, -30)
+    handle.on_drag_end(handle.drag_gesture, 0, -30)
     pump()
     assert keyboard.dock_height == 290
 
     # The start height comes from the panel state, not a stale allocation.
     monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 300)
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
     assert keyboard.dock_resize_preview.get_text() == "290 px"
-    handle.on_drag_update(handle._drag_gesture, 0, -20)
+    handle.on_drag_update(handle.drag_gesture, 0, -20)
     assert keyboard.dock_resize_preview.get_text() == "310 px"
-    handle.on_drag_end(handle._drag_gesture, 0, -20)
+    handle.on_drag_end(handle.drag_gesture, 0, -20)
     pump()
     assert keyboard.dock_height == 310
 
     # Beginning a new drag flushes the previous deferred commit.
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, -30)
-    handle.on_drag_end(handle._drag_gesture, 0, -30)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, -30)
+    handle.on_drag_end(handle.drag_gesture, 0, -30)
     assert keyboard.dock_height == 310
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
     assert keyboard.dock_height == 340
     assert backend.height == 340
     assert keyboard.dock_resize_preview.get_text() == "340 px"
-    handle.on_drag_cancel(handle._drag_gesture)
+    handle.on_drag_cancel(handle.drag_gesture)
 
 
 class FakeGesture:
@@ -699,22 +702,22 @@ class FakeGesture:
 
 def test_dock_resize_double_click_resets_height(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     handle = keyboard.dock_resize_handle
     gesture = FakeGesture(
-        FakeEvent(y=3, event_type=Gdk.EventType._2BUTTON_PRESS)
+        FakeEvent(y=3, event_type=getattr(Gdk.EventType, "2BUTTON_PRESS"))
     )
 
     handle.on_drag_begin(gesture, 0, 3)
-    assert handle._dragging is False
+    assert handle.is_dragging is False
     assert keyboard.dock_height == 320
     assert backend.height == 320
 
 
 def test_dock_resize_handle_height_is_configurable_and_live(make_keyboard):
     backend = FakePanelBackend()
-    config = DOCK_CONFIG + "dock_resize_handle_height = 24\n"
-    keyboard = make_keyboard(config_text=config, panel_backend=backend)
+    config = {**DOCK_CONFIG, "dock_resize_handle_height": 24}
+    keyboard = make_keyboard(config=config, panel_backend=backend)
     handle = keyboard.dock_resize_handle
 
     assert keyboard.dock_resize_handle_height == 24
@@ -746,7 +749,7 @@ def test_dock_resize_handle_height_is_configurable_and_live(make_keyboard):
 
 def test_docked_settings_height_applies_and_syncs_spin(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     keyboard.panel_mode.get_dock_height_limit = lambda: 1200
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -754,10 +757,10 @@ def test_docked_settings_height_applies_and_syncs_spin(make_keyboard):
     spin = keyboard.settings_ui.settings_dock_height
     assert spin.get_sensitive() is True
 
-    handle.on_drag_begin(handle._drag_gesture, 0, 3)
-    handle.on_drag_update(handle._drag_gesture, 0, -30)
+    handle.on_drag_begin(handle.drag_gesture, 0, 3)
+    handle.on_drag_update(handle.drag_gesture, 0, -30)
     assert spin.get_value() == 260
-    handle.on_drag_end(handle._drag_gesture, 0, -30)
+    handle.on_drag_end(handle.drag_gesture, 0, -30)
     pump()
     assert spin.get_value() == 290
 
@@ -858,10 +861,11 @@ class FakeApplication:
         self.rebuilds += 1
 
 
-def test_header_dock_buttons_toggle_modes(make_keyboard, monkeypatch):
-    keyboard = make_keyboard(panel_backend=FakePanelBackend())
+def test_header_dock_buttons_toggle_modes(make_keyboard):
     application = FakeApplication()
-    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    keyboard = make_keyboard(
+        panel_backend=FakePanelBackend(), application=application
+    )
     header_ui = keyboard.header_ui
 
     def is_checked(button):
@@ -907,11 +911,12 @@ def test_header_dock_buttons_toggle_modes(make_keyboard, monkeypatch):
     assert is_checked(header_ui.dock_bottom_button)
 
 
-def test_mode_change_requests_window_rebuild(make_keyboard, monkeypatch):
+def test_mode_change_requests_window_rebuild(make_keyboard):
     backend = FakePanelBackend()
-    keyboard = make_keyboard(panel_backend=backend)
     application = FakeApplication()
-    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    keyboard = make_keyboard(
+        panel_backend=backend, application=application
+    )
 
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -937,7 +942,7 @@ def test_backend_managed_geometry_is_resizable_and_applied_after_map(
         manages_window_geometry = True
 
     backend = GeometryBackend()
-    keyboard = make_keyboard(config_text=DOCK_CONFIG, panel_backend=backend)
+    keyboard = make_keyboard(config=DOCK_CONFIG, panel_backend=backend)
     calls = []
     monkeypatch.setattr(
         keyboard.panel_mode,
@@ -950,7 +955,7 @@ def test_backend_managed_geometry_is_resizable_and_applied_after_map(
 
     assert keyboard.panel_mode.manages_window_geometry is True
     assert keyboard.get_resizable() is True
-    assert keyboard.panel_mode._initial_dock_geometry_pending is True
+    assert keyboard.panel_mode.initial_dock_geometry_pending is True
 
     keyboard.panel_mode.on_map_keep_above(keyboard, None)
     pump()
@@ -958,15 +963,16 @@ def test_backend_managed_geometry_is_resizable_and_applied_after_map(
     assert calls == [(260, False)]
 
 def test_header_dock_buttons_are_disabled_without_available_panel_backend(
-    make_keyboard, monkeypatch
+    make_keyboard,
 ):
     class UnavailableBackend(FakePanelBackend):
         available = False
         reason = "no panel backend"
 
-    keyboard = make_keyboard(panel_backend=UnavailableBackend())
     application = FakeApplication()
-    monkeypatch.setattr(keyboard, "get_application", lambda: application)
+    keyboard = make_keyboard(
+        panel_backend=UnavailableBackend(), application=application
+    )
     header_ui = keyboard.header_ui
 
     for button, mode in (

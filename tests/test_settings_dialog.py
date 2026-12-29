@@ -1781,6 +1781,24 @@ def test_preview_is_discarded_on_settings_close_and_keyboard_hide(keyboard):
     assert keyboard.appearance_preview_original_mode is None
 
 
+def test_destroy_cancels_pending_preview_cleanup(make_keyboard, monkeypatch):
+    keyboard = make_keyboard()
+    keyboard.appearance_ui.preview_profile("lockscreen_portrait")
+    pump()
+    calls = []
+    monkeypatch.setattr(
+        keyboard.appearance_ui,
+        "end_preview",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or True,
+    )
+
+    keyboard.hide()
+    keyboard.destroy()
+    pump()
+
+    assert calls == []
+
+
 def test_settings_lockscreen_header_and_close_controls_are_locked(
     keyboard,
 ):

@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 
 from viboard.app import ViboardApplication
+from viboard.app_lifecycle import ApplicationLifecycle
+from viboard.platform.desktop import DesktopCapabilities
 
 
 class FakeWindow:
@@ -34,59 +36,66 @@ class FakeWindow:
         self.events.append("present")
 
 
-def make_app():
-    app = ViboardApplication.__new__(ViboardApplication)
-    app._screen_locked = False
-    app._screen_keyboard_visible = False
-    app.auto_show = SimpleNamespace(
-        cancel=lambda: app.events.append("cancel"),
+def make_lifecycle(desktop=None, auto_show=None):
+    if desktop is None:
+        desktop = SimpleNamespace(
+            capabilities=DesktopCapabilities(focus_reporting=False),
+            set_keyboard_visible=lambda visible: None,
+        )
+    if auto_show is None:
+        auto_show = SimpleNamespace(
+            cancel=lambda: None,
+            set_window_visible=lambda visible: None,
+        )
+    return ApplicationLifecycle(
+        desktop=desktop,
+        window_factory=lambda **kwargs: None,
+        auto_show=auto_show,
     )
-    app.events = []
-    return app
 
 
 def test_control_actions_show_hide_and_toggle_window():
-    app = make_app()
+    lifecycle = make_lifecycle()
     window = FakeWindow(visible=True)
-    app.window = window
+    lifecycle.window = window
 
     def fake_show(force=False):
         window.visible = True
         window.events.append(("show", force))
 
-    app.get_or_create_normal_window = lambda: window
-    app.show_normal_window = fake_show
+    lifecycle.get_or_create_normal_window = lambda: window
+    lifecycle.show_normal_window = fake_show
 
-    assert app._control_visible() is True
-    assert app._control_hide() is True
+    assert lifecycle.control_visible() is True
+    assert lifecycle.control_hide() is True
     assert window.get_visible() is False
     assert ("tracking", False) in window.events
     assert "menu" in window.events
 
-    assert app._control_toggle() is True
+    assert lifecycle.control_toggle() is True
     assert window.get_visible() is True
-    assert app._control_show() is True
+    assert lifecycle.control_show() is True
     assert "present" in window.events
 
     window.visible = False
-    assert app._control_toggle() is True
+    assert lifecycle.control_toggle() is True
     assert window.get_visible() is True
     assert ("show", True) in window.events
 
 
 def test_control_open_settings_and_quit(monkeypatch):
-    app = make_app()
+    lifecycle = make_lifecycle()
     window = FakeWindow(visible=False)
-    app.window = window
-    assert app._control_open_settings() is True
+    lifecycle.window = window
+    assert lifecycle.control_open_settings() is True
     assert "settings" in window.events
 
     idle = []
     monkeypatch.setattr(
-        "viboard.app.GLib.idle_add",
+        "viboard.app_lifecycle.GLib.idle_add",
         lambda callback: idle.append(callback) or 1,
     )
-    assert app._control_quit() is True
+    assert lifecycle.control_quit() is True
     assert len(idle) == 1
     quit_calls = []
     window.tray.on_tray_quit = lambda widget: quit_calls.append(widget)
@@ -94,35 +103,86 @@ def test_control_open_settings_and_quit(monkeypatch):
     assert quit_calls == [None]
 
 
+def test_application_control_methods_delegate_to_lifecycle():
+    calls = []
+
+    class FakeLifecycle:
+        def control_visible(self):
+            calls.append("visible")
+            return True
+
+        def control_show(self):
+            calls.append("show")
+            return True
+
+        def control_hide(self):
+            calls.append("hide")
+            return True
+
+        def control_toggle(self):
+            calls.append("toggle")
+            return True
+
+        def control_open_settings(self):
+            calls.append("settings")
+            return True
+
+        def control_quit(self):
+            calls.append("quit")
+            return True
+
+    app = ViboardApplication(
+        desktop=SimpleNamespace(),
+        lifecycle=FakeLifecycle(),
+    )
+
+    assert app._control_visible() is True
+    assert app._control_show() is True
+    assert app._control_hide() is True
+    assert app._control_toggle() is True
+    assert app._control_open_settings() is True
+    assert app._control_quit() is True
+    assert calls == [
+        "visible",
+        "show",
+        "hide",
+        "toggle",
+        "settings",
+        "quit",
+    ]
+
+
 def test_screen_keyboard_visible_hides_and_suppresses_viboard():
-    app = make_app()
+    events = []
+    lifecycle = make_lifecycle(
+        auto_show=SimpleNamespace(cancel=lambda: events.append("cancel"))
+    )
     window = FakeWindow(visible=True)
-    app.window = window
+    lifecycle.window = window
     refreshed = []
-    app.show_normal_window = lambda force=False: refreshed.append(force)
-    app.refresh_auto_show = lambda: refreshed.append("refresh")
-    app.desktop = SimpleNamespace(
+    lifecycle.show_normal_window = lambda force=False: refreshed.append(force)
+    lifecycle.refresh_auto_show = lambda: refreshed.append("refresh")
+    lifecycle.desktop = SimpleNamespace(
         capabilities=SimpleNamespace(focus_reporting=True),
-        set_keyboard_visible=lambda visible: app.events.append(
+        set_keyboard_visible=lambda visible: events.append(
             ("backend_visible", visible)
         ),
     )
 
-    app._on_screen_keyboard_changed(True)
+    lifecycle.on_screen_keyboard_changed(True)
 
-    assert app._screen_keyboard_visible is True
+    assert lifecycle._screen_keyboard_visible is True
     assert window.get_visible() is False
-    assert app._focus_following_enabled() is False
-    assert "cancel" in app.events
+    assert lifecycle.focus_following_enabled() is False
+    assert "cancel" in events
 
-    app._on_screen_keyboard_changed(False)
-    assert app._screen_keyboard_visible is False
-    assert app._focus_following_enabled() is True
+    lifecycle.on_screen_keyboard_changed(False)
+    assert lifecycle._screen_keyboard_visible is False
+    assert lifecycle.focus_following_enabled() is True
     assert refreshed == ["refresh"]
 
 
 def test_capabilities_change_swaps_panel_backend():
-    from viboard.platform.desktop import DesktopCapabilities
     from viboard.platform.panel import PanelBackend
 
     class OldBackend(PanelBackend):
@@ -132,6 +192,8 @@ def test_capabilities_change_swaps_panel_backend():
     class NewBackend(PanelBackend):
         def resolve_monitor(self, policy, last_output=None):
             return None, None
+
+    events = []
 
     class CapabilityWindow(FakeWindow):
         def __init__(self):
@@ -144,8 +206,7 @@ def test_capabilities_change_swaps_panel_backend():
                 sync_capability_controls=lambda: events.append("settings"),
             )
 
-    app = make_app()
-    events = []
+    lifecycle = make_lifecycle(auto_show=SimpleNamespace(cancel=lambda: None))
     old_backend = OldBackend()
     panel_mode = SimpleNamespace(
         panel_backend=old_backend,
@@ -155,8 +216,8 @@ def test_capabilities_change_swaps_panel_backend():
     )
     window = CapabilityWindow()
     window.panel_mode = panel_mode
-    app.window = window
-    app.desktop = SimpleNamespace(
+    lifecycle.window = window
+    lifecycle.desktop = SimpleNamespace(
         capabilities=DesktopCapabilities(
             focus_reporting=True, shell_indicator=True
         ),
@@ -168,11 +229,11 @@ def test_capabilities_change_swaps_panel_backend():
             ("visible", visible)
         ),
     )
-    app.refresh_auto_show = lambda: events.append("refresh")
+    lifecycle.refresh_auto_show = lambda: events.append("refresh")
 
-    app._on_capabilities_changed()
+    lifecycle.on_capabilities_changed()
 
-    assert isinstance(app.panel_backend, NewBackend)
+    assert isinstance(lifecycle.panel_backend, NewBackend)
     assert isinstance(panel_mode.panel_backend, NewBackend)
     assert "release" in events
     assert "setup" in events
@@ -180,15 +241,15 @@ def test_capabilities_change_swaps_panel_backend():
 
 
 def test_sync_shell_indicator_forwards_window_setting():
-    app = make_app()
+    lifecycle = make_lifecycle()
     window = FakeWindow()
     window.gnome_indicator_enabled = False
     calls = []
-    app.desktop = SimpleNamespace(
+    lifecycle.desktop = SimpleNamespace(
         capabilities=SimpleNamespace(shell_indicator=True),
-        set_shell_indicator_visible=lambda visible: calls.append(visible)
+        set_shell_indicator_visible=lambda visible: calls.append(visible),
     )
 
-    app._sync_shell_indicator(window)
+    lifecycle.sync_shell_indicator(window)
 
     assert calls == [False]

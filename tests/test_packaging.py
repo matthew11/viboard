@@ -1,6 +1,9 @@
 """Packaging checks for files that must ship with the installed package."""
 
+import re
 from pathlib import Path
+
+from viboard.constants import VERSION
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -24,6 +27,35 @@ def test_subpackages_are_installed():
         assert f"install_subdir(\n  'viboard/{subdir}'" in meson
     for subdir in ("platform", "dictionary", "ui"):
         assert any((REPO_ROOT / "viboard" / subdir).glob("*.py"))
+    settings_pages = REPO_ROOT / "viboard" / "ui" / "settings_pages"
+    assert (settings_pages / "__init__.py").is_file()
+    assert any(settings_pages.glob("*.py"))
+
+
+def test_version_numbers_stay_in_sync():
+    meson = (REPO_ROOT / "meson.build").read_text(encoding="utf-8")
+    meson_version = re.search(
+        r"project\('viboard',\s*version:\s*'([^']+)'\)", meson
+    )
+    assert meson_version is not None
+    assert meson_version.group(1) == VERSION
+
+    changelog = (REPO_ROOT / "debian" / "changelog").read_text(
+        encoding="utf-8"
+    )
+    assert changelog.splitlines()[0].startswith(
+        f"viboard ({VERSION}-"
+    )
+
+    pkgbuild = (REPO_ROOT / "AUR" / "PKGBUILD").read_text(encoding="utf-8")
+    assert f"pkgver={VERSION}" in pkgbuild
+
+    metainfo = (
+        REPO_ROOT / "io.github.matthew11.viboard.metainfo.xml"
+    ).read_text(encoding="utf-8")
+    release_version = re.search(r'<release version="([^"]+)"', metainfo)
+    assert release_version is not None
+    assert release_version.group(1) == VERSION
 
 
 def test_theme_resources_are_installed():

@@ -221,8 +221,7 @@ def test_layer_shell_backend_delegates_to_output_provider():
         def stop_active_tracking(self):
             return "stopped"
 
-    backend = LayerShellPanelBackend.__new__(LayerShellPanelBackend)
-    backend._output_provider = Provider()
+    backend = LayerShellPanelBackend(output_provider=Provider(), load=False)
     tracked = []
 
     assert backend.resolve_monitor("active", "HDMI-A-1") == (

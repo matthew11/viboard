@@ -94,6 +94,13 @@ class SettingsIOController(ControllerBase[SettingsHost]):
             languages = {}
 
         self.host.theme_warning = None
+        self._apply_window_settings(settings)
+        self._apply_appearance_settings(settings)
+        self._apply_keyboard_settings(settings)
+        self._apply_language_settings(languages)
+        self.read_window_local_settings()
+
+    def _apply_window_settings(self, settings: Mapping[str, Any]) -> None:
         self.host.start_minimized = self._read_bool(
             settings, "start_minimized", False
         )
@@ -153,6 +160,8 @@ class SettingsIOController(ControllerBase[SettingsHost]):
         self.host.dock_last_output = self._read_str(
             settings, "dock_last_output", ""
         ).strip()
+
+    def _apply_appearance_settings(self, settings: Mapping[str, Any]) -> None:
         appearance_raw = settings.get("appearance", {})
         if isinstance(appearance_raw, str):
             try:
@@ -177,6 +186,8 @@ class SettingsIOController(ControllerBase[SettingsHost]):
                 if message and message not in seen:
                     seen.append(message)
             self.host.theme_warning = "\n".join(seen)
+
+    def _apply_keyboard_settings(self, settings: Mapping[str, Any]) -> None:
         hold_priority = self._read_str(
             settings, "hold_priority", HOLD_PRIORITY_ALTERNATIVES
         ).strip().lower()
@@ -228,12 +239,13 @@ class SettingsIOController(ControllerBase[SettingsHost]):
         self.host.auto_visibility_enabled = self._read_bool(
             settings, "auto_visibility_enabled", True
         )
+
+    def _apply_language_settings(self, languages: Mapping[str, Any]) -> None:
         self.host.layout_preferences = self._read_layout_preferences(languages)
         self.host.layout_states = self._read_layout_states(languages)
         self.host.dictionary_settings = self._read_dictionary_settings(
             languages
         )
-        self.read_window_local_settings()
 
     def _read_dictionary_settings(
         self, languages: Mapping[str, Any]
@@ -304,6 +316,39 @@ class SettingsIOController(ControllerBase[SettingsHost]):
                 preferences[language] = layout_preferences
         return preferences
 
+    def _read_layout_row_states(self, raw_rows: Any) -> dict[str, Any]:
+        rows: dict[str, Any] = {}
+        if not isinstance(raw_rows, dict):
+            return rows
+        for row_id, raw_row in raw_rows.items():
+            if (
+                not isinstance(row_id, str)
+                or not row_id
+                or not isinstance(raw_row, dict)
+            ):
+                continue
+            row_state = {
+                key: value
+                for key, value in raw_row.items()
+                if key != "hidden"
+            }
+            if raw_row.get("hidden") is True:
+                row_state["hidden"] = True
+            if row_state:
+                rows[row_id] = row_state
+        return rows
+
+    def _read_layout_state(self, raw_state: Mapping[str, Any]) -> dict[str, Any]:
+        state = {
+            key: value
+            for key, value in raw_state.items()
+            if key != "rows"
+        }
+        rows = self._read_layout_row_states(raw_state.get("rows"))
+        if rows:
+            state["rows"] = rows
+        return state
+
     def _read_layout_states(
         self, languages: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -318,7 +363,6 @@ class SettingsIOController(ControllerBase[SettingsHost]):
             raw_states = entry.get("layout_states")
             if not isinstance(raw_states, dict):
                 continue
-
             language_states = {}
             for layout_id, raw_state in raw_states.items():
                 if (
@@ -327,37 +371,9 @@ class SettingsIOController(ControllerBase[SettingsHost]):
                     or not isinstance(raw_state, dict)
                 ):
                     continue
-
-                state = {
-                    key: value
-                    for key, value in raw_state.items()
-                    if key != "rows"
-                }
-                raw_rows = raw_state.get("rows")
-                rows = {}
-                if isinstance(raw_rows, dict):
-                    for row_id, raw_row in raw_rows.items():
-                        if (
-                            not isinstance(row_id, str)
-                            or not row_id
-                            or not isinstance(raw_row, dict)
-                        ):
-                            continue
-                        row_state = {
-                            key: value
-                            for key, value in raw_row.items()
-                            if key != "hidden"
-                        }
-                        hidden = raw_row.get("hidden")
-                        if hidden is True:
-                            row_state["hidden"] = True
-                        if row_state:
-                            rows[row_id] = row_state
-                if rows:
-                    state["rows"] = rows
+                state = self._read_layout_state(raw_state)
                 if state:
                     language_states[layout_id] = state
-
             if language_states:
                 states[language] = language_states
         return states
@@ -490,9 +506,9 @@ class SettingsIOController(ControllerBase[SettingsHost]):
             ),
         }
 
-    def _build_languages_data(self) -> dict[str, Any]:
-        languages: dict[str, Any] = {}
-
+    def _build_layout_preferences_data(
+        self, languages: dict[str, Any]
+    ) -> None:
         for language, preferences in self.host.layout_preferences.items():
             if not isinstance(language, str) or not language:
                 continue
@@ -508,6 +524,36 @@ class SettingsIOController(ControllerBase[SettingsHost]):
                     "layout_preferences"
                 ] = clean
 
+    def _clean_saved_state(self, state: Mapping[str, Any]) -> dict[str, Any]:
+        clean_state = {
+            key: value
+            for key, value in state.items()
+            if key != "rows"
+        }
+        raw_rows = state.get("rows")
+        rows: dict[str, Any] = {}
+        if isinstance(raw_rows, dict):
+            for row_id, row_state in raw_rows.items():
+                if (
+                    not isinstance(row_id, str)
+                    or not row_id
+                    or not isinstance(row_state, dict)
+                ):
+                    continue
+                clean_row = {
+                    key: value
+                    for key, value in row_state.items()
+                    if key != "hidden"
+                }
+                if row_state.get("hidden") is True:
+                    clean_row["hidden"] = True
+                if clean_row:
+                    rows[row_id] = clean_row
+        if rows:
+            clean_state["rows"] = rows
+        return clean_state
+
+    def _build_layout_states_data(self, languages: dict[str, Any]) -> None:
         for language, states in self.host.layout_states.items():
             if (
                 not isinstance(language, str)
@@ -523,32 +569,7 @@ class SettingsIOController(ControllerBase[SettingsHost]):
                     or not isinstance(state, dict)
                 ):
                     continue
-                clean_state = {
-                    key: value
-                    for key, value in state.items()
-                    if key != "rows"
-                }
-                raw_rows = state.get("rows")
-                rows = {}
-                if isinstance(raw_rows, dict):
-                    for row_id, row_state in raw_rows.items():
-                        if (
-                            not isinstance(row_id, str)
-                            or not row_id
-                            or not isinstance(row_state, dict)
-                        ):
-                            continue
-                        clean_row = {
-                            key: value
-                            for key, value in row_state.items()
-                            if key != "hidden"
-                        }
-                        if row_state.get("hidden") is True:
-                            clean_row["hidden"] = True
-                        if clean_row:
-                            rows[row_id] = clean_row
-                if rows:
-                    clean_state["rows"] = rows
+                clean_state = self._clean_saved_state(state)
                 if clean_state:
                     clean_states[layout_id] = clean_state
             if clean_states:
@@ -556,17 +577,26 @@ class SettingsIOController(ControllerBase[SettingsHost]):
                     "layout_states"
                 ] = clean_states
 
+    def _build_dictionary_settings_data(
+        self, languages: dict[str, Any]
+    ) -> None:
         dictionary_settings = getattr(
             self.host, "dictionary_settings", {}
         )
-        if isinstance(dictionary_settings, dict):
-            for language, config in dictionary_settings.items():
-                if not isinstance(language, str) or not language:
-                    continue
-                languages.setdefault(language, {})["dictionary"] = (
-                    normalize_dictionary_config(config)
-                )
+        if not isinstance(dictionary_settings, dict):
+            return
+        for language, config in dictionary_settings.items():
+            if not isinstance(language, str) or not language:
+                continue
+            languages.setdefault(language, {})["dictionary"] = (
+                normalize_dictionary_config(config)
+            )
 
+    def _build_languages_data(self) -> dict[str, Any]:
+        languages: dict[str, Any] = {}
+        self._build_layout_preferences_data(languages)
+        self._build_layout_states_data(languages)
+        self._build_dictionary_settings_data(languages)
         return languages
 
     def save_settings(self) -> None:

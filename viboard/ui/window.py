@@ -120,6 +120,23 @@ class VirtualKeyboard(Gtk.Window):
         settings_ui: Any = None,
     ) -> None:
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
+        self._initialize_role(
+            application, role, desktop_backend, on_lockscreen_close
+        )
+        self._create_controllers(dictionaries, panel_backend, settings_ui)
+        self._configure_window()
+        self._load_settings(keyboard_settings)
+        self._resolve_initial_state()
+        self._create_header_and_backend(backend)
+        content = self._create_content()
+        self._create_warning_banners(content)
+        self._create_suggestion_area(content)
+        self._create_grid_area(content)
+        self._finalize_layout()
+
+    def _initialize_role(
+        self, application, role, desktop_backend, on_lockscreen_close
+    ) -> None:
         # ViboardApplication is a Gio.Application (not Gtk.Application) to
         # avoid GtkApplication's blocking portal probe during startup. Keep
         # the reference for the controller callbacks instead of attaching a
@@ -143,6 +160,9 @@ class VirtualKeyboard(Gtk.Window):
         self.CONFIG_FILE = os.path.join(self.CONFIG_DIR, "settings.json")
         self.THEMES_FILE = os.path.join(self.CONFIG_DIR, "themes.json")
 
+    def _create_controllers(
+        self, dictionaries, panel_backend, settings_ui
+    ) -> None:
         # The dictionary cache is application-wide so window rebuilds and the
         # lock-screen window share the loaded word lists. Standalone windows
         # (tests, direct use without an application) own their service.
@@ -173,6 +193,7 @@ class VirtualKeyboard(Gtk.Window):
         self.input = KeyboardInputController(self)
         self.backdrop_ui = BackdropController(self)
 
+    def _configure_window(self) -> None:
         self.set_border_width(0)
         self.set_resizable(True)
         self.set_keep_above(True)
@@ -205,11 +226,14 @@ class VirtualKeyboard(Gtk.Window):
         self.config_pos_y = 0
         self.position_saved = False
         self._position_save_id = None
+        self._preview_cleanup_id = None
+        self._window_destroyed = False
         self.appearance_profile_override = None
         self.appearance_preview_original_mode = None
         self._suppress_hide_preview_cleanup = False
         self.set_position(Gtk.WindowPosition.NONE)
 
+    def _load_settings(self, keyboard_settings) -> None:
         self.keyboard_settings = keyboard_settings or KeyboardSettings()
         self.config = self.keyboard_settings.config
 
@@ -255,6 +279,8 @@ class VirtualKeyboard(Gtk.Window):
                     "Using default values.",
                     exc,
                 )
+
+    def _resolve_initial_state(self) -> None:
         self.layouts.current_orientation = self.layouts.get_screen_orientation()
         self.appearance_ui.sync_live_from_store()
         self.layouts.keyboard_layout = self.layouts.resolve_layout_for_orientation(
@@ -272,6 +298,7 @@ class VirtualKeyboard(Gtk.Window):
         if self.width != 0:
             self.set_default_size(self.width, self.height)
 
+    def _create_header_and_backend(self, backend) -> None:
         if self.header_ui.header is not None and not self.lockscreen_mode:
             self.set_titlebar(self.header_ui.header)
         self.set_name("viboard-main")
@@ -293,6 +320,8 @@ class VirtualKeyboard(Gtk.Window):
                     f"Could not initialize uinput backend ({exc})"
                 )
 
+    def _create_content(self):
+        """Create the content box and its fixed chrome."""
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(content)
         if self.lockscreen_mode:
@@ -307,7 +336,9 @@ class VirtualKeyboard(Gtk.Window):
         self.dock_resize_handle = DockResizeHandle(
             self, self.dock_resize_handle_height
         )
+        return content
 
+    def _create_warning_banners(self, content) -> None:
         self.focus_warning_banner = WarningBanner()
         content.pack_start(self.focus_warning_banner, False, False, 0)
         self.warning_banner = WarningBanner()
@@ -325,6 +356,7 @@ class VirtualKeyboard(Gtk.Window):
         if self.should_show_sandbox_window_rule_warning():
             GLib.idle_add(self.show_sandbox_window_rule_warning)
 
+    def _create_suggestion_area(self, content) -> None:
         self.suggestions_ui.suggestion_revealer = Gtk.Revealer()
         self.suggestions_ui.suggestion_revealer.set_transition_type(
             Gtk.RevealerTransitionType.SLIDE_DOWN
@@ -350,6 +382,7 @@ class VirtualKeyboard(Gtk.Window):
         )
         self.suggestions_ui.create_suggestion_buttons()
 
+    def _create_grid_area(self, content) -> None:
         grid_overlay = Gtk.Overlay()
         self.grid_ui.grid_overlay = grid_overlay
         content.pack_start(
@@ -392,6 +425,7 @@ class VirtualKeyboard(Gtk.Window):
         if self.suggestions_ui.text_prediction_enabled:
             self.suggestions_ui.schedule_suggestion_bar_scale_update()
 
+    def _finalize_layout(self) -> None:
         self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(
             self.layouts.keyboard_layout
         )
@@ -420,85 +454,6 @@ class VirtualKeyboard(Gtk.Window):
 
         if self.auto_layout and not self.lockscreen_mode:
             GLib.idle_add(self.language_detector._detect_and_apply_language)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     def get_application(self):
         return self._viboard_application
@@ -647,20 +602,28 @@ class VirtualKeyboard(Gtk.Window):
         self.tray.update_tray_menu()
         return True
 
-
     def on_window_hide(self, widget):
         if (
             self.lockscreen_mode
             or self.exiting
+            or self._window_destroyed
             or self._suppress_hide_preview_cleanup
         ):
             return
         if not self.appearance_ui.preview_active():
             return
-        GLib.idle_add(self._discard_preview_after_hide)
+        if self._preview_cleanup_id is None:
+            self._preview_cleanup_id = GLib.idle_add(
+                self._discard_preview_after_hide
+            )
 
     def _discard_preview_after_hide(self):
-        if not self.exiting and self.appearance_ui.preview_active():
+        self._preview_cleanup_id = None
+        if (
+            not self._window_destroyed
+            and not self.exiting
+            and self.appearance_ui.preview_active()
+        ):
             self.appearance_ui.end_preview(
                 restore_mode=True,
                 show=False,
@@ -688,56 +651,6 @@ class VirtualKeyboard(Gtk.Window):
                 self.make_shrinkable(child)
         return widget
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def set_gnome_indicator_enabled(self, enabled, sync_controls=True):
         if self.lockscreen_mode:
             return
@@ -763,29 +676,6 @@ class VirtualKeyboard(Gtk.Window):
         self.start_minimized = enabled
         self.tray.sync_tray_items()
         self.settings_io.save_settings()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     def set_lockscreen_height(self, height, sync_controls=True):
         height = self.settings_io.clamp_lockscreen_height(height)
@@ -826,22 +716,10 @@ class VirtualKeyboard(Gtk.Window):
             self.language, self.layouts.current_orientation
         )
         if target != self.layouts.keyboard_layout:
-            self.layouts._apply_layout(target)
+            self.layouts.apply_layout(target)
         for key_event in self.grid_ui.modifier_buttons:
             self.input._update_modifier_button(key_event)
         self.appearance_ui.apply_active_profile(sync_controls=False)
-
-
-
-
-
-
-
-
-
-
-
-
 
     def show_theme_warning(self):
         message = self.theme_warning
@@ -913,34 +791,11 @@ class VirtualKeyboard(Gtk.Window):
         self.suggestions_ui.schedule_suggestion_bar_scale_update()
         self.grid_ui.schedule_fit_labels()
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def on_destroy(self, widget):
+        self._window_destroyed = True
+        if self._preview_cleanup_id is not None:
+            GLib.source_remove(self._preview_cleanup_id)
+            self._preview_cleanup_id = None
         if self._position_save_id is not None:
             GLib.source_remove(self._position_save_id)
             self._position_save_id = None

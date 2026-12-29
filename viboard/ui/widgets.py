@@ -57,6 +57,30 @@ class ShrinkableLabel(Gtk.Label):
         self._fit_font = None
         self._base_font = None
 
+    @property
+    def fit_font(self):
+        """The fitted Pango font description, or None before fitting."""
+        return self._fit_font
+
+    @property
+    def fit_scale(self) -> float:
+        """The scale factor applied by the latest text fit."""
+        return self._fit_scale
+
+    @property
+    def min_fit_scale(self) -> float:
+        """The lower bound applied to the fitted scale factor."""
+        return self._min_fit_scale
+
+    @property
+    def key_label_role(self):
+        """The semantic role of this label inside a key overlay."""
+        return getattr(self, "_key_label_role", None)
+
+    @key_label_role.setter
+    def key_label_role(self, role) -> None:
+        self._key_label_role = role
+
     def reset_font_override(self):
         self.override_font(None)
         self._fit_scale = 1.0
@@ -203,6 +227,11 @@ class SuggestionHeightSpacer(Gtk.DrawingArea):
             return
         self._target_height = height
         self.queue_resize()
+
+    @property
+    def target_height(self) -> int:
+        """The requested natural strip height."""
+        return self._target_height
 
     def do_get_preferred_width(self):
         return 0, 0

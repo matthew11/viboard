@@ -26,7 +26,7 @@ def install_hideable_row(keyboard, row_index=0, row_id="number_row"):
         "hideable": True,
     }
     config["row_settings"] = tuple(settings)
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.hidden_row_ids = set()
     return config
 
@@ -193,7 +193,7 @@ def test_settings_dialog_shows_disabled_hint_without_hideable_rows(keyboard):
     keyboard.layouts.set_keyboard_layout("qq-full")
     config = dict(keyboard.layouts.get_layout_config())
     config["row_settings"] = ()
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.settings_ui.open_settings_dialog()
     pump()
 

@@ -51,7 +51,7 @@ def release_header_key(keyboard, widget, key):
 def select_cell(keyboard, popup, index):
     pump()
     cell = popup.cells[index]
-    rect = popup._get_cell_rect(cell)
+    rect = popup.get_cell_rect(cell)
     assert rect is not None
     center = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
     return popup.update_selection(center)

@@ -62,12 +62,12 @@ def test_long_press_opens_alternatives_with_gesture_typing(keyboard, monkeypatch
 
     widget = press(keyboard, "O")
     assert backend.events == []
-    assert keyboard.input._press_state == "pending"
+    assert keyboard.input.press_state == "pending"
 
     assert keyboard.input.show_alternatives_for_press("O") is False
     pump()
 
-    assert keyboard.input._press_state == "alternatives"
+    assert keyboard.input.press_state == "alternatives"
     popup = keyboard.input.alternatives_popup
     assert popup is not None
     assert popup.chars[:3] == ("ó", "ö", "ő")
@@ -117,19 +117,19 @@ def test_gesture_capture_keeps_raw_samples_with_timestamps(keyboard):
     install_gesture_controller(keyboard)
 
     widget = press(keyboard, "A", x=5, y=5)
-    assert len(keyboard.input._press_pending_samples) == 1
+    assert len(keyboard.input.press_pending_samples) == 1
 
     keyboard.input.on_key_button_motion_event(
         widget, FakeEvent(x=10, y=5), "A"
     )
-    assert keyboard.input._press_state == "pending"
-    assert len(keyboard.input._press_pending_samples) == 2
+    assert keyboard.input.press_state == "pending"
+    assert len(keyboard.input.press_pending_samples) == 2
 
     keyboard.input.on_key_button_motion_event(
         widget, FakeEvent(x=90, y=5), "A"
     )
     controller = keyboard.input.gesture_controller
-    assert keyboard.input._press_state == "swipe"
+    assert keyboard.input.press_state == "swipe"
     samples = controller.active_gesture["samples"]
     assert len(samples) == 3
     assert samples[0].t == 0.0
@@ -146,7 +146,7 @@ def test_layout_snapshot_contains_all_keys_and_uses_layout_labels(
     keyboard.layouts.set_keyboard_layout("qq-compact")
     controller = install_gesture_controller(keyboard)
 
-    layout = controller._ensure_layout_snapshot()
+    layout = controller.ensure_layout_snapshot()
     assert layout.revision == 1
     assert {key.key_event for key in layout.keys} == set(
         keyboard.grid_ui.key_buttons
@@ -159,10 +159,10 @@ def test_layout_snapshot_contains_all_keys_and_uses_layout_labels(
     )
 
     controller.refresh_layout_cache()
-    assert controller._layout_dirty is True
-    assert controller._layout_snapshot is layout
+    assert controller.layout_dirty is True
+    assert controller.layout_snapshot is layout
 
-    rebuilt = controller._ensure_layout_snapshot()
+    rebuilt = controller.ensure_layout_snapshot()
     assert rebuilt.revision == 2
     assert rebuilt is not layout
 
@@ -172,7 +172,7 @@ def test_layout_snapshot_contains_all_keys_and_uses_layout_labels(
         lambda: {"0": "ö", ";": "é", "A": "a", "/": "-"},
     )
     controller.refresh_layout_cache()
-    layout = controller._ensure_layout_snapshot()
+    layout = controller.ensure_layout_snapshot()
     chars = {key.key_event: key.gesture_char for key in layout.keys}
 
     assert chars["0"] == "ö"

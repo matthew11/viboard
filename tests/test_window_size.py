@@ -98,7 +98,7 @@ def suggestion_height_for_split(keyboard, monkeypatch, grid_height, strip_height
     keyboard.suggestions_ui._last_suggestion_scale = None
     keyboard.suggestions_ui.suggestion_bar_height = 0
     keyboard.suggestions_ui.update_suggestion_bar_scale()
-    return keyboard.suggestions_ui.suggestion_height_spacer._target_height
+    return keyboard.suggestions_ui.suggestion_height_spacer.target_height
 
 
 def test_suggestion_height_depends_only_on_the_shared_space(

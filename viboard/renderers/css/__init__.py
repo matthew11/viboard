@@ -2,6 +2,7 @@
 import logging
 from pathlib import Path
 from string import Template
+from typing import Any
 
 from ...gtk import GLib, Gtk
 from ...styles.colors import rgba
@@ -12,21 +13,21 @@ _TEMPLATE_DIR = Path(__file__).resolve().parent
 _STYLE_DIR = _TEMPLATE_DIR.parent.parent / "styles"
 
 
-def _read_template(path):
+def _read_template(path: Any) -> Any:
     return path.read_text(encoding="utf-8")
 
 
 class CssRenderer:
     """Own the CSS provider and turn style tokens into GTK CSS."""
 
-    def __init__(self, host):
+    def __init__(self, host: Any) -> None:
         self.host = host
         self.css_provider = Gtk.CssProvider()
         self.css_screen = None
         self._css_provider_registered = False
-        self._templates = {}
+        self._templates: dict[str, Template] = {}
 
-    def template(self, name, style_template=False):
+    def template(self, name: Any, style_template: Any = False) -> Any:
         path = (
             _STYLE_DIR / name
             if style_template
@@ -37,14 +38,14 @@ class CssRenderer:
             self._templates[key] = Template(_read_template(path))
         return self._templates[key]
 
-    def remove(self):
+    def remove(self) -> None:
         if self._css_provider_registered and self.css_screen is not None:
             Gtk.StyleContext.remove_provider_for_screen(
                 self.css_screen, self.css_provider
             )
         self._css_provider_registered = False
 
-    def _context_tokens(self, opacity):
+    def _context_tokens(self, opacity: Any) -> Any:
         tokens = {
             "gnome_specific": self.host.desktop.theme_css_fixups(),
             "suggestion_font_size": getattr(
@@ -60,7 +61,7 @@ class CssRenderer:
         }
         return tokens
 
-    def build_css(self, style, tokens, context):
+    def build_css(self, style: Any, tokens: Any, context: Any) -> Any:
         values = dict(tokens)
         values.update(self._context_tokens(context["opacity"]))
         parts = [
@@ -85,7 +86,7 @@ class CssRenderer:
             parts.append(self.template("solid-csd.css").substitute(values))
         return "\n".join(parts)
 
-    def render(self, style, params, opacity, tokens=None):
+    def render(self, style: Any, params: Any, opacity: Any, tokens: Any = None) -> bool:
         if tokens is None:
             tokens = style.resolve_tokens(params, opacity)
         header_height = 0

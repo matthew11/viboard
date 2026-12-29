@@ -13,6 +13,7 @@ import logging
 import os
 import re
 from dataclasses import replace
+from typing import Any
 
 from ..constants import APP_DISPLAY_NAME, APP_ID, BASE_APP_ID
 from ..gtk import Gio, GLib
@@ -61,7 +62,7 @@ _INTERNAL_CONNECTOR_PREFIXES = ("edp", "lvds", "dsi")
 # -- KWin window rules ----------------------------------------------------
 
 
-def get_kwin_rule_name():
+def get_kwin_rule_name() -> Any:
     """Rule section name, overridable for development builds."""
     rule_name = os.environ.get("VIBOARD_RULE_NAME")
     if rule_name:
@@ -69,7 +70,7 @@ def get_kwin_rule_name():
     return "viboard-dev" if APP_ID != BASE_APP_ID else "viboard"
 
 
-def get_kwin_rule_description():
+def get_kwin_rule_description() -> Any:
     description = os.environ.get("VIBOARD_RULE_DESCRIPTION")
     if description:
         return description
@@ -78,7 +79,7 @@ def get_kwin_rule_description():
     return "viboard always on top, no focus"
 
 
-def get_kwin_rule_values():
+def get_kwin_rule_values() -> Any:
     return {
         "Description": get_kwin_rule_description(),
         "Enabled": "true",
@@ -105,7 +106,7 @@ def get_kwin_rule_values():
     }
 
 
-def get_kwin_rules_config_file():
+def get_kwin_rules_config_file() -> Any:
     """Return the kwinrulesrc path, mirroring the installer's scope=auto logic."""
     prefix = os.environ.get("VIBOARD_PREFIX", "/usr/local")
     home = os.path.expanduser("~")
@@ -144,7 +145,7 @@ def _read_kwin_rules(config_file):
     return config
 
 
-def kwin_rule_installed(config_file=None):
+def kwin_rule_installed(config_file: Any = None) -> Any:
     """Return True when our rule section exists and matches our app id."""
     config_file = config_file or get_kwin_rules_config_file()
     if not os.path.isfile(config_file):
@@ -158,7 +159,7 @@ def kwin_rule_installed(config_file=None):
     return config.get(rule_name, "wmclass", fallback=None) == APP_ID
 
 
-def write_kwin_rule(config_file=None):
+def write_kwin_rule(config_file: Any = None) -> bool:
     """Create or refresh the KWin rule."""
     config_file = config_file or get_kwin_rules_config_file()
     config = _read_kwin_rules(config_file)
@@ -207,7 +208,7 @@ def write_kwin_rule(config_file=None):
     return True
 
 
-def build_kwin_rule_export():
+def build_kwin_rule_export() -> Any:
     """Return a single KWin ``.kwinrule`` document for manual import.
 
     The KWin rules KCM export/import format is KConfig without a ``[General]``
@@ -216,7 +217,7 @@ def build_kwin_rule_export():
     config = configparser.ConfigParser(
         interpolation=None, allow_no_value=True, strict=False
     )
-    config.optionxform = str
+    config.optionxform = str  # type: ignore[method-assign,assignment]
     rule_name = get_kwin_rule_name()
     config.add_section(rule_name)
     for key, value in get_kwin_rule_values().items():
@@ -226,7 +227,7 @@ def build_kwin_rule_export():
     return output.getvalue()
 
 
-def export_kwin_rule(path):
+def export_kwin_rule(path: Any) -> bool:
     """Write an importable ``.kwinrule`` file to ``path``."""
     content = build_kwin_rule_export()
     try:
@@ -240,10 +241,11 @@ def export_kwin_rule(path):
     return True
 
 
-def reload_kwin_rules():
+def reload_kwin_rules(connection: Any = None) -> None:
     """Ask KWin to reload its rules over D-Bus."""
     try:
-        connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        if connection is None:
+            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     except GLib.Error:
         return
 
@@ -272,17 +274,17 @@ def _kwin_reconfigure_done(connection, result, user_data):
         pass
 
 
-def install_kwin_rule(force=False):
+def install_kwin_rule(force: Any = False, connection: Any = None) -> bool:
     """Ensure the KWin rule is present."""
     if not force and kwin_rule_installed():
         return False
     if not write_kwin_rule():
         return False
-    reload_kwin_rules()
+    reload_kwin_rules(connection)
     return True
 
 
-def read_kde_options():
+def read_kde_options() -> Any:
     """Return (options, model) from KDE's kxkbrc, if present."""
     path = os.path.expanduser("~/.config/kxkbrc")
     parser = configparser.ConfigParser()
@@ -322,12 +324,13 @@ class KdeOutputMap:
         r"^Geometry:\s*(-?\d+),(-?\d+),(\d+)x(\d+)$", re.MULTILINE
     )
 
-    def __init__(self):
-        self._outputs = {}
-        self._connection = None
+    def __init__(self, connection: Any = None, display_getter: Any = None) -> None:
+        self._outputs: dict[str, Any] = {}
+        self._connection: Any  =  connection
+        self._display_getter = display_getter or get_display
         self._loaded = False
 
-    def invalidate(self):
+    def invalidate(self) -> None:
         self._loaded = False
 
     def _get_connection(self):
@@ -354,7 +357,7 @@ class KdeOutputMap:
             return None
 
     @classmethod
-    def parse_support_information(cls, text):
+    def parse_support_information(cls, text: Any) -> Any:
         if not text:
             return {}
         blocks = cls._SCREEN_HEADER_RE.split(text)
@@ -378,7 +381,7 @@ class KdeOutputMap:
             outputs[name] = (x, y, width, height, enabled)
         return outputs
 
-    def refresh(self):
+    def refresh(self) -> bool:
         text = self._fetch_support_information()
         if text is None:
             return False
@@ -389,11 +392,11 @@ class KdeOutputMap:
         self._loaded = True
         return True
 
-    def ensure_loaded(self):
+    def ensure_loaded(self) -> None:
         if not self._loaded:
             self.refresh()
 
-    def connector_for_monitor(self, monitor):
+    def connector_for_monitor(self, monitor: Any) -> Any:
         if monitor is None:
             return None
         self.ensure_loaded()
@@ -405,30 +408,30 @@ class KdeOutputMap:
                 return name
         return None
 
-    def monitor_for_connector(self, name):
+    def monitor_for_connector(self, name: Any) -> Any:
         if not name:
             return None
         self.ensure_loaded()
         entry = self._outputs.get(name)
         if entry is None or not entry[4]:
             return None
-        return find_monitor_for_rect(get_display(), entry[:4])
+        return find_monitor_for_rect(self._display_getter(), entry[:4])
 
-    def internal_connector(self):
+    def internal_connector(self) -> Any:
         self.ensure_loaded()
         for name, entry in self._outputs.items():
             if entry[4] and _is_internal_connector(name):
                 return name
         return None
 
-    def first_connector(self):
+    def first_connector(self) -> Any:
         self.ensure_loaded()
         for name, entry in self._outputs.items():
             if entry[4]:
                 return name
         return None
 
-    def query_active_output(self):
+    def query_active_output(self) -> Any:
         try:
             connection = self._get_connection()
             result = connection.call_sync(
@@ -446,8 +449,8 @@ class KdeOutputMap:
         except (GLib.Error, AttributeError, TypeError, IndexError, ValueError):
             return None
 
-    def resolve(self, policy, last_output=None):
-        display = get_display()
+    def resolve(self, policy: Any, last_output: Any = None) -> Any:
+        display = self._display_getter()
         self.ensure_loaded()
         candidates = []
         if policy == DOCK_MONITOR_BUILT_IN:
@@ -479,9 +482,9 @@ class KdeOutputMap:
 class ActiveOutputTracker:
     """Poll KWin's active output without a subprocess."""
 
-    def __init__(self, callback):
+    def __init__(self, callback: Any, connection: Any = None) -> None:
         self._callback = callback
-        self._connection = None
+        self._connection = connection
         self._source_id = None
         self._pending = False
         self._running = False
@@ -492,14 +495,14 @@ class ActiveOutputTracker:
             self._connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         return self._connection
 
-    def start(self):
+    def start(self) -> None:
         if self._source_id is not None:
             return
         self._running = True
         self._source_id = GLib.timeout_add(1000, self._tick)
         self._tick()
 
-    def stop(self):
+    def stop(self) -> None:
         self._running = False
         if self._source_id is not None:
             GLib.source_remove(self._source_id)
@@ -552,30 +555,34 @@ class ActiveOutputTracker:
 class KdePanelOutputProvider:
     """KWin-backed output resolution and active-output tracking for panels."""
 
-    def __init__(self):
-        self.output_map = KdeOutputMap()
-        self.active_tracker = ActiveOutputTracker(self._on_active_output)
+    def __init__(
+        self, output_map: Any = None, active_tracker: Any = None
+    ) -> None:
+        self.output_map = output_map or KdeOutputMap()
+        self.active_tracker = (
+            active_tracker or ActiveOutputTracker(self._on_active_output)
+        )
         self._active_callback = None
 
-    def resolve(self, policy, last_output=None):
+    def resolve(self, policy: Any, last_output: Any = None) -> Any:
         return self.output_map.resolve(policy, last_output)
 
-    def refresh(self):
+    def refresh(self) -> Any:
         self.output_map.invalidate()
         return self.output_map.refresh()
 
-    def query_active_output(self):
+    def query_active_output(self) -> Any:
         return self.output_map.query_active_output()
 
-    def monitor_for_connector(self, name):
+    def monitor_for_connector(self, name: Any) -> Any:
         return self.output_map.monitor_for_connector(name)
 
-    def start_active_tracking(self, callback):
+    def start_active_tracking(self, callback: Any) -> bool:
         self._active_callback = callback
         self.active_tracker.start()
         return True
 
-    def stop_active_tracking(self):
+    def stop_active_tracking(self) -> bool:
         self.active_tracker.stop()
         self._active_callback = None
         return True
@@ -592,14 +599,14 @@ class KdeLayerShellPanelBackend(LayerShellPanelBackend):
 
     name = "kde-layer-shell"
 
-    def __init__(self):
+    def __init__(self) -> None:
         provider = KdePanelOutputProvider()
         super().__init__(output_provider=provider)
         self.output_map = provider.output_map
         self.active_tracker = provider.active_tracker
 
     @property
-    def available(self):
+    def available(self) -> Any:  # type: ignore[override]
         return self._available and is_wayland_session()
 
 
@@ -620,9 +627,22 @@ class KdeDesktopBackend(DesktopBackend):
         backdrop_blur=True,
     )
 
-    def __init__(self, display_server=None):
+    def __init__(
+        self,
+        display_server: Any = None,
+        *,
+        connection: Any = None,
+        connection_factory: Any = None,
+        lockscreen_overlay_detector: Any = None,
+        input_panel_detector: Any = None,
+        panel_backend_factory: Any = None,
+    ) -> None:
         super().__init__(display_server=display_server)
-        self._connection = None
+        self._connection = connection
+        self._connection_factory = connection_factory
+        self._lockscreen_overlay_detector = lockscreen_overlay_detector
+        self._input_panel_detector = input_panel_detector
+        self._panel_backend_factory = panel_backend_factory
         self._screensaver_signal_id = None
         self._kwin_signal_id = None
         self._layout_signal_id = None
@@ -646,9 +666,23 @@ class KdeDesktopBackend(DesktopBackend):
                 keyboard_visibility_sync=False,
             )
 
-    def start(self, callbacks: DesktopCallbacks):
+    def _get_connection(self):
+        if self._connection is None:
+            if self._connection_factory is not None:
+                self._connection = self._connection_factory()
+            else:
+                self._connection = Gio.bus_get_sync(
+                    Gio.BusType.SESSION, None
+                )
+        return self._connection
+
+    def start(self, callbacks: DesktopCallbacks) -> None:
         super().start(callbacks)
-        self._lockscreen_overlay = PlasmaLockscreenOverlay.detect()
+        overlay_detector = (
+            self._lockscreen_overlay_detector
+            or PlasmaLockscreenOverlay.detect
+        )
+        self._lockscreen_overlay = overlay_detector()
         if (
             self._lockscreen_overlay is None
             and self.capabilities.lockscreen_overlay
@@ -658,10 +692,13 @@ class KdeDesktopBackend(DesktopBackend):
                 lockscreen_overlay=False,
                 lockscreen_features=frozenset(),
             )
-        self._input_panel = PlasmaInputPanel.detect()
+        panel_detector = (
+            self._input_panel_detector or PlasmaInputPanel.detect
+        )
+        self._input_panel = panel_detector()
 
         try:
-            connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            connection = self._get_connection()
         except GLib.Error:
             return
         self._connection = connection
@@ -733,7 +770,7 @@ class KdeDesktopBackend(DesktopBackend):
             and self._dbus_name_has_owner(connection, KDE_LAYOUT_BUS_NAME)
         )
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self.clear_keyboard_state_sync()
         if self._input_panel is not None:
             self._input_panel.destroy()
@@ -754,7 +791,7 @@ class KdeDesktopBackend(DesktopBackend):
         self._layout_signals_active = False
         super().shutdown()
 
-    def supports_layout_signals(self):
+    def supports_layout_signals(self) -> Any:
         return self._layout_signals_active
 
     def _notify_focus(self, active):
@@ -837,11 +874,11 @@ class KdeDesktopBackend(DesktopBackend):
             return bool(value.unpack())
         return bool(value)
 
-    def refresh_focus_state(self, callback):
+    def refresh_focus_state(self, callback: Any) -> None:
         if self._connection is None:
             return
 
-        def deliver(active):
+        def deliver(active: Any) -> None:
             if self._ignoring_focus():
                 return
             callback(active)
@@ -899,7 +936,7 @@ class KdeDesktopBackend(DesktopBackend):
         except GLib.Error:
             return False
 
-    def clear_keyboard_state_sync(self):
+    def clear_keyboard_state_sync(self) -> None:
         """Tell KWin that the on-screen keyboard is no longer active.
 
         Both ``active`` and ``enabled`` are cleared. Messages are only sent
@@ -922,7 +959,7 @@ class KdeDesktopBackend(DesktopBackend):
             return
         self._osk_state_cleared = True
 
-    def set_osk_property(self, name, value, ignore=True):
+    def set_osk_property(self, name: Any, value: Any, ignore: Any = True) -> None:
         connection = self._connection
         if connection is None:
             return
@@ -955,10 +992,10 @@ class KdeDesktopBackend(DesktopBackend):
         except GLib.Error:
             pass
 
-    def deactivate_keyboard(self, ignore=True):
+    def deactivate_keyboard(self, ignore: Any = True) -> None:
         self.set_osk_property("active", False, ignore=ignore)
 
-    def force_activate_keyboard(self):
+    def force_activate_keyboard(self) -> None:
         connection = self._connection
         if connection is None:
             return
@@ -983,7 +1020,7 @@ class KdeDesktopBackend(DesktopBackend):
         except GLib.Error:
             pass
 
-    def set_keyboard_visible(self, visible):
+    def set_keyboard_visible(self, visible: Any) -> None:
         if self._input_panel is None:
             return
         if visible:
@@ -992,23 +1029,23 @@ class KdeDesktopBackend(DesktopBackend):
             self._input_panel.hide()
         self.set_osk_property("active", bool(visible), ignore=False)
 
-    def attach_lockscreen_window(self, window):
+    def attach_lockscreen_window(self, window: Any) -> bool:
         if self._lockscreen_overlay is None:
             return False
         self._lockscreen_overlay.attach(window)
         return True
 
-    def install_support_script(self, force=False):
+    def install_support_script(self, force: Any = False) -> Any:
         if not self.capabilities.support_install:
             return False
-        return install_kwin_rule(force=force)
+        return install_kwin_rule(force=force, connection=self._connection)
 
-    def export_support_script(self, path):
+    def export_support_script(self, path: Any) -> Any:
         if not self.capabilities.support_export:
             return False
         return export_kwin_rule(path)
 
-    def get_support_status(self):
+    def get_support_status(self) -> Any:
         if self.capabilities.support_install:
             if kwin_rule_installed():
                 return DesktopSupportStatus(
@@ -1031,7 +1068,7 @@ class KdeDesktopBackend(DesktopBackend):
             )
         return None
 
-    def get_support_export_info(self):
+    def get_support_export_info(self) -> Any:
         return SupportExportInfo(
             dialog_title="Export KWin Window Rule",
             default_filename="viboard.kwinrule",
@@ -1047,7 +1084,7 @@ class KdeDesktopBackend(DesktopBackend):
             suffix=".kwinrule",
         )
 
-    def get_sandbox_support_warning(self):
+    def get_sandbox_support_warning(self) -> Any:
         return (
             "KWin window rule is not installed",
             "Viboard is running in a sandbox and cannot install its KWin "
@@ -1056,14 +1093,12 @@ class KdeDesktopBackend(DesktopBackend):
             "settings.",
         )
 
-    def detect_layout(self):
+    def detect_layout(self) -> Any:
         layout = None
         variant = ""
         connection = None
         try:
-            connection = self._connection or Gio.bus_get_sync(
-                Gio.BusType.SESSION, None
-            )
+            connection = self._get_connection()
             layouts_result = connection.call_sync(
                 KDE_LAYOUT_BUS_NAME,
                 KDE_LAYOUT_PATH,
@@ -1098,9 +1133,7 @@ class KdeDesktopBackend(DesktopBackend):
 
         if layout is None:
             try:
-                connection = self._connection or Gio.bus_get_sync(
-                    Gio.BusType.SESSION, None
-                )
+                connection = self._get_connection()
                 result = connection.call_sync(
                     KDE_LAYOUT_BUS_NAME,
                     KDE_LAYOUT_PATH,
@@ -1122,11 +1155,9 @@ class KdeDesktopBackend(DesktopBackend):
             return None
         return layout, variant or ""
 
-    def detect_layout_async(self, callback):
+    def detect_layout_async(self, callback: Any) -> None:
         try:
-            connection = self._connection or Gio.bus_get_sync(
-                Gio.BusType.SESSION, None
-            )
+            connection = self._get_connection()
         except GLib.Error:
             callback(None)
             return
@@ -1220,20 +1251,21 @@ class KdeDesktopBackend(DesktopBackend):
             return
         callback((detected, ""))
 
-    def read_xkb_config(self):
+    def read_xkb_config(self) -> Any:
         return read_kde_options()
 
-    def create_backdrop_blur(self, window):
+    def create_backdrop_blur(self, window: Any) -> Any:
         if not self.capabilities.backdrop_blur:
             return None
         from .backdrop_kde import create_kde_backdrop_blur
 
         return create_kde_backdrop_blur(window)
 
-    def create_panel_backend(self):
+    def create_panel_backend(self) -> Any:
         if self.display_server.name != "wayland":
             return self.display_server.create_panel_backend()
-        backend = KdeLayerShellPanelBackend()
+        factory = self._panel_backend_factory or KdeLayerShellPanelBackend
+        backend = factory()
         if backend.available:
             return backend
         return NoopPanelBackend(backend.reason)

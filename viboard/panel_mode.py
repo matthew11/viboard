@@ -46,6 +46,11 @@ class PanelModeController(ControllerBase[PanelHost]):
         self._initial_dock_geometry_pending = False
         self.current_monitor = None
 
+    @property
+    def initial_dock_geometry_pending(self) -> bool:
+        """Whether the backend-managed initial dock geometry is still due."""
+        return self._initial_dock_geometry_pending
+
     def place_at_bottom_full_width(self, height=None):
         screen = self.host.get_screen()
         if screen is None or screen.get_n_monitors() < 1:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from ..gtk import Gio, GLib
 
@@ -30,11 +30,11 @@ class GnomeBridge:
 
     def __init__(
         self,
-        on_changed=None,
-        on_focus_changed=None,
-        on_screen_keyboard_changed=None,
-        connection=None,
-    ):
+        on_changed: Any = None,
+        on_focus_changed: Any = None,
+        on_screen_keyboard_changed: Any = None,
+        connection: Any = None,
+    ) -> None:
         self.on_changed: Optional[Callable[["GnomeBridge"], None]] = (
             on_changed
         )
@@ -44,27 +44,27 @@ class GnomeBridge:
         self.on_screen_keyboard_changed: Optional[
             Callable[[bool], None]
         ] = on_screen_keyboard_changed
-        self._connection = connection
+        self._connection: Any  =  connection
         self._owns_connection = connection is None
         self._running = False
-        self._name_subscription_id = None
-        self._focus_subscription_id = None
-        self._monitors_subscription_id = None
-        self._active_monitor_subscription_id = None
-        self._screen_keyboard_subscription_id = None
-        self._active_monitor_listeners = []
-        self._monitors_changed_listeners = []
+        self._name_subscription_id: Any  =  None
+        self._focus_subscription_id: Any  =  None
+        self._monitors_subscription_id: Any  =  None
+        self._active_monitor_subscription_id: Any  =  None
+        self._screen_keyboard_subscription_id: Any  =  None
+        self._active_monitor_listeners: list[Callable[[str], None]] = []
+        self._monitors_changed_listeners: list[Callable[[], None]] = []
         self._generation = 0
-        self._cancellable = None
-        self.state = None
+        self._cancellable: Any  =  None
+        self.state: dict[str, Any] | None = None
         self.connected = False
         self.available = False
-        self.focus_active = None
-        self.screen_keyboard_visible = None
+        self.focus_active: bool | None = None
+        self.screen_keyboard_visible: bool | None = None
         self.last_error = ""
 
     @property
-    def capabilities(self):
+    def capabilities(self) -> Any:
         state = self.state
         if not isinstance(state, dict):
             return ()
@@ -74,14 +74,14 @@ class GnomeBridge:
         return tuple(str(item) for item in capabilities)
 
     @property
-    def extension_version(self):
+    def extension_version(self) -> Any:
         state = self.state
         if not isinstance(state, dict):
             return None
         version = state.get("extensionVersion")
         return None if version is None else str(version)
 
-    def start(self):
+    def start(self) -> bool:
         """Connect to the session bus and start watching the extension."""
         if self._running:
             return True
@@ -132,7 +132,7 @@ class GnomeBridge:
         self.refresh_sync()
         return True
 
-    def _subscribe_optional(self, sender, member, callback):
+    def _subscribe_optional(self, sender: Any, member: Any, callback: Any) -> Any:
         try:
             return self._connection.signal_subscribe(
                 sender,
@@ -147,7 +147,7 @@ class GnomeBridge:
         except GLib.Error:
             return None
 
-    def _close_owned_connection(self):
+    def _close_owned_connection(self) -> None:
         if not self._owns_connection:
             return
         connection = self._connection
@@ -158,7 +158,7 @@ class GnomeBridge:
             except (GLib.Error, AttributeError, TypeError):
                 pass
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Stop watching the extension and cancel pending calls."""
         self._running = False
         self._generation += 1
@@ -197,7 +197,7 @@ class GnomeBridge:
         self.on_focus_changed = None
         self.on_screen_keyboard_changed = None
 
-    def refresh(self):
+    def refresh(self) -> bool:
         """Request the current state from the extension."""
         connection = self._connection
         if not self._running or connection is None:
@@ -227,7 +227,7 @@ class GnomeBridge:
             return False
         return True
 
-    def refresh_sync(self):
+    def refresh_sync(self) -> bool:
         """Fetch the extension state synchronously for startup/layout use."""
         connection = self._connection
         if not self._running or connection is None:
@@ -260,7 +260,7 @@ class GnomeBridge:
         self._apply_state(state)
         return True
 
-    def _apply_state(self, state):
+    def _apply_state(self, state: Any) -> None:
         compatible = state.get("apiVersion") == API_VERSION
         self.state = state
         self.connected = True
@@ -278,7 +278,7 @@ class GnomeBridge:
             )
         self._notify_changed()
 
-    def _call_sync(self, method, parameters, signature):
+    def _call_sync(self, method: Any, parameters: Any, signature: Any) -> Any:
         connection = self._connection
         if connection is None or not self._running:
             return None
@@ -299,7 +299,7 @@ class GnomeBridge:
             self.last_error = str(exc)
             return None
 
-    def get_monitors(self):
+    def get_monitors(self) -> Any:
         result = self._call_sync("GetMonitors", None, "(s)")
         if not result:
             return None
@@ -311,34 +311,34 @@ class GnomeBridge:
             return None
         return [item for item in monitors if isinstance(item, dict)]
 
-    def get_active_monitor(self):
+    def get_active_monitor(self) -> Any:
         result = self._call_sync("GetActiveMonitor", None, "(s)")
         if not result or not isinstance(result[0], str):
             return None
         return result[0]
 
-    def set_docked(self, edge, height, connector=""):
+    def set_docked(self, edge: Any, height: Any, connector: Any = "") -> Any:
         parameters = GLib.Variant(
             "(sis)", [str(edge), int(round(float(height))), str(connector or "")]
         )
         result = self._call_sync("SetDocked", parameters, "(bs)")
         return bool(result and result[0])
 
-    def clear_docked(self):
+    def clear_docked(self) -> Any:
         result = self._call_sync("ClearDocked", None, "(bs)")
         return bool(result and result[0])
 
-    def set_keyboard_visible(self, visible):
+    def set_keyboard_visible(self, visible: Any) -> Any:
         parameters = GLib.Variant("(b)", [bool(visible)])
         result = self._call_sync("SetKeyboardVisible", parameters, "(bs)")
         return bool(result and result[0])
 
-    def set_indicator_visible(self, visible):
+    def set_indicator_visible(self, visible: Any) -> Any:
         parameters = GLib.Variant("(b)", [bool(visible)])
         result = self._call_sync("SetIndicatorVisible", parameters, "(bs)")
         return bool(result and result[0])
 
-    def show_resize_guide(self, edge, target_height, connector=""):
+    def show_resize_guide(self, edge: Any, target_height: Any, connector: Any = "") -> Any:
         parameters = GLib.Variant(
             "(sis)",
             [
@@ -350,27 +350,27 @@ class GnomeBridge:
         result = self._call_sync("ShowResizeGuide", parameters, "(bs)")
         return bool(result and result[0])
 
-    def hide_resize_guide(self):
+    def hide_resize_guide(self) -> Any:
         result = self._call_sync("HideResizeGuide", None, "(bs)")
         return bool(result and result[0])
 
-    def add_active_monitor_listener(self, callback):
+    def add_active_monitor_listener(self, callback: Any) -> None:
         if callback not in self._active_monitor_listeners:
             self._active_monitor_listeners.append(callback)
 
-    def remove_active_monitor_listener(self, callback):
+    def remove_active_monitor_listener(self, callback: Any) -> None:
         if callback in self._active_monitor_listeners:
             self._active_monitor_listeners.remove(callback)
 
-    def add_monitors_changed_listener(self, callback):
+    def add_monitors_changed_listener(self, callback: Any) -> None:
         if callback not in self._monitors_changed_listeners:
             self._monitors_changed_listeners.append(callback)
 
-    def remove_monitors_changed_listener(self, callback):
+    def remove_monitors_changed_listener(self, callback: Any) -> None:
         if callback in self._monitors_changed_listeners:
             self._monitors_changed_listeners.remove(callback)
 
-    def _on_get_state(self, connection, result, generation):
+    def _on_get_state(self, connection: Any, result: Any, generation: Any) -> None:
         if not self._running or generation != self._generation:
             return
         try:
@@ -389,7 +389,34 @@ class GnomeBridge:
         self._apply_state(state)
 
     @staticmethod
-    def parse_state(text):
+    @staticmethod
+    def _validate_focus_state(state: dict[str, Any]) -> None:
+        if "focus" not in state:
+            return
+        focus = state["focus"]
+        if not isinstance(focus, dict):
+            raise ValueError("extension focus state must be an object")
+        if "active" in focus and not isinstance(focus["active"], bool):
+            raise ValueError("extension focus.active must be a boolean")
+
+    @staticmethod
+    def _validate_screen_keyboard_state(state: dict[str, Any]) -> None:
+        if "screenKeyboard" not in state:
+            return
+        screen_keyboard = state["screenKeyboard"]
+        if not isinstance(screen_keyboard, dict):
+            raise ValueError(
+                "extension screenKeyboard state must be an object"
+            )
+        if "visible" in screen_keyboard and not isinstance(
+            screen_keyboard["visible"], bool
+        ):
+            raise ValueError(
+                "extension screenKeyboard.visible must be a boolean"
+            )
+
+    @staticmethod
+    def parse_state(text: Any) -> Any:
         if not isinstance(text, str) or not text:
             raise ValueError("empty extension state")
         state = json.loads(text)
@@ -402,32 +429,13 @@ class GnomeBridge:
             state["capabilities"], list
         ):
             raise ValueError("extension capabilities must be a list")
-        if "focus" in state:
-            focus = state["focus"]
-            if not isinstance(focus, dict):
-                raise ValueError("extension focus state must be an object")
-            if "active" in focus and not isinstance(
-                focus["active"], bool
-            ):
-                raise ValueError(
-                    "extension focus.active must be a boolean"
-                )
-        if "screenKeyboard" in state:
-            screen_keyboard = state["screenKeyboard"]
-            if not isinstance(screen_keyboard, dict):
-                raise ValueError(
-                    "extension screenKeyboard state must be an object"
-                )
-            if "visible" in screen_keyboard and not isinstance(
-                screen_keyboard["visible"], bool
-            ):
-                raise ValueError(
-                    "extension screenKeyboard.visible must be a boolean"
-                )
+        GnomeBridge._validate_focus_state(state)
+        GnomeBridge._validate_screen_keyboard_state(state)
         return state
 
+
     @staticmethod
-    def _extract_focus_active(state):
+    def _extract_focus_active(state: Any) -> Any:
         focus = state.get("focus") if isinstance(state, dict) else None
         if not isinstance(focus, dict):
             return None
@@ -435,7 +443,7 @@ class GnomeBridge:
         return active if isinstance(active, bool) else None
 
     @staticmethod
-    def _extract_screen_keyboard_visible(state):
+    def _extract_screen_keyboard_visible(state: Any) -> Any:
         screen_keyboard = (
             state.get("screenKeyboard") if isinstance(state, dict) else None
         )
@@ -446,14 +454,14 @@ class GnomeBridge:
 
     def _on_focus_changed_signal(
         self,
-        _connection,
-        _sender_name,
-        _object_path,
-        _interface_name,
-        _signal_name,
-        parameters,
-        _user_data=None,
-    ):
+        _connection: Any,
+        _sender_name: Any,
+        _object_path: Any,
+        _interface_name: Any,
+        _signal_name: Any,
+        parameters: Any,
+        _user_data: Any = None,
+    ) -> None:
         if not self._running:
             return
         try:
@@ -474,14 +482,14 @@ class GnomeBridge:
 
     def _on_monitors_changed_signal(
         self,
-        _connection,
-        _sender_name,
-        _object_path,
-        _interface_name,
-        _signal_name,
-        _parameters,
-        _user_data=None,
-    ):
+        _connection: Any,
+        _sender_name: Any,
+        _object_path: Any,
+        _interface_name: Any,
+        _signal_name: Any,
+        _parameters: Any,
+        _user_data: Any = None,
+    ) -> None:
         if not self._running:
             return
         for callback in list(self._monitors_changed_listeners):
@@ -494,14 +502,14 @@ class GnomeBridge:
 
     def _on_active_monitor_changed_signal(
         self,
-        _connection,
-        _sender_name,
-        _object_path,
-        _interface_name,
-        _signal_name,
-        parameters,
-        _user_data=None,
-    ):
+        _connection: Any,
+        _sender_name: Any,
+        _object_path: Any,
+        _interface_name: Any,
+        _signal_name: Any,
+        parameters: Any,
+        _user_data: Any = None,
+    ) -> None:
         if not self._running:
             return
         try:
@@ -519,14 +527,14 @@ class GnomeBridge:
 
     def _on_screen_keyboard_changed_signal(
         self,
-        _connection,
-        _sender_name,
-        _object_path,
-        _interface_name,
-        _signal_name,
-        parameters,
-        _user_data=None,
-    ):
+        _connection: Any,
+        _sender_name: Any,
+        _object_path: Any,
+        _interface_name: Any,
+        _signal_name: Any,
+        parameters: Any,
+        _user_data: Any = None,
+    ) -> None:
         if not self._running:
             return
         try:
@@ -547,14 +555,14 @@ class GnomeBridge:
 
     def _on_name_owner_changed(
         self,
-        _connection,
-        _sender_name,
-        _object_path,
-        _interface_name,
-        _signal_name,
-        parameters,
-        _user_data=None,
-    ):
+        _connection: Any,
+        _sender_name: Any,
+        _object_path: Any,
+        _interface_name: Any,
+        _signal_name: Any,
+        parameters: Any,
+        _user_data: Any = None,
+    ) -> None:
         if not self._running:
             return
         try:
@@ -566,7 +574,7 @@ class GnomeBridge:
         else:
             self._set_unavailable("Viboard GNOME Shell extension is not running")
 
-    def _set_unavailable(self, reason):
+    def _set_unavailable(self, reason: Any) -> None:
         changed = (
             self.connected
             or self.available
@@ -586,7 +594,7 @@ class GnomeBridge:
         if changed:
             self._notify_changed()
 
-    def _notify_changed(self):
+    def _notify_changed(self) -> None:
         callback = self.on_changed
         if callback is not None:
             callback(self)

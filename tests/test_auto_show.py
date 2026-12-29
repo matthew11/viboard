@@ -50,17 +50,15 @@ class FakeApp:
         self.window.visible = False
 
 
-def enable_focus(monkeypatch, kde=True):
-    monkeypatch.setattr(auto_show_module, "SHOW_DELAY_MS", 0)
-    monkeypatch.setattr(auto_show_module, "HIDE_DELAY_MS", 0)
-    monkeypatch.setattr(
-        auto_show_module.Gtk, "grab_get_current", lambda: None
-    )
-    monkeypatch.setattr(
-        auto_show_module.Gtk.Window,
-        "list_toplevels",
-        staticmethod(lambda: []),
-    )
+class FakeClock:
+    def __init__(self):
+        self.now = 1_000_000
+
+    def __call__(self):
+        return self.now
+
+    def advance_ms(self, milliseconds):
+        self.now += int(milliseconds * 1000)
 
 
 def pump_timeouts():
@@ -76,14 +74,22 @@ def make_controller(
     auto_hide=True,
     auto_visibility=True,
     focus_reporting=True,
+    clock=None,
+    popup_probe=None,
 ):
     window = FakeWindow(visible, auto_show, auto_hide, auto_visibility)
     app = FakeApp(window, focus_reporting=focus_reporting)
-    return AutoShowController(app), app, window
+    controller = AutoShowController(
+        app,
+        show_delay_ms=0,
+        hide_delay_ms=0,
+        clock=clock,
+        popup_probe=popup_probe,
+    )
+    return controller, app, window
 
 
-def test_active_shows_hidden_window(monkeypatch):
-    enable_focus(monkeypatch)
+def test_active_shows_hidden_window():
     controller, app, window = make_controller(visible=False)
 
     controller.handle_active(True)
@@ -93,8 +99,7 @@ def test_active_shows_hidden_window(monkeypatch):
     assert window.visible is True
 
 
-def test_active_does_not_show_when_disabled(monkeypatch):
-    enable_focus(monkeypatch)
+def test_active_does_not_show_when_disabled():
     controller, app, window = make_controller(visible=False, auto_show=False)
 
     controller.handle_active(True)
@@ -111,10 +116,7 @@ def test_active_does_not_show_when_disabled(monkeypatch):
         (True, 1),
     ],
 )
-def test_focus_loss_hides_only_when_enabled(
-    monkeypatch, auto_hide, expected_hides
-):
-    enable_focus(monkeypatch)
+def test_focus_loss_hides_only_when_enabled(auto_hide, expected_hides):
     controller, app, window = make_controller(
         visible=True, auto_hide=auto_hide
     )
@@ -126,8 +128,7 @@ def test_focus_loss_hides_only_when_enabled(
     assert window.visible is (expected_hides == 0)
 
 
-def test_focus_loss_does_not_hide_an_already_hidden_window(monkeypatch):
-    enable_focus(monkeypatch)
+def test_focus_loss_does_not_hide_an_already_hidden_window():
     controller, app, window = make_controller(
         visible=False, auto_hide=True
     )
@@ -139,8 +140,7 @@ def test_focus_loss_does_not_hide_an_already_hidden_window(monkeypatch):
     assert window.visible is False
 
 
-def test_focus_return_cancels_pending_hide(monkeypatch):
-    enable_focus(monkeypatch)
+def test_focus_return_cancels_pending_hide():
     controller, app, window = make_controller(
         visible=True, auto_hide=True
     )
@@ -153,80 +153,44 @@ def test_focus_return_cancels_pending_hide(monkeypatch):
     assert window.visible is True
 
 
-def test_hide_is_postponed_while_a_popup_is_open(monkeypatch):
-    enable_focus(monkeypatch)
-
-    class FakeMenuShell:
-        pass
-
-    monkeypatch.setattr(auto_show_module.Gtk, "MenuShell", FakeMenuShell)
-    monkeypatch.setattr(
-        auto_show_module.Gtk,
-        "grab_get_current",
-        lambda: FakeMenuShell(),
-    )
+def test_hide_is_postponed_while_a_popup_is_open():
+    popup_open = {"value": True}
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True, auto_hide=True, popup_probe=lambda: popup_open["value"]
     )
 
     controller.handle_active(False)
     controller.cancel_hide()
-    controller._hide_now()
+    controller.hide_now()
 
     assert app.hidden == 0
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
     controller.cancel_hide()
 
-    monkeypatch.setattr(
-        auto_show_module.Gtk, "grab_get_current", lambda: None
-    )
-    controller._hide_now()
+    popup_open["value"] = False
+    controller.hide_now()
 
     assert app.hidden == 1
     assert window.visible is False
 
 
-def test_hide_is_postponed_while_a_dialog_is_open(monkeypatch):
-    enable_focus(monkeypatch)
-
-    class FakeDialog:
-        def get_visible(self):
-            return True
-
-    dialog = FakeDialog()
-    monkeypatch.setattr(auto_show_module.Gtk, "Dialog", FakeDialog)
-    monkeypatch.setattr(
-        auto_show_module.Gtk.Window,
-        "list_toplevels",
-        staticmethod(lambda: [dialog]),
-    )
+def test_hide_is_postponed_while_a_dialog_is_open():
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True, auto_hide=True, popup_probe=lambda: True
     )
 
     controller.handle_active(False)
     controller.cancel_hide()
-    controller._hide_now()
+    controller.hide_now()
 
     assert app.hidden == 0
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
     controller.cancel_hide()
 
 
-def test_focus_loss_while_keyboard_popup_is_open_is_ignored(monkeypatch):
-    enable_focus(monkeypatch)
-
-    class FakeMenuShell:
-        pass
-
-    monkeypatch.setattr(auto_show_module.Gtk, "MenuShell", FakeMenuShell)
-    monkeypatch.setattr(
-        auto_show_module.Gtk,
-        "grab_get_current",
-        lambda: FakeMenuShell(),
-    )
+def test_focus_loss_while_keyboard_popup_is_open_is_ignored():
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True, auto_hide=True, popup_probe=lambda: True
     )
 
     # The popup still must win because the deactivation was caused by the
@@ -236,15 +200,23 @@ def test_focus_loss_while_keyboard_popup_is_open_is_ignored(monkeypatch):
 
     assert app.hidden == 0
     assert window.visible is True
-    assert controller._hide_timer_id is None
+    assert controller.hide_pending is False
 
 
-def test_focus_loss_after_keyboard_popup_closes_is_ignored(monkeypatch):
-    enable_focus(monkeypatch)
+def test_focus_loss_after_keyboard_popup_closes_is_ignored():
+    clock = FakeClock()
+    popup_open = {"value": False}
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True,
+        auto_hide=True,
+        clock=clock,
+        popup_probe=lambda: popup_open["value"],
     )
-    controller._last_popup_closed_at = GLib.get_monotonic_time()
+    controller.set_window_visible(True)
+    popup_open["value"] = True
+    controller.refresh_popup_state()
+    popup_open["value"] = False
+    controller.refresh_popup_state()
 
     controller.handle_active(False)
     pump_timeouts()
@@ -252,9 +224,7 @@ def test_focus_loss_after_keyboard_popup_closes_is_ignored(monkeypatch):
     assert app.hidden == 0
 
     # Once the settle window has elapsed, a normal focus loss hides again.
-    controller._last_popup_closed_at -= (
-        auto_show_module.UI_SETTLE_MS + 1
-    ) * 1000
+    clock.advance_ms(auto_show_module.UI_SETTLE_MS + 1)
     controller.handle_active(False)
     pump_timeouts()
 
@@ -262,10 +232,10 @@ def test_focus_loss_after_keyboard_popup_closes_is_ignored(monkeypatch):
     assert window.visible is False
 
 
-def test_focus_loss_while_window_is_being_moved_is_ignored(monkeypatch):
-    enable_focus(monkeypatch)
+def test_focus_loss_while_window_is_being_moved_is_ignored():
+    clock = FakeClock()
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True, auto_hide=True, clock=clock
     )
 
     controller.notify_own_activity()
@@ -274,13 +244,11 @@ def test_focus_loss_while_window_is_being_moved_is_ignored(monkeypatch):
 
     assert app.hidden == 0
     assert window.visible is True
-    assert controller._hide_timer_id is None
+    assert controller.hide_pending is False
 
     # Once the move/resize settle window has elapsed, normal focus loss
     # hides the keyboard again.
-    controller._last_own_activity_at -= (
-        auto_show_module.OWN_ACTIVITY_SETTLE_MS + 1
-    ) * 1000
+    clock.advance_ms(auto_show_module.OWN_ACTIVITY_SETTLE_MS + 1)
     controller.handle_active(False)
     pump_timeouts()
 
@@ -288,93 +256,88 @@ def test_focus_loss_while_window_is_being_moved_is_ignored(monkeypatch):
     assert window.visible is False
 
 
-def test_notify_own_activity_cancels_pending_hide(monkeypatch):
-    enable_focus(monkeypatch)
+def test_notify_own_activity_cancels_pending_hide():
     controller, app, window = make_controller(
         visible=True, auto_hide=True
     )
 
     controller.handle_active(False)
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
 
     controller.notify_own_activity()
     pump_timeouts()
 
-    assert controller._hide_timer_id is None
+    assert controller.hide_pending is False
     assert app.hidden == 0
     assert window.visible is True
 
 
-def test_hide_is_postponed_inside_own_activity_settle(monkeypatch):
-    enable_focus(monkeypatch)
+def test_hide_is_postponed_inside_own_activity_settle():
     controller, app, window = make_controller(
         visible=True, auto_hide=True
     )
     controller.notify_own_activity()
 
-    controller._hide_now()
+    controller.hide_now()
 
     assert app.hidden == 0
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
     controller.cancel_hide()
 
 
-def test_hide_is_postponed_inside_ui_settle(monkeypatch):
-    enable_focus(monkeypatch)
+def test_hide_is_postponed_inside_ui_settle():
+    clock = FakeClock()
+    popup_open = {"value": False}
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True,
+        auto_hide=True,
+        clock=clock,
+        popup_probe=lambda: popup_open["value"],
     )
-    controller._last_popup_closed_at = GLib.get_monotonic_time()
+    controller.set_window_visible(True)
+    popup_open["value"] = True
+    controller.refresh_popup_state()
+    popup_open["value"] = False
+    controller.refresh_popup_state()
 
-    controller._hide_now()
+    controller.hide_now()
 
     assert app.hidden == 0
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
     controller.cancel_hide()
 
 
-def test_popup_watcher_detects_open_and_close(monkeypatch):
-    enable_focus(monkeypatch)
-    grab = {"current": None}
-
-    class FakeMenuShell:
-        pass
-
-    monkeypatch.setattr(auto_show_module.Gtk, "MenuShell", FakeMenuShell)
-    monkeypatch.setattr(
-        auto_show_module.Gtk,
-        "grab_get_current",
-        lambda: grab["current"],
-    )
+def test_popup_watcher_detects_open_and_close():
+    popup_open = {"value": False}
     controller, app, window = make_controller(
-        visible=True, auto_hide=True
+        visible=True,
+        auto_hide=True,
+        popup_probe=lambda: popup_open["value"],
     )
 
     controller.set_window_visible(True)
-    assert controller._popup_watch_id is not None
+    assert controller.popup_watcher_active is True
 
     controller.handle_active(False)
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
 
-    grab["current"] = FakeMenuShell()
-    controller._watch_popups()
-    assert controller._popup_open is True
-    assert controller._hide_timer_id is None
+    popup_open["value"] = True
+    controller.refresh_popup_state()
+    assert controller.popup_open is True
+    assert controller.hide_pending is False
 
-    grab["current"] = None
-    controller._watch_popups()
-    assert controller._popup_open is False
-    assert controller._in_ui_settle() is True
+    popup_open["value"] = False
+    controller.refresh_popup_state()
+    assert controller.popup_open is False
+    assert controller.in_ui_settle() is True
 
     controller.set_window_visible(False)
-    assert controller._popup_watch_id is None
-    assert controller._popup_open is False
-    assert controller._last_popup_closed_at is None
+    assert controller.popup_watcher_active is False
+    assert controller.popup_open is False
+    assert controller.in_ui_settle() is False
 
 
 def test_visible_menu_toplevel_counts_as_an_open_popup(monkeypatch):
-    enable_focus(monkeypatch)
-
     class FakeMenu:
         def get_visible(self):
             return True
@@ -386,15 +349,17 @@ def test_visible_menu_toplevel_counts_as_an_open_popup(monkeypatch):
         "list_toplevels",
         staticmethod(lambda: [menu]),
     )
+    monkeypatch.setattr(
+        auto_show_module.Gtk, "grab_get_current", lambda: None
+    )
     controller, _app, _window = make_controller(
         visible=True, auto_hide=True
     )
 
-    assert controller._has_open_popup() is True
+    assert controller.has_open_popup() is True
 
 
-def test_manual_visibility_action_cancels_pending_show(monkeypatch):
-    enable_focus(monkeypatch)
+def test_manual_visibility_action_cancels_pending_show():
     controller, app, window = make_controller(visible=False)
 
     controller.handle_active(True)
@@ -405,8 +370,7 @@ def test_manual_visibility_action_cancels_pending_show(monkeypatch):
     assert window.visible is False
 
 
-def test_locked_screen_disables_auto_visibility(monkeypatch):
-    enable_focus(monkeypatch)
+def test_locked_screen_disables_auto_visibility():
     controller, app, window = make_controller(
         visible=False, auto_hide=True
     )
@@ -422,8 +386,7 @@ def test_locked_screen_disables_auto_visibility(monkeypatch):
     assert app.hidden == 0
 
 
-def test_non_kde_sessions_are_ignored(monkeypatch):
-    enable_focus(monkeypatch, kde=False)
+def test_non_kde_sessions_are_ignored():
     controller, app, window = make_controller(
         visible=False, auto_hide=True, focus_reporting=False
     )
@@ -438,8 +401,7 @@ def test_non_kde_sessions_are_ignored(monkeypatch):
     assert app.hidden == 0
 
 
-def test_master_switch_disables_automatic_visibility(monkeypatch):
-    enable_focus(monkeypatch)
+def test_master_switch_disables_automatic_visibility():
     controller, app, window = make_controller(
         visible=True, auto_visibility=False
     )
@@ -448,32 +410,31 @@ def test_master_switch_disables_automatic_visibility(monkeypatch):
     pump_timeouts()
 
     assert app.hidden == 0
-    assert controller._hide_timer_id is None
+    assert controller.hide_pending is False
 
     window.visible = False
     controller.handle_active(True)
     pump_timeouts()
 
     assert app.shown == 0
-    assert controller._show_timer_id is None
+    assert controller.show_pending is False
 
 
-def test_disabling_master_cancels_pending_timers(monkeypatch):
-    enable_focus(monkeypatch)
+def test_disabling_master_cancels_pending_timers():
     controller, app, window = make_controller(visible=True)
 
     controller.handle_active(False)
-    assert controller._hide_timer_id is not None
+    assert controller.hide_pending is True
 
     controller.set_enabled(False)
-    assert controller._hide_timer_id is None
+    assert controller.hide_pending is False
 
     window.visible = False
     controller.handle_active(True)
-    assert controller._show_timer_id is not None
+    assert controller.show_pending is True
 
     controller.set_enabled(False)
-    assert controller._show_timer_id is None
+    assert controller.show_pending is False
     pump_timeouts()
     assert app.hidden == 0
     assert app.shown == 0

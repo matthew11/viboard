@@ -1,8 +1,10 @@
 """Tests for focus state handling by the KDE backend and application."""
 
+from types import SimpleNamespace
+
 import pytest
 
-from viboard.app import ViboardApplication
+from viboard.app_lifecycle import ApplicationLifecycle
 from viboard.gtk import GLib
 from viboard.platform.desktop import DesktopCallbacks, DesktopCapabilities
 from viboard.platform.desktop_kde import KdeDesktopBackend
@@ -47,24 +49,27 @@ def make_backend():
     return backend
 
 
-def make_app(desktop=None):
-    instance = ViboardApplication.__new__(ViboardApplication)
-    instance._screen_locked = False
-    instance._startup_active_guard_until = 0
-    instance.desktop = desktop or type(
-        "FakeDesktop",
-        (),
-        {
-            "capabilities": DesktopCapabilities(focus_reporting=True),
-            "refresh_focus_state": lambda self, callback: None,
-        },
-    )()
-    instance.auto_show = type(
-        "FakeAutoShow",
-        (),
-        {"set_window_visible": lambda self, visible: None},
-    )()
-    return instance
+def make_lifecycle(desktop=None, auto_show=None):
+    if desktop is None:
+        desktop = SimpleNamespace(
+            capabilities=DesktopCapabilities(focus_reporting=True),
+            refresh_focus_state=lambda callback: None,
+            set_keyboard_visible=lambda visible: None,
+        )
+    if auto_show is None:
+        auto_show = SimpleNamespace(
+            applying=False,
+            cancel=lambda: None,
+            cancel_hide=lambda: None,
+            cancel_show=lambda: None,
+            handle_active=lambda active: None,
+            set_window_visible=lambda visible: None,
+        )
+    return ApplicationLifecycle(
+        desktop=desktop,
+        window_factory=lambda **kwargs: None,
+        auto_show=auto_show,
+    )
 
 
 def test_reads_plain_boolean_reply():
@@ -127,40 +132,40 @@ def test_kwin_signal_is_ignored_while_self_induced():
 
 
 def test_apply_routes_focus_to_auto_show_when_unlocked():
-    app = make_app()
+    lifecycle = make_lifecycle()
     calls = []
-    app.auto_show = type(
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {"handle_active": lambda self, active: calls.append(active)},
     )()
 
-    app._apply_focus_active(True)
-    app._apply_focus_active(False)
+    lifecycle.apply_focus_active(True)
+    lifecycle.apply_focus_active(False)
 
     assert calls == [True, False]
 
 
 def test_apply_ignores_startup_deactivation_signal():
-    app = make_app()
-    app._startup_active_guard_until = GLib.get_monotonic_time() + 1_000_000
+    lifecycle = make_lifecycle()
+    lifecycle.arm_startup_active_guard()
     calls = []
-    app.auto_show = type(
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {"handle_active": lambda self, active: calls.append(active)},
     )()
 
-    app._apply_focus_active(False)
+    lifecycle.apply_focus_active(False)
 
     assert calls == []
 
 
 def test_window_map_and_unmap_track_backend_and_auto_show():
-    app = make_app()
+    lifecycle = make_lifecycle()
     backend_calls = []
     auto_show_calls = []
-    app.auto_show = type(
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {
@@ -169,7 +174,7 @@ def test_window_map_and_unmap_track_backend_and_auto_show():
             )
         },
     )()
-    app.desktop = type(
+    lifecycle.desktop = type(
         "FakeDesktop",
         (),
         {
@@ -180,21 +185,21 @@ def test_window_map_and_unmap_track_backend_and_auto_show():
         },
     )()
 
-    app._on_normal_window_mapped(None, None)
-    app._on_normal_window_unmapped(None, None)
+    lifecycle.on_normal_window_mapped(None, None)
+    lifecycle.on_normal_window_unmapped(None, None)
 
     assert backend_calls == [True, False]
     assert auto_show_calls == [True, False]
 
 
 def test_focus_routes_to_lockscreen_overlay_when_locked():
-    app = make_app()
-    app._screen_locked = True
+    lifecycle = make_lifecycle()
+    lifecycle.set_screen_locked(True)
     calls = []
-    app.show_lockscreen_overlay = lambda: calls.append("overlay")
+    lifecycle.show_lockscreen_overlay = lambda: calls.append("overlay")
 
-    app._apply_focus_active(True)
-    app._apply_focus_active(False)
+    lifecycle.apply_focus_active(True)
+    lifecycle.apply_focus_active(False)
 
     assert calls == ["overlay"]
 
@@ -209,9 +214,9 @@ def test_focus_routes_to_lockscreen_overlay_when_locked():
 def test_window_visibility_handlers_respect_auto_changes(
     applying, expected
 ):
-    app = make_app()
+    lifecycle = make_lifecycle()
     calls = []
-    app.auto_show = type(
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {
@@ -221,65 +226,66 @@ def test_window_visibility_handlers_respect_auto_changes(
         },
     )()
 
-    app._on_normal_window_shown(None)
-    app._on_normal_window_hidden(None)
+    lifecycle.on_normal_window_shown(None)
+    lifecycle.on_normal_window_hidden(None)
 
     assert calls == expected
 
 
 def test_apply_ignores_focus_when_master_is_disabled():
-    app = make_app()
-    app.window = type(
+    lifecycle = make_lifecycle()
+    lifecycle.window = type(
         "FakeWindow", (), {"auto_visibility_enabled": False}
     )()
     calls = []
-    app.auto_show = type(
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {"handle_active": lambda self, active: calls.append(active)},
     )()
 
-    app._apply_focus_active(True)
-    app._apply_focus_active(False)
+    lifecycle.apply_focus_active(True)
+    lifecycle.apply_focus_active(False)
 
     assert calls == []
 
 
 def test_lockscreen_still_reacts_when_master_is_disabled():
-    app = make_app()
-    app._screen_locked = True
-    app.window = type(
-        "FakeWindow", (), {"auto_visibility_enabled": False}
-    )()
+    lifecycle = make_lifecycle()
+    lifecycle.window = SimpleNamespace(
+        auto_visibility_enabled=False,
+        appearance_ui=SimpleNamespace(clear_profile_override=lambda: None),
+        get_visible=lambda: False,
+    )
+    lifecycle.set_screen_locked(True)
     calls = []
-    app.show_lockscreen_overlay = lambda: calls.append("overlay")
+    lifecycle.show_lockscreen_overlay = lambda: calls.append("overlay")
 
-    app._apply_focus_active(True)
+    lifecycle.apply_focus_active(True)
 
     assert calls == ["overlay"]
 
 
 def test_refresh_auto_show_does_not_query_when_master_is_disabled():
-    app = make_app()
-    app.window = type(
+    lifecycle = make_lifecycle()
+    lifecycle.window = type(
         "FakeWindow", (), {"auto_visibility_enabled": False}
     )()
     calls = []
-    app.desktop.refresh_focus_state = lambda callback: calls.append(callback)
-    app.auto_show = type(
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {"cancel": lambda self: calls.append("cancel")},
     )()
 
-    app.refresh_auto_show()
+    lifecycle.refresh_auto_show()
 
     assert calls == ["cancel"]
 
 
 def test_refresh_auto_show_queries_desktop_when_enabled():
-    app = make_app()
-    app.window = type(
+    lifecycle = make_lifecycle()
+    lifecycle.window = type(
         "FakeWindow", (), {"auto_visibility_enabled": True}
     )()
     calls = []
@@ -291,8 +297,8 @@ def test_refresh_auto_show_queries_desktop_when_enabled():
         def refresh_focus_state(self, callback):
             callbacks.append(callback)
 
-    app.desktop = FakeDesktop()
-    app.auto_show = type(
+    lifecycle.desktop = FakeDesktop()
+    lifecycle.auto_show = type(
         "FakeAutoShow",
         (),
         {
@@ -301,7 +307,7 @@ def test_refresh_auto_show_queries_desktop_when_enabled():
         },
     )()
 
-    app.refresh_auto_show()
+    lifecycle.refresh_auto_show()
     callbacks[0](True)
     callbacks[0](False)
 

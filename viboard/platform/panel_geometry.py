@@ -10,6 +10,20 @@ from ..gtk import Gdk
 logger = logging.getLogger(__name__)
 
 
+def draw_resize_guide(cr: Any, width: int, height: int) -> bool:
+    """Draw the translucent panel-edge resize guide strip."""
+    if width <= 0 or height <= 0:
+        return False
+    cr.set_source_rgba(0.04, 0.06, 0.09, 1.0)
+    cr.rectangle(0, 0, width, height)
+    cr.fill()
+    if height > 2:
+        cr.set_source_rgba(0.24, 0.82, 1.0, 1.0)
+        cr.rectangle(0, 1, width, height - 2)
+        cr.fill()
+    return True
+
+
 def get_display() -> Any:
     try:
         return Gdk.Display.get_default()

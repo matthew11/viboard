@@ -48,6 +48,15 @@ class FakeBridge:
         self.last_error = last_error
         self.screen_keyboard_visible = screen_keyboard_visible
         self.indicator_calls = []
+        self.started = False
+        self.shutdown_called = False
+
+    def start(self):
+        self.started = True
+        return True
+
+    def shutdown(self):
+        self.shutdown_called = True
 
     def set_indicator_visible(self, visible):
         self.indicator_calls.append(bool(visible))
@@ -302,6 +311,145 @@ def test_gnome_missing_screen_keyboard_state_clears_suppression(
     backend._on_bridge_changed(bridge)
 
     assert events == [False]
+
+
+def test_gnome_backend_start_shutdown_smoke(tmp_path, monkeypatch):
+    from viboard import gtk as gtk_module
+    from viboard.platform import gnome_bridge
+    from viboard.platform.desktop import DesktopCallbacks
+
+    configure_paths(tmp_path, monkeypatch)
+
+    class FakeInputSettings:
+        def __init__(self):
+            self.connections = []
+            self.disconnected = []
+            self._next_id = 1
+
+        def connect(self, signal, callback):
+            connection_id = self._next_id
+            self._next_id += 1
+            self.connections.append((connection_id, signal, callback))
+            return connection_id
+
+        def disconnect(self, connection_id):
+            self.disconnected.append(connection_id)
+
+        def emit_changed(self):
+            for _connection_id, _signal, callback in self.connections:
+                callback(self, "mru-sources")
+
+    settings = FakeInputSettings()
+    monkeypatch.setattr(
+        gtk_module,
+        "Gio",
+        SimpleNamespace(
+            Settings=SimpleNamespace(
+                new=lambda schema: settings
+            )
+        ),
+    )
+    created = []
+
+    def bridge_factory(**kwargs):
+        bridge = FakeBridge(
+            connected=True,
+            available=True,
+            state={"apiVersion": 1, "extensionVersion": 1},
+            capabilities=(
+                "focus_reporting",
+                "keyboard_visibility_sync",
+                "shell_indicator",
+            ),
+            focus_active=True,
+        )
+        bridge.kwargs = kwargs
+        created.append(bridge)
+        return bridge
+
+    monkeypatch.setattr(gnome_bridge, "GnomeBridge", bridge_factory)
+    events = []
+    callbacks = DesktopCallbacks(
+        on_focus_changed=lambda active: events.append(("focus", active)),
+        on_screen_locked_changed=lambda locked: events.append(
+            ("locked", locked)
+        ),
+        on_layout_changed=lambda: events.append("layout"),
+        on_capabilities_changed=lambda: events.append("capabilities"),
+        on_screen_keyboard_changed=lambda visible: events.append(
+            ("osk", visible)
+        ),
+    )
+    backend = GnomeDesktopBackend(display_server=DisplayServerBackend())
+
+    backend.start(callbacks)
+
+    assert len(created) == 1
+    bridge = created[0]
+    assert bridge.started is True
+    assert backend.supports_layout_signals() is True
+    assert backend.capabilities.focus_reporting is True
+    assert backend.capabilities.keyboard_visibility_sync is True
+    assert backend.capabilities.shell_indicator is True
+    assert callable(bridge.kwargs["on_changed"])
+
+    bridge.kwargs["on_focus_changed"](True)
+    bridge.kwargs["on_screen_keyboard_changed"](True)
+    settings.emit_changed()
+    assert ("focus", True) in events
+    assert ("osk", True) in events
+    assert events.count("layout") == 1
+
+    bridge.capabilities = ("focus_reporting",)
+    bridge.kwargs["on_changed"](bridge)
+    assert backend.capabilities.focus_reporting is True
+    assert backend.capabilities.shell_indicator is False
+    assert events.count("capabilities") == 1
+
+    bridge.state["extensionVersion"] = 2
+    assert backend.get_support_status().state == "update-required"
+
+    backend.shutdown()
+
+    assert bridge.shutdown_called is True
+    assert settings.disconnected == [1]
+    assert backend.supports_layout_signals() is False
+
+
+def test_gnome_backend_start_handles_unavailable_services(
+    tmp_path, monkeypatch
+):
+    from viboard import gtk as gtk_module
+    from viboard.platform import gnome_bridge
+    from viboard.platform.desktop import DesktopCallbacks
+
+    configure_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        gtk_module,
+        "Gio",
+        SimpleNamespace(
+            Settings=SimpleNamespace(
+                new=lambda schema: (_ for _ in ()).throw(
+                    RuntimeError("no gsettings")
+                )
+            )
+        ),
+    )
+
+    def fail_bridge(**kwargs):
+        raise RuntimeError("no session bus")
+
+    monkeypatch.setattr(gnome_bridge, "GnomeBridge", fail_bridge)
+    backend = GnomeDesktopBackend(display_server=DisplayServerBackend())
+
+    backend.start(DesktopCallbacks())
+
+    assert backend.supports_layout_signals() is False
+    assert backend.capabilities.focus_reporting is False
+    assert backend.capabilities.keyboard_visibility_sync is False
+    backend.shutdown()
+
+    assert backend.supports_layout_signals() is False
 
 
 def test_gnome_export_bundle_and_export_info(tmp_path, monkeypatch):

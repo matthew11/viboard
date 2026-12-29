@@ -73,6 +73,31 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
         self._row_gap_pending_height = None
         self._row_gap_check_pending = False
 
+    @property
+    def row_gap_last_height(self):
+        """Height used by the latest applied row-gap pass."""
+        return self._row_gap_last_height
+
+    @property
+    def fit_update_pending(self) -> bool:
+        """Whether a regular label-fit idle is pending."""
+        return self._fit_update_pending
+
+    @property
+    def fit_idle_source_id(self):
+        """The GLib source id for the regular label-fit idle."""
+        return self._fit_idle_source_id
+
+    @property
+    def sync_label_fit_pending(self) -> bool:
+        """Whether a synchronous label-fit idle is pending."""
+        return self._sync_label_fit_pending
+
+    @property
+    def gap_placements(self):
+        """Configured whitespace-gap placements for the active layout."""
+        return tuple(self._gap_placements)
+
     def rebuild_keyboard_grid(self):
         self.grid.set_row_homogeneous(False)
         self.grid.set_column_homogeneous(True)
@@ -90,7 +115,7 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
         self._simple_labels = {}
         self._overlay_labels = {}
         self._gap_placements = []
-        self._cancel_fit_sources()
+        self.cancel_fit_sources()
         self._clear_join_gaps()
         self._dirty_fit_keys = set()
         self._row_gap_settings = ()
@@ -175,7 +200,7 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
         self.schedule_fit_labels()
         return False
 
-    def _cancel_fit_sources(self):
+    def cancel_fit_sources(self):
         if self._fit_idle_source_id is not None:
             GLib.source_remove(self._fit_idle_source_id)
             self._fit_idle_source_id = None
@@ -777,7 +802,7 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
 
         self._row_gap_settings = self.host.layouts.get_visible_row_settings()
         self._row_gap_boundaries = frozenset(
-            self._suppressed_row_boundaries()
+            self.suppressed_row_boundaries()
         )
         self._row_gap_last_height = None
         self.apply_row_gaps()
@@ -964,7 +989,7 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
             return float(value)
         return 0.0
 
-    def _suppressed_row_boundaries(self):
+    def suppressed_row_boundaries(self):
         suppressed = set()
         for _button, placement in self.key_button_placements:
             row = placement["row"]
@@ -996,7 +1021,7 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
                 values[index] += 1
         return values
 
-    def _row_gap_metrics(self, settings, height):
+    def row_gap_metrics(self, settings, height):
         row_count = len(settings)
         if row_count <= 0:
             return None
@@ -1162,7 +1187,7 @@ class KeyboardGridController(ControllerBase[KeyboardGridHost]):
         if not settings:
             return False
 
-        metrics = self._row_gap_metrics(settings, height)
+        metrics = self.row_gap_metrics(settings, height)
         if metrics is None:
             return False
 

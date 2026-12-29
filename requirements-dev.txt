@@ -1,5 +1,8 @@
 ruff==0.17.8
 mypy==2.5.0
+pre-commit==4.7.0
+pylint==4.0.4
+hypothesis==6.179.0
 pytest==9.0.2
 pytest-cov==7.1.0
 pytest-xdist==3.9.0

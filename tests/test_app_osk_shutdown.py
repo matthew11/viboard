@@ -1,9 +1,11 @@
 """Tests for clearing KWin's on-screen keyboard state on shutdown."""
 
 import signal
+from types import SimpleNamespace
 
 from viboard import app as app_module
 from viboard.app import ViboardApplication
+from viboard.app_lifecycle import ApplicationLifecycle
 from viboard.gtk import GLib
 from viboard.platform import desktop_kde
 from viboard.platform.desktop_kde import KdeDesktopBackend
@@ -136,33 +138,38 @@ def test_clear_osk_state_sync_without_connection_is_noop():
 
 def test_do_shutdown_delegates_to_desktop_backend(monkeypatch):
     events = []
-    instance = ViboardApplication.__new__(ViboardApplication)
-    instance._language_poll_id = None
-    instance.panel_backend = type(
+    lifecycle = ApplicationLifecycle(
+        desktop=type(
+            "FakeDesktop",
+            (),
+            {"shutdown": lambda self: events.append("desktop_shutdown")},
+        )(),
+        window_factory=lambda **kwargs: None,
+        dictionaries=type(
+            "FakeDictionaries",
+            (),
+            {"dispose": lambda self: events.append("dictionaries_dispose")},
+        )(),
+        auto_show=type(
+            "FakeAutoShow",
+            (),
+            {
+                "cancel": lambda self: events.append("auto_cancel"),
+                "set_window_visible": lambda self, visible: events.append(
+                    ("watcher", visible)
+                ),
+            },
+        )(),
+    )
+    lifecycle.panel_backend = type(
         "FakePanelBackend",
         (),
         {"stop_active_tracking": lambda self: events.append("panel_stop")},
     )()
-    instance.desktop = type(
-        "FakeDesktop",
-        (),
-        {"shutdown": lambda self: events.append("desktop_shutdown")},
-    )()
-    instance.auto_show = type(
-        "FakeAutoShow",
-        (),
-        {
-            "cancel": lambda self: events.append("auto_cancel"),
-            "set_window_visible": lambda self, visible: events.append(
-                ("watcher", visible)
-            ),
-        },
-    )()
-    instance.dictionaries = type(
-        "FakeDictionaries",
-        (),
-        {"dispose": lambda self: events.append("dictionaries_dispose")},
-    )()
+    instance = ViboardApplication(
+        desktop=SimpleNamespace(),
+        lifecycle=lifecycle,
+    )
     monkeypatch.setattr(
         app_module.Gio.Application,
         "do_shutdown",
@@ -198,7 +205,10 @@ def test_installs_handlers_for_termination_signals(monkeypatch):
         "unix_signal_add",
         lambda priority, signum, callback, data: recorded.append(signum) or 1,
     )
-    instance = ViboardApplication.__new__(ViboardApplication)
+    instance = ViboardApplication(
+        desktop=SimpleNamespace(),
+        lifecycle=SimpleNamespace(),
+    )
 
     instance._install_unix_signal_handlers()
 
@@ -206,7 +216,10 @@ def test_installs_handlers_for_termination_signals(monkeypatch):
 
 
 def test_signal_handler_quits_and_removes_source(monkeypatch):
-    instance = ViboardApplication.__new__(ViboardApplication)
+    instance = ViboardApplication(
+        desktop=SimpleNamespace(),
+        lifecycle=SimpleNamespace(),
+    )
     quit_called = []
     monkeypatch.setattr(
         ViboardApplication, "quit", lambda self: quit_called.append(True)

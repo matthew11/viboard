@@ -79,7 +79,7 @@ def release(keyboard, widget, key_event, x=5, y=5):
 def select_cell(keyboard, popup, index):
     pump()
     cell = popup.cells[index]
-    rect = popup._get_cell_rect(cell)
+    rect = popup.get_cell_rect(cell)
     assert rect is not None
     center = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
     return popup.update_selection(center), center, cell
@@ -145,7 +145,7 @@ def test_generated_altgr_and_level4_alternatives(keyboard, monkeypatch):
     # expose them.
     config = dict(keyboard.layouts.get_layout_config())
     config["alternative_include"] = ("accents", "altgr", "altgr_shift")
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.refresh_key_alternatives()
     assert "Ä" not in keyboard.layouts.get_key_alternatives("E")
 
@@ -192,7 +192,7 @@ def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
 
     config = dict(keyboard.layouts.get_layout_config())
     config["alternative_include"] = ("accents", "altgr", "altgr_shift")
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.refresh_key_alternatives()
     assert "Ä" not in keyboard.layouts.get_key_alternatives("E")
 
@@ -202,7 +202,7 @@ def test_rare_letters_group_is_opt_in(keyboard, monkeypatch):
         "altgr_shift",
         "rare_letters",
     )
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.refresh_key_alternatives()
 
     assert "Ä" in keyboard.layouts.get_key_alternatives("E")
@@ -216,7 +216,7 @@ def test_groups_can_use_layout_altgr_fields(keyboard):
     config["alternative_include"] = ("altgr", "rare_letters")
     config["altgr"] = {"W": "~"}
     config["altgr_shift"] = {"E": "Ä"}
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.refresh_layout_character_lookup()
     keyboard.layouts.refresh_key_alternatives()
 
@@ -342,11 +342,11 @@ def test_long_press_opens_alternatives_and_release_emits_primary(
 
     widget = press(keyboard, "O")
     assert backend.events == []
-    assert keyboard.input._press_state == "pending"
+    assert keyboard.input.press_state == "pending"
 
     assert keyboard.input.show_alternatives_for_press("O") is False
     pump()
-    assert keyboard.input._press_state == "alternatives"
+    assert keyboard.input.press_state == "alternatives"
     popup = keyboard.input.alternatives_popup
     assert popup is not None
     assert popup.chars[:3] == ("ó", "ö", "ő")
@@ -384,7 +384,7 @@ def test_dragging_over_a_cell_emits_that_alternative(keyboard, monkeypatch):
 
     release(keyboard, widget, "O")
     assert backend.events[-1][0] == "Ö"
-    assert keyboard.input._press_state is None
+    assert keyboard.input.press_state is None
 
 
 def test_shift_makes_alternatives_uppercase(keyboard, monkeypatch):
@@ -419,14 +419,14 @@ def test_long_press_without_alternatives_starts_repeat(keyboard, monkeypatch):
     widget = press(keyboard, "B")
     # Non-gesture keys emit immediately; the hold timer only starts repeating.
     assert [event[0] for event in backend.events] == ["B"]
-    assert keyboard.input._press_state == "pending"
+    assert keyboard.input.press_state == "pending"
 
     assert keyboard.input.start_repeat("B") is False
-    assert keyboard.input._press_state == "repeat"
+    assert keyboard.input.press_state == "repeat"
     assert [event[0] for event in backend.events] == ["B"]
 
     release(keyboard, widget, "B")
-    assert keyboard.input._press_state is None
+    assert keyboard.input.press_state is None
 
 
 def test_repeat_first_mode_skips_the_alternatives_popup(keyboard, monkeypatch):
@@ -439,11 +439,11 @@ def test_repeat_first_mode_skips_the_alternatives_popup(keyboard, monkeypatch):
 
     press(keyboard, "O")
     assert keyboard.input.show_alternatives_for_press("O") is False
-    assert keyboard.input._press_state == "pending"
+    assert keyboard.input.press_state == "pending"
     assert keyboard.input.alternatives_popup.grid.get_visible() is False
 
     keyboard.input.start_repeat("O")
-    assert keyboard.input._press_state == "repeat"
+    assert keyboard.input.press_state == "repeat"
     assert [event[0] for event in backend.events] == ["O"]
 
 
@@ -462,7 +462,7 @@ def test_repeat_off_still_allows_alternatives(keyboard, monkeypatch):
     press(keyboard, "O")
     assert backend.events == []
     keyboard.input.show_alternatives_for_press("O")
-    assert keyboard.input._press_state == "alternatives"
+    assert keyboard.input.press_state == "alternatives"
 
     keyboard.input.cancel_press_session()
     press(keyboard, "B")
@@ -482,13 +482,13 @@ def test_moving_before_the_hold_timer_starts_gesture_typing(keyboard, monkeypatc
     assert backend.events == []
     motion(keyboard, widget, "B", x=40, y=5)
 
-    assert keyboard.input._press_state == "swipe"
+    assert keyboard.input.press_state == "swipe"
     assert gesture.began is not None
     assert gesture.began[1] == "B"
 
     release(keyboard, widget, "B", x=40, y=5)
     assert gesture.released == (widget, "B")
-    assert keyboard.input._press_state is None
+    assert keyboard.input.press_state is None
 
 
 def test_motion_after_repeat_starts_does_not_start_a_gesture(keyboard, monkeypatch):
@@ -503,11 +503,11 @@ def test_motion_after_repeat_starts_does_not_start_a_gesture(keyboard, monkeypat
 
     widget = press(keyboard, "B")
     keyboard.input.start_repeat("B")
-    assert keyboard.input._press_state == "repeat"
+    assert keyboard.input.press_state == "repeat"
 
     motion(keyboard, widget, "B", x=40, y=5)
     assert gesture.began is None
-    assert keyboard.input._press_state == "repeat"
+    assert keyboard.input.press_state == "repeat"
 
 
 def test_popup_uses_real_allocations_when_the_window_is_mapped(
@@ -527,7 +527,7 @@ def test_popup_uses_real_allocations_when_the_window_is_mapped(
         if popup.cells and popup.cells[0].get_allocated_width() > 1:
             break
         time.sleep(0.01)
-    rects = [popup._get_cell_rect(cell) for cell in popup.cells]
+    rects = [popup.get_cell_rect(cell) for cell in popup.cells]
 
     assert all(rect is not None for rect in rects)
     assert popup.cells[0].get_allocated_width() > 1
@@ -556,7 +556,7 @@ def test_layout_change_closes_the_alternatives_popup(keyboard, monkeypatch):
 
     keyboard.layouts.set_keyboard_layout("en")
 
-    assert keyboard.input._press_state is None
+    assert keyboard.input.press_state is None
     assert popup.grid.get_visible() is False
 
 

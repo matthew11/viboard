@@ -175,9 +175,12 @@ def test_theme_css_styles_viboard_menus(keyboard):
 
 def test_theme_css_uses_the_active_mode_header_height(make_keyboard):
     keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        'appearance = {"floating":{"header":{"height":80}},'
-        '"docked":{"header":{"height":120}}}\n'
+        {
+            "appearance": {
+                "floating": {"header": {"height": 80}},
+                "docked": {"header": {"height": 120}},
+            }
+        }
     )
 
     keyboard.theme.apply_css()
@@ -269,10 +272,11 @@ def test_modifier_state_css_uses_theme_colors(keyboard):
 
 def test_unknown_theme_falls_back_and_shows_warning(make_keyboard):
     keyboard = make_keyboard(
-        "[DEFAULT]\n"
-        'appearance = {"floating":{"style_variant":"classic"}}\n'
-        "language = en\n"
-        "auto_layout = False\n"
+        {
+            "appearance": {"floating": {"style_variant": "classic"}},
+            "language": "en",
+            "auto_layout": False,
+        }
     )
     pump()
 

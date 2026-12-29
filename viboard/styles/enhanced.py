@@ -18,6 +18,7 @@ from .colors import (
     parse_rgb_value,
     rgb_components,
     rgba,
+    shared_surface_tokens,
     shared_text_rgb,
 )
 
@@ -176,43 +177,41 @@ def resolve_tokens(
         "header_pressed_rgb_css": rgba(
             pressed_rgb, header_alpha, 1.0
         ),
-        "header_text": header_text,
         "header_text_rgb_a28": rgba(header_text_rgb, opacity, 0.28),
         "header_text_rgb_a65": rgba(header_text_rgb, opacity, 0.65),
         "hover_rgb_css": rgba(hover_rgb, key_alpha, 1.0),
         "key_rgb_a55": rgba(key_rgb, header_alpha, 0.55),
         "key_rgb_a85": rgba(key_rgb, header_alpha, 0.85),
         "key_rgb_css": rgba(key_rgb, key_alpha, 1.0),
-        "popup_background": popup_background,
         "pressed_rgb_css": rgba(pressed_rgb, key_alpha, 1.0),
         "suggestion_rgb_css": rgba(suggestion_rgb, key_alpha, 1.0),
         "text_rgb_css": rgb_components(text_rgb),
         "window_rgb_css": rgba(window_rgb, background_alpha, 1.0),
-        "header_separator_subtle": header_separator_subtle,
-        "header_separator_strong": header_separator_strong,
-        "header_separator_accent": header_separator_accent,
-        "menu_background": menu_background,
-        "menu_text": menu_text,
-        "menu_border": menu_border,
-        "menu_hover_background": menu_hover_background,
-        "menu_hover_border": menu_hover_border,
-        "menu_hover_text": menu_hover_text,
-        "menu_separator": menu_separator,
-        "lock_key_border": lock_key_border,
-        "lock_key_background": lock_key_background,
-        "lock_key_image": lock_key_image,
-        "lock_key_color": lock_key_color,
-        "lock_base_background": "transparent",
-        "lock_base_border": "1px solid transparent",
-        "popup_border": popup_border,
-        "popup_cell_background": popup_cell_background,
-        "popup_cell_border": popup_cell_border,
-        "popup_cell_text": popup_cell_text,
-        "popup_hover_background": popup_hover_background,
-        "popup_current_border": popup_current_border,
-        "popup_selected_background": popup_selected_background,
-        "popup_selected_text": popup_selected_text,
     }
+    tokens.update(
+        shared_surface_tokens(
+            (
+                header_separator_subtle, header_separator_strong,
+                header_separator_accent, header_text,
+            ),
+            (
+                menu_background, menu_text, menu_border,
+                menu_hover_background, menu_hover_border,
+                menu_hover_text, menu_separator,
+            ),
+            (
+                lock_key_border, lock_key_background,
+                lock_key_image, lock_key_color,
+            ),
+            (
+                popup_background, popup_border,
+                popup_cell_background, popup_cell_border,
+                popup_cell_text, popup_hover_background,
+                popup_current_border, popup_selected_background,
+                popup_selected_text,
+            ),
+        )
+    )
     tokens.update(
         modifier_tokens(
             key_rgb,

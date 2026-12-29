@@ -1,5 +1,6 @@
 """System language and keyboard layout detection."""
 import logging
+from typing import Any
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
 from .context import ControllerBase, LanguageDetectionHost
@@ -11,7 +12,7 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
     """Detect the active system layout and map it to a layout language."""
 
 
-    def normalize_language(self, language):
+    def normalize_language(self, language: Any) -> Any:
         available = self.get_available_languages()
         if language in available:
             return language
@@ -26,13 +27,13 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             return available[0]
         return DEFAULT_KEYBOARD_LAYOUT
 
-    def get_available_languages(self):
+    def get_available_languages(self) -> Any:
         languages = set(self.host.layouts.language_metadata)
         for layout_key, metadata in self.host.layouts.keyboard_layouts.items():
             languages.add(metadata.get("language", layout_key))
         return sorted(languages)
 
-    def resolve_detected_language(self, detected):
+    def resolve_detected_language(self, detected: Any) -> Any:
         if not detected:
             return None
 
@@ -57,7 +58,7 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
                     return language
         return None
 
-    def resolve_xkb_language(self, layout, variant=None):
+    def resolve_xkb_language(self, layout: Any, variant: Any = None) -> Any:
         """Resolve an XKB layout code to a language, including unknown ones."""
         if not layout:
             return None
@@ -72,7 +73,7 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             return language
         return self._map_detected_language(layout) or layout
 
-    def detect_system_layout(self):
+    def detect_system_layout(self) -> Any:
         """Return ``(xkb_layout, xkb_variant)`` for the active system layout."""
         detected = self.host.desktop.detect_layout()
         if not detected:
@@ -85,67 +86,66 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             variant = ""
         return layout, variant or ""
 
-    def detect_system_language(self):
+    def detect_system_language(self) -> Any:
         layout, _variant = self.detect_system_layout()
         return self._map_detected_language(layout) if layout else None
 
-    def _detect_and_apply_language(self):
-        self.detect_system_layout_async(self._apply_detected_language)
+    def _detect_and_apply_language(self) -> None:
+        self.detect_system_layout_async(self.apply_detected_language)
 
-    def _apply_detected_language(self, detected):
+    @staticmethod
+    def _detected_layout_pair(detected: Any) -> tuple[Any, Any]:
         if isinstance(detected, tuple):
             layout, variant = detected
-        else:
-            layout, variant = detected, ""
+            return layout, variant
+        return detected, ""
 
-        self.update_detection_label(
-            (layout, variant) if layout else None
+    def _apply_missing_layout_fallback(self) -> None:
+        target = self.normalize_language(self.host.language)
+        if target != self.host.language:
+            self.host.layouts.apply_language(target)
+        self.host.settings_ui.refresh_settings_comboboxes()
+        self._show_layout_import_error(
+            "Could not detect the system keyboard layout",
+            (
+                f"Viboard is using the "
+                f"{self.host.layouts.language_label(target)} fallback "
+                "layout. Select a language and layout in "
+                "Settings → Layout, or add a layout package under "
+                "~/.config/viboard/languages/<language>/layouts/. "
+                "Check that your desktop reports the active keyboard "
+                "layout."
+            ),
         )
-        if not layout:
-            target = self.normalize_language(self.host.language)
-            if target != self.host.language:
-                self.host.layouts.apply_language(target)
-            self.host.settings_ui.refresh_settings_comboboxes()
-            self._show_layout_import_error(
-                "Could not detect the system keyboard layout",
-                (
-                    f"Viboard is using the "
-                    f"{self.host.layouts.language_label(target)} fallback "
-                    "layout. Select a language and layout in "
-                    "Settings → Layout, or add a layout package under "
-                    "~/.config/viboard/languages/<language>/layouts/. "
-                    "Check that your desktop reports the active keyboard "
-                    "layout."
-                ),
-            )
-            return
 
-        language = self.resolve_xkb_language(layout, variant)
+    def _resolve_detected_target(
+        self, language: str, layout: Any, variant: Any
+    ) -> tuple[Any, bool, Exception | None]:
         generated = False
         target = None
+        generation_error: Exception | None = None
         try:
             packaged = self.host.layouts.find_packaged_layout(
                 language, layout, variant
             )
             if packaged is not None:
-                target = packaged
-            else:
-                options, model = self.read_xkb_config()
-                ids, generated = self.host.layouts.ensure_generated_layouts(
-                    language,
-                    layout,
-                    variant,
-                    options=options,
-                    model=model,
-                )
-                preferred = self.host.layouts.get_preferred_layout(
-                    language, self.host.layouts.current_orientation
-                )
-                target = (
-                    preferred
-                    or ids.get("compact")
-                    or next(iter(ids.values()), None)
-                )
+                return packaged, False, None
+            options, model = self.read_xkb_config()
+            ids, generated = self.host.layouts.ensure_generated_layouts(
+                language,
+                layout,
+                variant,
+                options=options,
+                model=model,
+            )
+            preferred = self.host.layouts.get_preferred_layout(
+                language, self.host.layouts.current_orientation
+            )
+            target = (
+                preferred
+                or ids.get("compact")
+                or next(iter(ids.values()), None)
+            )
         except Exception as exc:
             logger.warning(
                 "Could not use the system keyboard layout %s/%s (%s).",
@@ -155,39 +155,44 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             )
             target = None
             generation_error = exc
-        else:
-            generation_error = None
+        return target, generated, generation_error
 
-        if target is None:
-            target = self.normalize_language(self.host.language)
-            if target != self.host.language:
-                self.host.layouts.apply_language(target)
-            self.host.settings_ui.refresh_settings_comboboxes()
-            source = layout + (f"/{variant}" if variant else "")
-            fallback = self.host.layouts.language_label(target)
-            reason = (
-                f" ({generation_error})" if generation_error else ""
-            )
-            self._show_layout_import_error(
-                f"Could not generate layout for {source}{reason}",
-                (
-                    f"Viboard is using the {fallback} fallback layout. "
-                    "Install libxkbcommon, xkeyboard-config (xkb-data) and "
-                    "python3-uinput, make sure /usr/share/X11/xkb is "
-                    "readable, or add a manual layout package under "
-                    "~/.config/viboard/languages/<language>/layouts/. "
-                    "See docs/layouts.md for the layout format."
-                ),
-            )
-            return
+    def _report_layout_generation_failure(
+        self, layout: Any, variant: Any, generation_error: Exception | None
+    ) -> None:
+        target = self.normalize_language(self.host.language)
+        if target != self.host.language:
+            self.host.layouts.apply_language(target)
+        self.host.settings_ui.refresh_settings_comboboxes()
+        source = layout + (f"/{variant}" if variant else "")
+        fallback = self.host.layouts.language_label(target)
+        reason = f" ({generation_error})" if generation_error else ""
+        self._show_layout_import_error(
+            f"Could not generate layout for {source}{reason}",
+            (
+                f"Viboard is using the {fallback} fallback layout. "
+                "Install libxkbcommon, xkeyboard-config (xkb-data) and "
+                "python3-uinput, make sure /usr/share/X11/xkb is "
+                "readable, or add a manual layout package under "
+                "~/.config/viboard/languages/<language>/layouts/. "
+                "See docs/layouts.md for the layout format."
+            ),
+        )
 
+    def _activate_detected_layout(
+        self,
+        language: str,
+        target: Any,
+        generated: bool,
+        layout: Any,
+        variant: Any,
+    ) -> None:
         self.host.language = language
         if target != self.host.layouts.keyboard_layout:
-            self.host.layouts._apply_layout(target)
+            self.host.layouts.apply_layout(target)
         else:
             self.host.suggestions_ui.set_language(language)
             self.host.settings_ui.refresh_settings_comboboxes()
-
         if generated:
             self._show_generated_layout_warning(language, layout, variant)
         else:
@@ -201,7 +206,31 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             ):
                 self._hide_generated_layout_warning()
 
-    def _show_layout_import_error(self, message, detail):
+    def apply_detected_language(self, detected: Any) -> None:
+        """Apply the detected ``(layout, variant)`` pair to the keyboard."""
+        layout, variant = self._detected_layout_pair(detected)
+        self.update_detection_label(
+            (layout, variant) if layout else None
+        )
+        if not layout:
+            self._apply_missing_layout_fallback()
+            return
+        language = self.resolve_xkb_language(layout, variant)
+        target, generated, generation_error = self._resolve_detected_target(
+            language, layout, variant
+        )
+        if target is None:
+            self._report_layout_generation_failure(
+                layout, variant, generation_error
+            )
+            return
+        self._activate_detected_layout(
+            language, target, generated, layout, variant
+        )
+
+
+
+    def _show_layout_import_error(self, message: Any, detail: Any) -> None:
         if getattr(self.host, "lockscreen_mode", False):
             return
         banner = getattr(self.host, "generated_layout_warning", None)
@@ -213,14 +242,14 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             dismissible=True,
         )
 
-    def _hide_generated_layout_warning(self):
+    def _hide_generated_layout_warning(self) -> None:
         if getattr(self.host, "lockscreen_mode", False):
             return
         banner = getattr(self.host, "generated_layout_warning", None)
         if banner is not None and banner.is_showing():
             banner.hide_warning()
 
-    def _show_generated_layout_warning(self, language, layout, variant):
+    def _show_generated_layout_warning(self, language: Any, layout: Any, variant: Any) -> None:
         if getattr(self.host, "lockscreen_mode", False):
             return
         banner = getattr(self.host, "generated_layout_warning", None)
@@ -239,14 +268,14 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
             dismissible=True,
         )
 
-    def read_xkb_config(self):
+    def read_xkb_config(self) -> Any:
         """Return the session XKB options and model when available."""
         options, model = self.host.desktop.read_xkb_config()
         return tuple(options or ()), model or "pc105"
 
-    def detect_system_layout_async(self, callback):
+    def detect_system_layout_async(self, callback: Any) -> None:
         """Detect the current system layout without blocking the main loop."""
-        def finish(detected):
+        def finish(detected: Any) -> None:
             if not detected:
                 callback((None, ""))
                 return
@@ -261,13 +290,13 @@ class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
         self.host.desktop.detect_layout_async(finish)
 
     @staticmethod
-    def _map_detected_language(detected):
+    def _map_detected_language(detected: Any) -> Any:
         if not detected:
             return None
         layout_map = {"us": "en", "gb": "en"}
         return layout_map.get(detected, detected)
 
-    def update_detection_label(self, detected):
+    def update_detection_label(self, detected: Any) -> None:
         label = getattr(self.host.settings_ui, "detection_label", None)
         if label is None:
             return

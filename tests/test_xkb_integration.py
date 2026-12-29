@@ -48,7 +48,7 @@ def test_generated_language_appears_in_settings(keyboard):
 def test_swedish_xkb_code_maps_to_the_generated_swedish_layout(keyboard):
     _require_xkb()
 
-    keyboard.language_detector._apply_detected_language(("se", ""))
+    keyboard.language_detector.apply_detected_language(("se", ""))
     pump()
 
     assert keyboard.language == "sv"
@@ -101,7 +101,7 @@ def test_ensure_generated_layouts_registers_czech(keyboard):
 def test_layout_failures_show_actionable_warnings(
     keyboard, monkeypatch, make_keyboard
 ):
-    keyboard.language_detector._apply_detected_language((None, ""))
+    keyboard.language_detector.apply_detected_language((None, ""))
     pump()
 
     banner = keyboard.generated_layout_warning
@@ -128,7 +128,7 @@ def test_layout_failures_show_actionable_warnings(
     monkeypatch.setattr(
         keyboard.layouts, "ensure_generated_layouts", fail
     )
-    keyboard.language_detector._apply_detected_language(("de", ""))
+    keyboard.language_detector.apply_detected_language(("de", ""))
     pump()
 
     assert banner.is_showing() is True
@@ -149,7 +149,7 @@ def test_layout_failures_show_actionable_warnings(
     assert keyboard.layouts.keyboard_layout == "en"
 
     lockscreen = make_keyboard(role="lockscreen")
-    lockscreen.language_detector._apply_detected_language((None, ""))
+    lockscreen.language_detector.apply_detected_language((None, ""))
     pump()
 
     assert lockscreen.generated_layout_warning.is_showing() is False
@@ -158,7 +158,7 @@ def test_layout_failures_show_actionable_warnings(
 def test_detected_us_uses_packaged_english_fallback_without_warning(keyboard):
     _require_xkb()
 
-    keyboard.language_detector._apply_detected_language(("us", ""))
+    keyboard.language_detector.apply_detected_language(("us", ""))
     pump()
 
     assert keyboard.language == "en"
@@ -169,7 +169,7 @@ def test_detected_us_uses_packaged_english_fallback_without_warning(keyboard):
 def test_detected_unknown_language_generates_and_warns(keyboard):
     _require_xkb()
 
-    keyboard.language_detector._apply_detected_language(("cz", ""))
+    keyboard.language_detector.apply_detected_language(("cz", ""))
     pump()
 
     assert keyboard.language == "cs"
@@ -182,12 +182,12 @@ def test_detected_unknown_language_generates_and_warns(keyboard):
 
     # A second detection of the same layout must not hide the notice that has
     # not been dismissed yet.
-    keyboard.language_detector._apply_detected_language(("cz", ""))
+    keyboard.language_detector.apply_detected_language(("cz", ""))
     pump()
     assert keyboard.generated_layout_warning.is_showing() is True
 
     # Switching to the packaged English fallback clears the notice.
-    keyboard.language_detector._apply_detected_language(("us", ""))
+    keyboard.language_detector.apply_detected_language(("us", ""))
     pump()
     assert keyboard.language == "en"
     assert keyboard.layouts.keyboard_layout == "en"
@@ -196,20 +196,20 @@ def test_detected_unknown_language_generates_and_warns(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("full", "full-numpad", "mini")
     )
-    keyboard.layouts._apply_layout("xkb-cz-mini")
+    keyboard.layouts.apply_layout("xkb-cz-mini")
     assert "1" in keyboard.layouts.get_key_alternatives("Q")
     key_event, _modifiers = keyboard.input.character_to_key_event("1")
     assert key_event == "1"
 
-    keyboard.layouts._apply_layout("xkb-cz-compact")
+    keyboard.layouts.apply_layout("xkb-cz-compact")
     assert "\\" in keyboard.layouts.get_key_alternatives("Q")
 
-    keyboard.layouts._apply_layout("xkb-cz-full")
+    keyboard.layouts.apply_layout("xkb-cz-full")
     assert keyboard.layouts.get_key_alternatives("Q") == ()
     assert "KP_Plus" not in keyboard.grid_ui.key_buttons
     assert "F1" in keyboard.grid_ui.key_buttons
 
-    keyboard.layouts._apply_layout("xkb-cz-full-numpad")
+    keyboard.layouts.apply_layout("xkb-cz-full-numpad")
     assert "KP_Plus" in keyboard.grid_ui.key_buttons
     assert "F1" in keyboard.grid_ui.key_buttons
 
@@ -217,7 +217,7 @@ def test_detected_unknown_language_generates_and_warns(keyboard):
 def test_detected_known_language_unknown_variant_generates(keyboard):
     _require_xkb()
 
-    keyboard.language_detector._apply_detected_language(("de", "nodeadkeys"))
+    keyboard.language_detector.apply_detected_language(("de", "nodeadkeys"))
     pump()
 
     assert keyboard.language == "de"
@@ -466,7 +466,7 @@ def test_generated_iso_full_layout_renders_l_shaped_enter(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("full",)
     )
-    keyboard.layouts._apply_layout("xkb-cz-full")
+    keyboard.layouts.apply_layout("xkb-cz-full")
     pump()
 
     assert keyboard.layouts.current_layout_error is None
@@ -492,7 +492,7 @@ def test_generated_mini_digits_follow_the_layout(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("mini",)
     )
-    keyboard.layouts._apply_layout("xkb-cz-mini")
+    keyboard.layouts.apply_layout("xkb-cz-mini")
     key_event, modifiers = keyboard.input.character_to_key_event("0")
     assert key_event == "0"
     assert modifiers["Shift_L"] is True
@@ -505,7 +505,7 @@ def test_generated_compact_and_mini_alternatives_and_punctuation(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("compact", "mini")
     )
-    keyboard.layouts._apply_layout("xkb-cz-compact")
+    keyboard.layouts.apply_layout("xkb-cz-compact")
     assert keyboard.layouts.get_row_key_alternatives("1") == (
         KeyAlternative("F1", "F1"),
     )
@@ -529,7 +529,7 @@ def test_generated_compact_and_mini_alternatives_and_punctuation(keyboard):
         for label, _value in keyboard.layouts.get_alternatives_for_press("1")
     ]
 
-    keyboard.layouts._apply_layout("xkb-cz-mini")
+    keyboard.layouts.apply_layout("xkb-cz-mini")
     assert "1" in keyboard.layouts.get_key_alternatives("Q")
     assert "2" in keyboard.layouts.get_key_alternatives("W")
     assert "0" in keyboard.layouts.get_key_alternatives("P")
@@ -567,13 +567,13 @@ def test_generated_compact_and_mini_alternatives_and_punctuation(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "de", "de", styles=("compact",)
     )
-    keyboard.layouts._apply_layout("xkb-de-compact")
+    keyboard.layouts.apply_layout("xkb-de-compact")
     pump()
     assert "ä" in keyboard.layouts.get_key_alternatives("A")
 
     config = dict(keyboard.layouts.get_layout_config())
     config["alternative_include"] = ("accents",)
-    keyboard.layouts._active_layout_config = config
+    keyboard.layouts.set_layout_config(config)
     keyboard.layouts.invalidate_effective_layout()
     keyboard.layouts.refresh_key_alternatives()
     assert "ä" not in keyboard.layouts.get_key_alternatives("A")
@@ -585,7 +585,7 @@ def test_generated_compact_has_l_shaped_enter_and_updated_widths(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("compact",)
     )
-    keyboard.layouts._apply_layout("xkb-cz-compact")
+    keyboard.layouts.apply_layout("xkb-cz-compact")
     keyboard.show_all()
     pump()
 
@@ -663,7 +663,7 @@ def test_generated_compact_has_l_shaped_enter_and_updated_widths(keyboard):
     assert keyboard.grid_ui.get_key_metrics("Ctrl_L")[0] == 2
     assert not any(
         gap["row"] == 1 and gap["col"] >= 29
-        for gap in keyboard.grid_ui._gap_placements
+        for gap in keyboard.grid_ui.gap_placements
     )
 
     assert keyboard.layouts.set_row_hidden("number_row", True) is True
@@ -709,7 +709,7 @@ def test_generated_compact_number_row_is_hideable_with_takeover(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "cs", "cz", styles=("compact",)
     )
-    keyboard.layouts._apply_layout("xkb-cz-compact")
+    keyboard.layouts.apply_layout("xkb-cz-compact")
     pump()
 
     assert keyboard.layouts.get_row_visibility_options() == (
@@ -758,7 +758,7 @@ def test_generated_full_function_row_is_hideable(keyboard):
     keyboard.layouts.ensure_generated_layouts(
         "de", "de", styles=("full",)
     )
-    keyboard.layouts._apply_layout("xkb-de-full")
+    keyboard.layouts.apply_layout("xkb-de-full")
     pump()
 
     assert keyboard.layouts.get_row_visibility_options() == (
@@ -789,7 +789,7 @@ def test_regenerate_generated_language_keeps_the_selected_variant(keyboard):
         "cz",
         styles=("full", "full-numpad", "compact", "mini"),
     )
-    keyboard.layouts._apply_layout("xkb-cz-mini")
+    keyboard.layouts.apply_layout("xkb-cz-mini")
     message = keyboard.layouts.regenerate_current_language()
     pump()
 

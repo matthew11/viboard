@@ -331,24 +331,57 @@ def header_item_available(
     return header_item_requirements(item_id) <= features
 
 
+def _normalize_int_option(descriptor, value):
+    default = descriptor.get("default")
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    minimum = descriptor.get("min")
+    maximum = descriptor.get("max")
+    if minimum is not None:
+        number = max(minimum, number)
+    if maximum is not None:
+        number = min(maximum, number)
+    return number
+
+
+def _normalize_str_option(value, default):
+    if not isinstance(value, str):
+        return default
+    normalized = value.strip()
+    return normalized or default
+
+
+def _normalize_option_item(entry):
+    if isinstance(entry, str):
+        entry = {"key": entry}
+    if not isinstance(entry, dict):
+        return None
+    key = entry.get("key")
+    if not isinstance(key, str):
+        return None
+    key = key.strip()
+    if not key:
+        return None
+    label = entry.get("label", "")
+    if not isinstance(label, str):
+        label = ""
+    label = label.strip()
+    item = {"key": key}
+    if label:
+        item["label"] = label
+    return item
+
+
 def normalize_option_value(descriptor, value):
     """Validate one option value against its registry descriptor."""
     option_type = descriptor.get("type")
     default = descriptor.get("default")
     if option_type == "int":
-        if isinstance(value, bool):
-            return default
-        try:
-            number = int(round(float(value)))
-        except (TypeError, ValueError):
-            return default
-        minimum = descriptor.get("min")
-        maximum = descriptor.get("max")
-        if minimum is not None:
-            number = max(minimum, number)
-        if maximum is not None:
-            number = min(maximum, number)
-        return number
+        return _normalize_int_option(descriptor, value)
     if option_type == "bool":
         return normalize_bool(value, default)
     if option_type == "choice":
@@ -356,33 +389,14 @@ def normalize_option_value(descriptor, value):
             return value
         return default
     if option_type == "str":
-        if not isinstance(value, str):
-            return default
-        normalized = value.strip()
-        return normalized or default
+        return _normalize_str_option(value, default)
     if option_type == "key_list":
         if not isinstance(value, list):
             return []
         normalized = []
         for entry in value:
-            if isinstance(entry, str):
-                entry = {"key": entry}
-            if not isinstance(entry, dict):
-                continue
-            key = entry.get("key")
-            if not isinstance(key, str):
-                continue
-            key = key.strip()
-            if not key:
-                continue
-            label = entry.get("label", "")
-            if not isinstance(label, str):
-                label = ""
-            label = label.strip()
-            item = {"key": key}
-            if label:
-                item["label"] = label
-            if item not in normalized:
+            item = _normalize_option_item(entry)
+            if item is not None and item not in normalized:
                 normalized.append(item)
         return normalized
     return default

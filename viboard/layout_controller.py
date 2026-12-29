@@ -1,6 +1,7 @@
 """Layout selection, orientation handling and key-map helpers."""
 import logging
 import os
+from typing import Any
 
 from .constants import (
     DEFAULT_KEYBOARD_LAYOUT,
@@ -149,7 +150,7 @@ class LayoutController(ControllerBase[LayoutHost]):
         self.host.language = language
         target = self.resolve_layout_for_orientation(language, self.current_orientation)
         if target != self.keyboard_layout:
-            self._apply_layout(target)
+            self.apply_layout(target)
         else:
             self.host.settings_io.save_settings()
             self.host.suggestions_ui.set_language(self.host.language)
@@ -259,7 +260,7 @@ class LayoutController(ControllerBase[LayoutHost]):
         if rediscover:
             self.refresh_layout_discovery()
         target = self.normalize_keyboard_layout(self.keyboard_layout)
-        self._apply_layout(target)
+        self.apply_layout(target)
         self.host.settings_ui.refresh_settings_comboboxes()
 
     def reload_layouts(self):
@@ -463,7 +464,7 @@ class LayoutController(ControllerBase[LayoutHost]):
             self.host.language, self.current_orientation
         )
         if target != self.keyboard_layout:
-            self._apply_layout(target)
+            self.apply_layout(target)
         self.refresh_header_layout_selector()
         self.host.settings_ui.refresh_settings_comboboxes()
 
@@ -481,6 +482,11 @@ class LayoutController(ControllerBase[LayoutHost]):
                 }
                 return None
         return self._active_layout_config
+
+    def set_layout_config(self, config):
+        """Replace the active layout configuration and invalidate derived data."""
+        self._active_layout_config = config
+        self.invalidate_effective_layout()
 
     def invalidate_effective_layout(self):
         self._effective_layout = None
@@ -666,142 +672,168 @@ class LayoutController(ControllerBase[LayoutHost]):
             shifted.update(config.get("shifted", {}))
         return shifted
 
-    def _discover_altgr_maps(self):
-        """Discover AltGr characters from the layout and the Gdk keymap.
+    @staticmethod
+    def _gdk_keymap() -> Any:
+        try:
+            display = Gdk.Display.get_default()
+            return (
+                Gdk.Keymap.get_for_display(display)
+                if display is not None
+                else None
+            )
+        except Exception:
+            logger.debug(
+                "Recovered from error in LayoutController._discover_altgr_maps",
+                exc_info=True,
+            )
+            return None
 
-        Layout-declared values always win.  Generated layouts are self
-        contained: their levels were read from the same XKB data the
-        compositor uses, so mixing in the *currently active* Gdk keymap would
-        attach characters from the wrong language on Wayland.
-        """
+    @staticmethod
+    def _load_uinput() -> Any:
+        try:
+            import uinput
+
+            return uinput
+        except ImportError:
+            return None
+
+    @staticmethod
+    def _evdev_code(symbol: Any, uinput: Any) -> Any:
+        if isinstance(symbol, (list, tuple)):
+            candidates = symbol
+        else:
+            candidates = (symbol,)
+        for candidate in candidates:
+            if not isinstance(candidate, str):
+                continue
+            value = getattr(uinput, candidate, None)
+            if isinstance(value, (tuple, list)) and len(value) >= 1:
+                return value[-1]
+        return None
+
+    @staticmethod
+    def _printable_char(code: Any) -> str | None:
+        if not code:
+            return None
+        char = chr(code)
+        if len(char) == 1 and char.isprintable():
+            return char
+        return None
+
+    @staticmethod
+    def _translate_unicode(keymap: Any, hardware_code: int, modifiers: int = 0) -> Any:
+        ok, keyval, _, _level, _ = keymap.translate_keyboard_state(
+            hardware_code, modifiers, 0
+        )
+        return Gdk.keyval_to_unicode(keyval) if ok else None
+
+    def _apply_keymap_translation(
+        self,
+        keymap: Any,
+        key_event: str,
+        symbol: Any,
+        uinput: Any,
+        shifted_map: dict[str, str],
+        altgr_map: dict[str, str],
+        altgr_shift_map: dict[str, str],
+    ) -> None:
+        code = self._evdev_code(symbol, uinput)
+        if code is None:
+            return
+        hardware_code = code + 8
+        primary = self._translate_unicode(keymap, hardware_code)
+        shifted = self._translate_unicode(
+            keymap, hardware_code, Gdk.ModifierType.SHIFT_MASK
+        )
+        shifted_char = self._printable_char(shifted)
+        if shifted_char is not None and shifted != primary:
+            shifted_map[key_event] = shifted_char
+        altgr = self._translate_unicode(
+            keymap, hardware_code, Gdk.ModifierType.MOD5_MASK
+        )
+        altgr_char = self._printable_char(altgr)
+        if altgr_char is not None and altgr not in (primary, shifted):
+            altgr_map[key_event] = altgr_char
+        altgr_shift = self._translate_unicode(
+            keymap,
+            hardware_code,
+            Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.MOD5_MASK,
+        )
+        altgr_shift_char = self._printable_char(altgr_shift)
+        if altgr_shift_char is not None and altgr_shift not in (
+            primary,
+            shifted,
+            altgr,
+        ):
+            altgr_shift_map[key_event] = altgr_shift_char
+
+    def _discovery_key_events(self) -> list[str]:
+        key_events = []
+        for row in self.get_active_key_rows():
+            for key_event in row:
+                if key_event not in key_events:
+                    key_events.append(key_event)
+        return key_events
+
+    def _discover_keymap_maps(
+        self, keymap: Any, uinput: Any, config: Any
+    ) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+        shifted_map: dict[str, str] = {}
+        altgr_map: dict[str, str] = {}
+        altgr_shift_map: dict[str, str] = {}
+        key_map = merge_key_map(config)
+        for key_event in self._discovery_key_events():
+            if key_event in MODIFIER_KEYS:
+                continue
+            try:
+                symbol = key_map.get(key_event, key_event)
+                self._apply_keymap_translation(
+                    keymap,
+                    key_event,
+                    symbol,
+                    uinput,
+                    shifted_map,
+                    altgr_map,
+                    altgr_shift_map,
+                )
+            except Exception:
+                logger.debug(
+                    "Recovered from error in LayoutController._discover_altgr_maps",
+                    exc_info=True,
+                )
+                continue
+        return shifted_map, altgr_map, altgr_shift_map
+
+    def _discover_altgr_maps(self) -> Any:
+        """Discover AltGr characters from the layout and the Gdk keymap."""
         config = self.get_layout_config() or {}
         layout_altgr = dict(config.get("altgr", {}))
         layout_altgr_shift = dict(config.get("altgr_shift", {}))
-        altgr_map = {}
-        altgr_shift_map = {}
-        shifted_map = {}
-
+        shifted_map: dict[str, str] = {}
+        altgr_map: dict[str, str] = {}
+        altgr_shift_map: dict[str, str] = {}
         if not config.get("generated"):
-            try:
-                display = Gdk.Display.get_default()
-                keymap = (
-                    Gdk.Keymap.get_for_display(display)
-                    if display is not None
-                    else None
+            keymap = self._gdk_keymap()
+            uinput = self._load_uinput() if keymap is not None else None
+            if keymap is not None and uinput is not None:
+                shifted_map, altgr_map, altgr_shift_map = (
+                    self._discover_keymap_maps(keymap, uinput, config)
                 )
-            except Exception:
-                logger.debug("Recovered from error in LayoutController._discover_altgr_maps", exc_info=True)
-                keymap = None
-
-            if keymap is not None:
-                try:
-                    import uinput
-                except ImportError:
-                    uinput = None
-
-                if uinput is not None:
-                    def evdev_code(sym):
-                        if isinstance(sym, (list, tuple)):
-                            candidates = sym
-                        else:
-                            candidates = (sym,)
-                        for candidate in candidates:
-                            if not isinstance(candidate, str):
-                                continue
-                            value = getattr(uinput, candidate, None)
-                            if isinstance(value, (tuple, list)) and len(value) >= 1:
-                                return value[-1]
-                        return None
-
-                    key_map = merge_key_map(config)
-                    key_events = []
-                    for row in self.get_active_key_rows():
-                        for key_event in row:
-                            if key_event not in key_events:
-                                key_events.append(key_event)
-
-                    for key_event in key_events:
-                        if key_event in MODIFIER_KEYS:
-                            continue
-                        try:
-                            symbol = key_map.get(key_event, key_event)
-                            code = evdev_code(symbol)
-                            if code is None:
-                                continue
-                            hw = code + 8
-
-                            ok, kv, _, _level, _ = (
-                                keymap.translate_keyboard_state(hw, 0, 0)
-                            )
-                            primary = Gdk.keyval_to_unicode(kv) if ok else None
-
-                            ok, kv, _, _level, _ = (
-                                keymap.translate_keyboard_state(
-                                    hw, Gdk.ModifierType.SHIFT_MASK, 0
-                                )
-                            )
-                            shifted = (
-                                Gdk.keyval_to_unicode(kv) if ok else None
-                            )
-                            if shifted and shifted != primary:
-                                ch = chr(shifted)
-                                if len(ch) == 1 and ch.isprintable():
-                                    shifted_map[key_event] = ch
-
-                            ok, kv, _, _level, _ = (
-                                keymap.translate_keyboard_state(
-                                    hw, Gdk.ModifierType.MOD5_MASK, 0
-                                )
-                            )
-                            altgr = Gdk.keyval_to_unicode(kv) if ok else None
-
-                            ok, kv, _, _level, _ = (
-                                keymap.translate_keyboard_state(
-                                    hw,
-                                    Gdk.ModifierType.SHIFT_MASK
-                                    | Gdk.ModifierType.MOD5_MASK,
-                                    0,
-                                )
-                            )
-                            altgr_shift = (
-                                Gdk.keyval_to_unicode(kv) if ok else None
-                            )
-
-                            if altgr and altgr not in (primary, shifted):
-                                ch = chr(altgr)
-                                if len(ch) == 1 and ch.isprintable():
-                                    altgr_map[key_event] = ch
-
-                            if altgr_shift and altgr_shift not in (
-                                primary,
-                                shifted,
-                                altgr,
-                            ):
-                                ch = chr(altgr_shift)
-                                if len(ch) == 1 and ch.isprintable():
-                                    altgr_shift_map[key_event] = ch
-                        except Exception:
-                            logger.debug("Recovered from error in LayoutController._discover_altgr_maps", exc_info=True)
-                            continue
-
-        # Layout-declared values win over the live keymap.
         altgr_map.update(layout_altgr)
         altgr_shift_map.update(layout_altgr_shift)
-
         self.altgr_map = altgr_map
         self.altgr_shift_map = altgr_shift_map
         self.discovered_shifted_map = shifted_map
         return altgr_map, altgr_shift_map
 
-    def refresh_layout_character_lookup(self):
-        self._discover_altgr_maps()
-        lookup = {}
-        key_labels = self.get_active_key_labels()
-        shifted_map = self.get_active_shifted_map()
 
-        # Hidden keys (for example the number row of the mini layout) are not
-        # in ``rows`` but still need to be reachable through alternatives and
-        # gesture typing.
+
+    def _layout_lookup_key_events(
+        self,
+        key_labels: Any,
+        shifted_map: Any,
+        config: Any,
+    ) -> list[str]:
         key_events = []
         for row in self.get_active_key_rows():
             for key_event in row:
@@ -816,8 +848,6 @@ class LayoutController(ControllerBase[LayoutHost]):
             for key_event in mapping:
                 if key_event not in key_events:
                     key_events.append(key_event)
-
-        config = self.get_layout_config() or {}
         hidden_map = config.get("hidden_alternatives") or {}
         if isinstance(hidden_map, dict):
             for hidden_list in hidden_map.values():
@@ -829,46 +859,48 @@ class LayoutController(ControllerBase[LayoutHost]):
                         and hidden_key not in key_events
                     ):
                         key_events.append(hidden_key)
+        return key_events
 
-        for key_event in key_events:
-            if key_event in MODIFIER_KEYS:
-                continue
+    @staticmethod
+    def _add_key_label_lookup(
+        lookup: dict[str, tuple[str, bool, bool]],
+        key_event: str,
+        key_label: str,
+        shifted_map: Any,
+    ) -> None:
+        if len(key_label) == 1 and key_label.isprintable():
+            if key_label.isalpha():
+                lookup[key_label.lower()] = (key_event, False, False)
+                lookup[key_label.upper()] = (key_event, True, False)
+            else:
+                lookup[key_label] = (key_event, False, False)
+        shifted_label = shifted_map.get(key_event)
+        if (
+            isinstance(shifted_label, str)
+            and len(shifted_label) == 1
+            and shifted_label.isprintable()
+        ):
+            lookup[shifted_label] = (key_event, True, False)
 
-            key_label = key_labels.get(key_event, key_event)
-            if len(key_label) == 1 and key_label.isprintable():
-                if key_label.isalpha():
-                    lookup[key_label.lower()] = (key_event, False, False)
-                    lookup[key_label.upper()] = (key_event, True, False)
-                else:
-                    lookup[key_label] = (key_event, False, False)
-
-            shifted_label = shifted_map.get(key_event)
+    @staticmethod
+    def _add_altgr_lookup(
+        lookup: dict[str, tuple[str, bool, bool]],
+        mapping: Any,
+        shifted: bool,
+    ) -> None:
+        for key_event, char in mapping.items():
             if (
-                isinstance(shifted_label, str)
-                and len(shifted_label) == 1
-                and shifted_label.isprintable()
+                len(char) == 1
+                and char.isprintable()
+                and char not in lookup
             ):
-                lookup[shifted_label] = (key_event, True, False)
+                lookup[char] = (key_event, shifted, True)
 
-        for key_event, altgr_char in self.altgr_map.items():
-            if (
-                len(altgr_char) == 1
-                and altgr_char.isprintable()
-                and altgr_char not in lookup
-            ):
-                lookup[altgr_char] = (key_event, False, True)
-
-        for key_event, char in self.altgr_shift_map.items():
-            if len(char) == 1 and char.isprintable() and char not in lookup:
-                lookup[char] = (key_event, True, True)
-
-        # Layouts may define characters in key_map that are not present as
-        # visible keys. This is what makes it possible to keep a compact
-        # layout while still reaching accented characters through long-press
-        # alternatives. Only explicit layout entries are considered here, so
-        # the default A-Z key map cannot leak characters into unrelated
-        # (for example non-Latin) layouts.
-        layout_key_map = (self.get_layout_config() or {}).get("key_map", {})
+    @staticmethod
+    def _add_layout_key_map_lookup(
+        lookup: dict[str, tuple[str, bool, bool]],
+        layout_key_map: Any,
+    ) -> None:
         for key_label in layout_key_map:
             if len(key_label) != 1 or not key_label.isalpha():
                 continue
@@ -879,9 +911,33 @@ class LayoutController(ControllerBase[LayoutHost]):
             if len(upper) == 1 and upper not in lookup:
                 lookup[upper] = (key_label, True, False)
 
+    def refresh_layout_character_lookup(self) -> None:
+        self._discover_altgr_maps()
+        lookup: dict[str, tuple[str, bool, bool]] = {}
+        key_labels = self.get_active_key_labels()
+        shifted_map = self.get_active_shifted_map()
+        config = self.get_layout_config() or {}
+        key_events = self._layout_lookup_key_events(
+            key_labels, shifted_map, config
+        )
+        for key_event in key_events:
+            if key_event in MODIFIER_KEYS:
+                continue
+            self._add_key_label_lookup(
+                lookup,
+                key_event,
+                key_labels.get(key_event, key_event),
+                shifted_map,
+            )
+        self._add_altgr_lookup(lookup, self.altgr_map, False)
+        self._add_altgr_lookup(lookup, self.altgr_shift_map, True)
+        layout_key_map = (self.get_layout_config() or {}).get("key_map", {})
+        self._add_layout_key_map_lookup(lookup, layout_key_map)
         self.layout_character_lookup = lookup
         self.refresh_key_alternatives()
         self.refresh_row_key_alternatives()
+
+
 
     def _visible_key_events(self):
         events = []
@@ -1155,10 +1211,11 @@ class LayoutController(ControllerBase[LayoutHost]):
         self.host.layout_preferences.setdefault(language, {})[
             self.current_orientation
         ] = normalized_layout
-        self._apply_layout(normalized_layout)
+        self.apply_layout(normalized_layout)
         self.host.settings_ui.refresh_settings_comboboxes()
 
-    def _apply_layout(self, layout_key):
+    def apply_layout(self, layout_key):
+        """Apply a layout by key and refresh all dependent UI state."""
         self.host.input.cancel_press_session()
         normalized_layout = self.normalize_keyboard_layout(layout_key)
         self.keyboard_layout = normalized_layout

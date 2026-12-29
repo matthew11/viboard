@@ -913,9 +913,7 @@ class HunspellDictionary(DictionaryEngine):
             if not self._stop.is_set():
                 self._notify_pre_generated()
 
-    def _run_pre_generate_worker(
-        self, affix_path: str, signature: Mapping[str, Any]
-    ) -> tuple[str, str, set[str] | None]:
+    def _prepare_pre_generate_stream(self) -> tuple[str | None, str | None]:
         cache_dir = cache_dir_for(self._cache_dir)
         try:
             os.makedirs(cache_dir, exist_ok=True)
@@ -925,9 +923,14 @@ class HunspellDictionary(DictionaryEngine):
                 dir=cache_dir,
             )
         except OSError as exc:
-            return "failed", f"cannot create cache directory ({exc})", None
+            return None, f"cannot create cache directory ({exc})"
         os.close(stream_descriptor)
-        payload = {
+        return stream_path, None
+
+    def _pre_generate_payload(
+        self, affix_path: str, stream_path: str
+    ) -> dict[str, Any]:
+        return {
             "dictionary_path": self.dictionary_path,
             "affix_path": affix_path,
             "max_words": self.pre_generate_limit,
@@ -941,81 +944,136 @@ class HunspellDictionary(DictionaryEngine):
             "forms": self.form_options,
             "stream_path": stream_path,
         }
+
+    def _start_pre_generate_worker(
+        self, payload: dict[str, Any]
+    ) -> tuple[subprocess.Popen[str] | None, tuple[str, str] | None]:
+        if self._pre_generate_cancel_event.is_set():
+            return None, ("cancelled", "cancelled by user")
+        process = self._spawn_pre_generate_worker()
+        stdin = process.stdin
+        stdout = process.stdout
+        if stdin is None or stdout is None:
+            self._terminate_process(process)
+            return None, ("failed", "worker pipes unavailable")
+        with self._state_lock:
+            if self._stop.is_set():
+                self._terminate_process(process)
+                return None, ("failed", "cancelled")
+            if self._pre_generate_cancel_event.is_set():
+                self._terminate_process(process)
+                return None, ("cancelled", "cancelled by user")
+            self._pre_generate_process = process
+        stdin.write(json.dumps(payload))
+        stdin.close()
+        return process, None
+
+    def _consume_worker_line(
+        self, line: str, diagnostics: list[str]
+    ) -> tuple[str, str] | None:
+        try:
+            message = json.loads(line)
+        except (TypeError, ValueError):
+            stripped = line.strip()
+            if stripped:
+                diagnostics.append(stripped)
+                if len(diagnostics) > 8:
+                    diagnostics[:] = diagnostics[-8:]
+            return None
+        if not isinstance(message, dict):
+            return None
+        if message.get("type") == "progress":
+            self.pre_generate_progress = message
+        elif message.get("type") == "done":
+            return (
+                str(message.get("status", "failed")),
+                str(message.get("reason", "")),
+            )
+        return None
+
+    def _read_worker_messages(
+        self,
+        stdout: Any,
+        diagnostics: list[str],
+        status: str,
+        reason: str,
+    ) -> tuple[str, str, bool]:
+        cancelled = False
+        for line in stdout:
+            if (
+                self._stop.is_set()
+                or self._pre_generate_cancel_event.is_set()
+            ):
+                cancelled = self._pre_generate_cancel_event.is_set()
+                break
+            result = self._consume_worker_line(line, diagnostics)
+            if result is not None:
+                status, reason = result
+        return status, reason, cancelled
+
+    def _finish_pre_generate_worker_result(
+        self,
+        process: subprocess.Popen[str],
+        stream_path: str,
+        status: str,
+        reason: str,
+        diagnostics: list[str],
+        cancelled: bool,
+    ) -> tuple[str, str, set[str] | None]:
+        returncode = process.wait()
+        if self._stop.is_set():
+            return "failed", "cancelled", None
+        if cancelled or self._pre_generate_cancel_event.is_set():
+            return "cancelled", "cancelled by user", None
+        if returncode != 0 and status != "complete":
+            detail = diagnostics[-1] if diagnostics else "no diagnostics"
+            return (
+                "failed",
+                f"worker exit code {returncode}: {detail}",
+                None,
+            )
+        if status != "complete" and _diagnostic_summary(diagnostics):
+            reason = f"{reason} ({_diagnostic_summary(diagnostics)})"
+        if status == "complete":
+            expanded, read_status = self._read_pre_generate_stream(
+                stream_path
+            )
+            if read_status == "cancelled":
+                return "cancelled", "cancelled by user", None
+            if read_status != "complete":
+                return read_status, "stream limit or read failure", None
+            return status, reason, expanded
+        return status, reason, None
+
+    def _run_pre_generate_worker(
+        self, affix_path: str, signature: Mapping[str, Any]
+    ) -> tuple[str, str, set[str] | None]:
+        stream_path, failure = self._prepare_pre_generate_stream()
+        if stream_path is None:
+            return "failed", failure or "", None
+        payload = self._pre_generate_payload(affix_path, stream_path)
         process: subprocess.Popen[str] | None = None
+        diagnostics: list[str] = []
         status = "failed"
         reason = "worker did not finish"
-        expanded = None
-        diagnostics = []
         cancelled = False
         try:
-            if self._pre_generate_cancel_event.is_set():
-                return "cancelled", "cancelled by user", None
-            process = self._spawn_pre_generate_worker()
-            stdin = process.stdin
-            stdout = process.stdout
-            if stdin is None or stdout is None:
-                self._terminate_process(process)
-                return "failed", "worker pipes unavailable", None
-            with self._state_lock:
-                if self._stop.is_set():
-                    self._terminate_process(process)
-                    return "failed", "cancelled", None
-                if self._pre_generate_cancel_event.is_set():
-                    self._terminate_process(process)
-                    return "cancelled", "cancelled by user", None
-                self._pre_generate_process = process
-            stdin.write(json.dumps(payload))
-            stdin.close()
-            for line in stdout:
-                if (
-                    self._stop.is_set()
-                    or self._pre_generate_cancel_event.is_set()
-                ):
-                    cancelled = self._pre_generate_cancel_event.is_set()
-                    self._terminate_process(process)
-                    break
+            process, start_error = self._start_pre_generate_worker(payload)
+            if start_error is not None:
+                return start_error[0], start_error[1], None
+            if process is None:
+                return "failed", "worker did not start", None
+            status, reason, cancelled = self._read_worker_messages(
+                process.stdout, diagnostics, status, reason
+            )
+            if process.stdout is not None:
                 try:
-                    message = json.loads(line)
-                except (TypeError, ValueError):
-                    stripped = line.strip()
-                    if stripped:
-                        diagnostics.append(stripped)
-                        diagnostics = diagnostics[-8:]
-                    continue
-                if not isinstance(message, dict):
-                    continue
-                if message.get("type") == "progress":
-                    self.pre_generate_progress = message
-                elif message.get("type") == "done":
-                    status = str(message.get("status", "failed"))
-                    reason = str(message.get("reason", ""))
-            try:
-                stdout.close()
-            except OSError:
-                pass
-            returncode = process.wait()
-            if self._stop.is_set():
-                return "failed", "cancelled", None
-            if cancelled or self._pre_generate_cancel_event.is_set():
-                return "cancelled", "cancelled by user", None
-            if returncode != 0 and status != "complete":
-                detail = diagnostics[-1] if diagnostics else "no diagnostics"
-                return (
-                    "failed",
-                    f"worker exit code {returncode}: {detail}",
-                    None,
-                )
-            if status != "complete" and _diagnostic_summary(diagnostics):
-                reason = f"{reason} ({_diagnostic_summary(diagnostics)})"
-            if status == "complete":
-                expanded, read_status = self._read_pre_generate_stream(
-                    stream_path
-                )
-                if read_status == "cancelled":
-                    return "cancelled", "cancelled by user", None
-                if read_status != "complete":
-                    return read_status, "stream limit or read failure", None
-            return status, reason, expanded
+                    process.stdout.close()
+                except OSError:
+                    pass
+            return self._finish_pre_generate_worker_result(
+                process, stream_path, status, reason, diagnostics, cancelled
+            )
         except OSError as exc:
             return "failed", str(exc), None
         finally:
@@ -1029,6 +1087,7 @@ class HunspellDictionary(DictionaryEngine):
                 os.unlink(stream_path)
             except OSError:
                 pass
+
 
     def _spawn_pre_generate_worker(self) -> subprocess.Popen[str]:
         package_root = os.path.dirname(
@@ -1318,6 +1377,102 @@ class HunspellDictionary(DictionaryEngine):
     ) -> bool:
         return cls._route_match_end(route, observed) is not None
 
+    @staticmethod
+    def _gesture_route_filter(
+        observed: str, allowed: set[str]
+    ) -> Callable[[str], bool]:
+        find = observed.find
+
+        def route_filter(word: str) -> bool:
+            previous = None
+            position = 0
+            for char in word:
+                if char == previous:
+                    continue
+                if char not in allowed:
+                    return False
+                index = find(char, position)
+                if index < 0:
+                    return False
+                position = index + 1
+                previous = char
+            return True
+
+        return route_filter
+
+    @staticmethod
+    def _gesture_normalize_generated(word: str) -> str | None:
+        if len(word) < 2:
+            return None
+        return word
+
+    def _gesture_suffix_stems(
+        self, observed: str, allowed: set[str]
+    ) -> list[tuple[float, int, str, tuple[int, ...]]]:
+        matching_stems = []
+        observed_start = observed[0]
+        observed_length = len(observed)
+        find = observed.find
+        for route, word, flags in self._gesture_entries_by_first.get(
+            observed_start, ()
+        ):
+            if route[0] != observed_start:
+                continue
+            position = 0
+            for char in route:
+                index = find(char, position)
+                if index < 0:
+                    break
+                position = index + 1
+            else:
+                if position >= observed_length:
+                    continue
+                if any(char not in allowed for char in route):
+                    continue
+                matching_stems.append(
+                    (position / len(route), -len(route), word, flags)
+                )
+        return matching_stems
+
+    def _gesture_prefix_stems(
+        self,
+        observed: str,
+        allowed: set[str],
+        starts: set[str],
+        route_filter: Callable[[str], bool],
+        normalize_generated: Callable[[str], str | None],
+        affix: HunspellAffix,
+    ) -> list[tuple[float, int, str, tuple[int, ...]]]:
+        prefix_stems = []
+        find = observed.find
+        prefix_rules = affix.prefix_rules
+        for route, word, flags in self._prefix_gesture_entries:
+            position = 0
+            for char in route:
+                index = find(char, position)
+                if index < 0:
+                    break
+                position = index + 1
+            else:
+                if any(char not in allowed for char in route):
+                    continue
+                for flag in flags:
+                    rules = prefix_rules.get(flag)
+                    if not rules:
+                        continue
+                    if self._prefix_route_matches(
+                        word,
+                        rules,
+                        route_filter,
+                        starts,
+                        normalize_generated,
+                    ):
+                        prefix_stems.append(
+                            (position / len(route), -len(route), word, flags)
+                        )
+                        break
+        return prefix_stems
+
     def gesture_candidates(
         self,
         observed_route: Sequence[str],
@@ -1344,91 +1499,33 @@ class HunspellDictionary(DictionaryEngine):
         if not starts or not ends:
             return ()
 
-        find = observed.find
-        observed_length = len(observed)
-        allowed_local = allowed
-
-        def route_filter(word: str) -> bool:
-            previous = None
-            position = 0
-            for char in word:
-                if char == previous:
-                    continue
-                if char not in allowed_local:
-                    return False
-                index = find(char, position)
-                if index < 0:
-                    return False
-                position = index + 1
-                previous = char
-            return True
-
-        def normalize_generated(word: str) -> str | None:
-            if len(word) < 2:
-                return None
-            return word
-
-        observed_start = observed[0]
-        prefix_rules = affix.prefix_rules
         form_options = self.form_options
         allow_prefixes = bool(form_options.get("prefixes", True))
         allow_suffixes = bool(form_options.get("suffixes", True))
         if not allow_prefixes and not allow_suffixes:
             return ()
-        matching_stems = []
-        if allow_suffixes:
-            for route, word, flags in self._gesture_entries_by_first.get(
-                observed_start, ()
-            ):
-                if route[0] != observed_start:
-                    continue
-                position = 0
-                for char in route:
-                    index = find(char, position)
-                    if index < 0:
-                        break
-                    position = index + 1
-                else:
-                    if position >= observed_length:
-                        continue
-                    if any(char not in allowed_local for char in route):
-                        continue
-                    matching_stems.append(
-                        (position / len(route), -len(route), word, flags)
-                    )
-
-        prefix_stems = []
-        if allow_prefixes:
-            for route, word, flags in self._prefix_gesture_entries:
-                position = 0
-                for char in route:
-                    index = find(char, position)
-                    if index < 0:
-                        break
-                    position = index + 1
-                else:
-                    if any(char not in allowed_local for char in route):
-                        continue
-                    for flag in flags:
-                        rules = prefix_rules.get(flag)
-                        if not rules:
-                            continue
-                        if self._prefix_route_matches(
-                            word,
-                            rules,
-                            route_filter,
-                            starts,
-                            normalize_generated,
-                        ):
-                            prefix_stems.append(
-                                (position / len(route), -len(route), word, flags)
-                            )
-                            break
+        route_filter = self._gesture_route_filter(observed, allowed)
+        normalize_generated = self._gesture_normalize_generated
+        matching_stems = (
+            self._gesture_suffix_stems(observed, allowed)
+            if allow_suffixes
+            else []
+        )
+        prefix_stems = (
+            self._gesture_prefix_stems(
+                observed,
+                allowed,
+                starts,
+                route_filter,
+                normalize_generated,
+                affix,
+            )
+            if allow_prefixes
+            else []
+        )
 
         matching_stems.sort(key=lambda item: (item[0], item[1], item[2]))
-        matching_stems = matching_stems[
-            : gesture_limits["max_stems"]
-        ]
+        matching_stems = matching_stems[: gesture_limits["max_stems"]]
         prefix_stems.sort(key=lambda item: (item[0], item[1], item[2]))
         prefix_stems = prefix_stems[
             : gesture_limits["max_prefix_stems"]
@@ -1444,6 +1541,28 @@ class HunspellDictionary(DictionaryEngine):
             for _ratio, _length, word, flags in prefix_stems
         )
 
+        return self._collect_gesture_forms(
+            work,
+            affix,
+            gesture_limits,
+            max_words,
+            form_options,
+            route_filter,
+            starts,
+            ends,
+        )
+
+    def _collect_gesture_forms(
+        self,
+        work: list[tuple[str, tuple[int, ...], bool]],
+        affix: HunspellAffix,
+        gesture_limits: Mapping[str, int],
+        max_words: int,
+        form_options: Mapping[str, bool],
+        route_filter: Callable[[str], bool],
+        starts: set[str],
+        ends: set[str],
+    ) -> tuple[str, ...]:
         results = []
         seen = set()
         for word, flags, include_prefixes in work:
@@ -1539,6 +1658,179 @@ class HunspellDictionary(DictionaryEngine):
         matches.sort(key=lambda word: (len(word), word))
         return matches[:limit]
 
+    @staticmethod
+    def _add_derived_forms(
+        derived: set[str],
+        forms: Iterable[str],
+        prefix: str,
+        max_results: int,
+    ) -> None:
+        for form in forms:
+            if form and form != prefix and form.startswith(prefix):
+                derived.add(form)
+        if len(derived) > max_results:
+            shortest = sorted(
+                derived,
+                key=lambda word: (len(word), word),
+            )[:max_results]
+            derived.clear()
+            derived.update(shortest)
+
+    def _collect_derived_suffixes(
+        self,
+        affix: HunspellAffix,
+        prefix: str,
+        suggestion_limits: Mapping[str, int],
+        add_forms: Callable[[Iterable[str]], None],
+    ) -> bool:
+        max_stems = suggestion_limits["max_stems"]
+        max_forms_per_stem = suggestion_limits["max_forms_per_stem"]
+        max_steps = suggestion_limits["max_steps"]
+        min_prefix_length = suggestion_limits["min_prefix_length"]
+        if (
+            not self.form_options.get("suffixes", True)
+            or not self._suggestion_stems
+            or len(prefix) < min_prefix_length
+        ):
+            return True
+        stems = self._suggestion_stems
+        candidate_stems = []
+        seen_stems = set()
+        # A stem may already be slightly shorter than the typed prefix
+        # (for example typing "láthatatlanu" while the base stem is
+        # "láthatatlan" with the suffix "ul").
+        for length in range(len(prefix) - 1, 1, -1):
+            stem_word = prefix[:length]
+            flags = self._suggestion_flags_by_word.get(stem_word)
+            if flags is not None:
+                candidate_stems.append((stem_word, flags))
+                seen_stems.add(stem_word)
+                if len(candidate_stems) >= max_stems:
+                    break
+        lower = bisect.bisect_left(stems, (prefix,))
+        upper = bisect.bisect_left(stems, (prefix + "\U0010ffff",))
+        count = upper - lower
+        if count > 0:
+            end = min(upper, lower + max_stems)
+            for index in range(lower, end):
+                word, flags = stems[index]
+                if word not in seen_stems:
+                    candidate_stems.append((word, flags))
+                    seen_stems.add(word)
+                    if len(candidate_stems) >= max_stems:
+                        break
+        for word, flags in candidate_stems:
+            if self._stop.is_set():
+                return False
+            try:
+                forms = affix.expand_word(
+                    word,
+                    flags,
+                    self.normalize_word,
+                    max_depth=self.generation_limits["max_depth"],
+                    max_forms=max_forms_per_stem,
+                    max_word_length=self.generation_limits[
+                        "max_word_length"
+                    ],
+                    cancelled=self._stop.is_set,
+                    include_prefixes=False,
+                    form_options=self.form_options,
+                    result_prefix=prefix,
+                    raise_on_limit=False,
+                    max_steps=max_steps,
+                )
+            except (
+                AffixLimitExceeded,
+                UnsupportedAffixError,
+            ):
+                continue
+            add_forms(forms)
+        return True
+
+    def _collect_derived_prefixes(
+        self,
+        affix: HunspellAffix,
+        prefix: str,
+        suggestion_limits: Mapping[str, int],
+        add_forms: Callable[[Iterable[str]], None],
+    ) -> bool:
+        if (
+            not self.form_options.get("prefixes", True)
+            or not self._suggestion_prefix_rules
+        ):
+            return True
+        max_prefix_stems = suggestion_limits["max_prefix_stems"]
+        max_forms_per_stem = suggestion_limits["max_forms_per_stem"]
+        max_steps = suggestion_limits["max_steps"]
+        candidates = {}
+        remaining = max_prefix_stems
+        for flag, rule in self._suggestion_prefix_rules:
+            if remaining <= 0 or self._stop.is_set():
+                break
+            add = rule.add
+            if not add:
+                continue
+            if prefix.startswith(add):
+                remainder = prefix[len(add) :]
+                required = rule.strip + remainder
+                items = self._suggestion_prefix_stems.get(flag)
+                if not items:
+                    continue
+                lower = bisect.bisect_left(items, (required,))
+                upper = bisect.bisect_left(
+                    items, (required + "\U0010ffff",)
+                )
+                for word, flags in items[lower:upper]:
+                    if word not in candidates:
+                        candidates[word] = flags
+                        remaining -= 1
+                        if remaining <= 0:
+                            break
+            elif add.startswith(prefix):
+                required = rule.strip
+                items = self._suggestion_prefix_stems_shortest.get(flag)
+                if not items:
+                    continue
+                for word, flags in items:
+                    if required and not word.startswith(required):
+                        continue
+                    if word not in candidates:
+                        candidates[word] = flags
+                        remaining -= 1
+                        if remaining <= 0:
+                            break
+
+        prefix_options = dict(self.form_options)
+        prefix_options["suffixes"] = False
+        prefix_options["cross_product"] = False
+        for word, flags in candidates.items():
+            if self._stop.is_set():
+                return False
+            try:
+                forms = affix.expand_word(
+                    word,
+                    flags,
+                    self.normalize_word,
+                    max_depth=self.generation_limits["max_depth"],
+                    max_forms=max_forms_per_stem,
+                    max_word_length=self.generation_limits[
+                        "max_word_length"
+                    ],
+                    cancelled=self._stop.is_set,
+                    include_prefixes=True,
+                    form_options=prefix_options,
+                    result_prefix=prefix,
+                    raise_on_limit=False,
+                    max_steps=max_steps,
+                )
+            except (
+                AffixLimitExceeded,
+                UnsupportedAffixError,
+            ):
+                continue
+            add_forms(forms)
+        return True
+
     def _derived_suggestions(self, prefix: str, limit: int) -> list[str]:
         affix = self._affix
         if affix is None or not prefix:
@@ -1547,166 +1839,20 @@ class HunspellDictionary(DictionaryEngine):
             return []
         suggestion_limits = self.suggestion_limits
         max_results = suggestion_limits["max_results"]
-        max_stems = suggestion_limits["max_stems"]
-        max_prefix_stems = suggestion_limits["max_prefix_stems"]
-        max_forms_per_stem = suggestion_limits["max_forms_per_stem"]
-        max_steps = suggestion_limits["max_steps"]
-        min_prefix_length = suggestion_limits["min_prefix_length"]
-        derived = set()
+        derived: set[str] = set()
 
         def add_forms(forms: Iterable[str]) -> None:
-            for form in forms:
-                if form and form != prefix and form.startswith(prefix):
-                    derived.add(form)
-            if len(derived) > max_results:
-                shortest = sorted(
-                    derived,
-                    key=lambda word: (len(word), word),
-                )[:max_results]
-                derived.clear()
-                derived.update(shortest)
+            self._add_derived_forms(derived, forms, prefix, max_results)
 
-        if (
-            self.form_options.get("suffixes", True)
-            and self._suggestion_stems
-            and len(prefix) >= min_prefix_length
+        if not self._collect_derived_suffixes(
+            affix, prefix, suggestion_limits, add_forms
         ):
-            stems = self._suggestion_stems
-            candidate_stems = []
-            seen_stems = set()
-            # A stem may already be slightly shorter than the typed prefix
-            # (for example typing "láthatatlanu" while the base stem is
-            # "láthatatlan" with the suffix "ul").
-            for length in range(len(prefix) - 1, 1, -1):
-                stem_word = prefix[:length]
-                flags = self._suggestion_flags_by_word.get(stem_word)
-                if flags is not None:
-                    candidate_stems.append((stem_word, flags))
-                    seen_stems.add(stem_word)
-                    if len(candidate_stems) >= max_stems:
-                        break
-            lower = bisect.bisect_left(stems, (prefix,))
-            upper = bisect.bisect_left(
-                stems, (prefix + "\U0010ffff",)
-            )
-            count = upper - lower
-            if count > 0:
-                end = min(
-                    upper,
-                    lower + max_stems,
-                )
-                for index in range(lower, end):
-                    word, flags = stems[index]
-                    if word not in seen_stems:
-                        candidate_stems.append((word, flags))
-                        seen_stems.add(word)
-                        if len(candidate_stems) >= max_stems:
-                            break
-            for word, flags in candidate_stems:
-                if self._stop.is_set():
-                    return []
-                try:
-                    forms = affix.expand_word(
-                        word,
-                        flags,
-                        self.normalize_word,
-                        max_depth=self.generation_limits["max_depth"],
-                        max_forms=max_forms_per_stem,
-                        max_word_length=self.generation_limits[
-                            "max_word_length"
-                        ],
-                        cancelled=self._stop.is_set,
-                        include_prefixes=False,
-                        form_options=self.form_options,
-                        result_prefix=prefix,
-                        raise_on_limit=False,
-                        max_steps=max_steps,
-                    )
-                except (
-                    AffixLimitExceeded,
-                    UnsupportedAffixError,
-                ):
-                    continue
-                add_forms(forms)
-
-        if (
-            self.form_options.get("prefixes", True)
-            and self._suggestion_prefix_rules
+            return []
+        if not self._collect_derived_prefixes(
+            affix, prefix, suggestion_limits, add_forms
         ):
-            candidates = {}
-            remaining = max_prefix_stems
-            for flag, rule in self._suggestion_prefix_rules:
-                if remaining <= 0 or self._stop.is_set():
-                    break
-                add = rule.add
-                if not add:
-                    continue
-                if prefix.startswith(add):
-                    remainder = prefix[len(add) :]
-                    required = rule.strip + remainder
-                    items = self._suggestion_prefix_stems.get(flag)
-                    if not items:
-                        continue
-                    lower = bisect.bisect_left(items, (required,))
-                    upper = bisect.bisect_left(
-                        items, (required + "\U0010ffff",)
-                    )
-                    for word, flags in items[lower:upper]:
-                        if word not in candidates:
-                            candidates[word] = flags
-                            remaining -= 1
-                            if remaining <= 0:
-                                break
-                elif add.startswith(prefix):
-                    required = rule.strip
-                    items = self._suggestion_prefix_stems_shortest.get(
-                        flag
-                    )
-                    if not items:
-                        continue
-                    for word, flags in items:
-                        if required and not word.startswith(required):
-                            continue
-                        if word not in candidates:
-                            candidates[word] = flags
-                            remaining -= 1
-                            if remaining <= 0:
-                                break
-
-            prefix_options = dict(self.form_options)
-            prefix_options["suffixes"] = False
-            prefix_options["cross_product"] = False
-            for word, flags in candidates.items():
-                if self._stop.is_set():
-                    return []
-                try:
-                    forms = affix.expand_word(
-                        word,
-                        flags,
-                        self.normalize_word,
-                        max_depth=self.generation_limits["max_depth"],
-                        max_forms=max_forms_per_stem,
-                        max_word_length=self.generation_limits[
-                            "max_word_length"
-                        ],
-                        cancelled=self._stop.is_set,
-                        include_prefixes=True,
-                        form_options=prefix_options,
-                        result_prefix=prefix,
-                        raise_on_limit=False,
-                        max_steps=max_steps,
-                    )
-                except (
-                    AffixLimitExceeded,
-                    UnsupportedAffixError,
-                ):
-                    continue
-                add_forms(forms)
-
-        return sorted(
-            derived,
-            key=lambda word: (len(word), word),
-        )
+            return []
+        return sorted(derived, key=lambda word: (len(word), word))
 
     def find_dictionary_path(
         self, search_dirs: Sequence[str] | None = None

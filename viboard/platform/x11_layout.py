@@ -19,6 +19,7 @@ import ctypes.util
 import logging
 from functools import lru_cache
 
+from .x11_ctypes import configure_x11_property_api
 from .xkb_layouts import available_layouts
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,11 @@ def _layout_description_map():
                     (code, variant.name),
                 )
     return mapping
+
+
+def clear_layout_description_cache() -> None:
+    """Clear the cached XKB layout description lookup table."""
+    _layout_description_map.cache_clear()
 
 
 def layout_from_description(description):
@@ -81,38 +87,21 @@ def parse_xkb_rules_names(raw):
     return tuple(options), model
 
 
-@lru_cache(maxsize=1)
-def _x11_property_library():
-    library_name = ctypes.util.find_library("X11")
+def build_x11_property_library(find_library, cdll_factory):
+    """Load and configure the X11 property library using injected loaders."""
+    library_name = find_library("X11")
     if not library_name:
         return None
-    lib = ctypes.CDLL(library_name)
-    lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
-    lib.XOpenDisplay.restype = ctypes.c_void_p
-    lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    lib.XCloseDisplay.restype = ctypes.c_int
-    lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-    lib.XDefaultRootWindow.restype = ctypes.c_ulong
-    lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-    lib.XInternAtom.restype = ctypes.c_ulong
-    lib.XGetWindowProperty.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_ulong,
-        ctypes.c_ulong,
-        ctypes.c_long,
-        ctypes.c_long,
-        ctypes.c_int,
-        ctypes.c_ulong,
-        ctypes.POINTER(ctypes.c_ulong),
-        ctypes.POINTER(ctypes.c_int),
-        ctypes.POINTER(ctypes.c_ulong),
-        ctypes.POINTER(ctypes.c_ulong),
-        ctypes.POINTER(ctypes.c_void_p),
-    ]
-    lib.XGetWindowProperty.restype = ctypes.c_int
+    lib = cdll_factory(library_name)
+    configure_x11_property_api(lib)
     lib.XFree.argtypes = [ctypes.c_void_p]
     lib.XFree.restype = ctypes.c_int
     return lib
+
+
+@lru_cache(maxsize=1)
+def _x11_property_library():
+    return build_x11_property_library(ctypes.util.find_library, ctypes.CDLL)
 
 
 def read_xkb_rules_names_raw():
@@ -163,10 +152,11 @@ def read_xkb_rules_names_raw():
         return None
 
 
-def read_xkb_config():
+def read_xkb_config(raw_reader=None):
     """Return ``(xkb_options, xkb_model)`` from the X server properties."""
     try:
-        return parse_xkb_rules_names(read_xkb_rules_names_raw())
+        reader = raw_reader or read_xkb_rules_names_raw
+        return parse_xkb_rules_names(reader())
     except Exception:
         logger.debug("Recovered from error in read_xkb_config", exc_info=True)
         return (), "pc105"
@@ -175,22 +165,27 @@ def read_xkb_config():
 class X11LayoutDetector:
     """Lazily connect to XCB/XKB and query the active keyboard layout."""
 
-    def __init__(self):
-        self._xcb = None
-        self._xkb_x11 = None
-        self._xkb = None
-        self._connection = None
-        self._context = None
-        self._device_id = None
+    def __init__(
+        self,
+        *,
+        find_library=None,
+        load_library=None,
+        xcb=None,
+        xkb_x11=None,
+        xkb=None,
+        connection=None,
+        context=None,
+        device_id=None,
+    ):
+        self._find_library = find_library or ctypes.util.find_library
+        self._load_library = load_library or ctypes.CDLL
+        self._xcb = xcb
+        self._xkb_x11 = xkb_x11
+        self._xkb = xkb
+        self._connection = connection
+        self._context = context
+        self._device_id = device_id
         self._failed = False
-
-    @staticmethod
-    def _find_library(name):
-        return ctypes.util.find_library(name)
-
-    @staticmethod
-    def _load_library(name):
-        return ctypes.CDLL(name)
 
     def _load_libraries(self):
         xcb_name = self._find_library("xcb")

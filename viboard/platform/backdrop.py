@@ -82,9 +82,21 @@ class BackdropController:
         except (AttributeError, TypeError):
             pass
 
+    @property
+    def backend(self) -> BackdropBackend | None:
+        """The active compositor blur backend, if created."""
+        return self._backend
+
+    @property
+    def last_region(self) -> list[BackdropRect] | None:
+        """The blur region most recently applied to the backend."""
+        if self._last_region is None:
+            return None
+        return list(self._last_region)
+
     def _connecting(self) -> None:
         try:
-            self.host.connect("size-allocate", self._on_size_allocate)
+            self.host.connect("size-allocate", self.on_size_allocate)
             self.host.connect("map-event", self._on_map_event)
             self.host.connect("unmap-event", self._on_unmap_event)
             self.host.connect("notify::visible", self._on_visible_changed)
@@ -119,7 +131,8 @@ class BackdropController:
         self._apply_region()
         return False
 
-    def _on_size_allocate(self, _widget: Any, allocation: Any = None) -> bool:
+    def on_size_allocate(self, _widget: Any, allocation: Any = None) -> bool:
+        """Apply the blur region for the supplied widget allocation."""
         if self._should_apply():
             width = getattr(allocation, "width", None)
             height = getattr(allocation, "height", None)

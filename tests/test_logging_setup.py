@@ -82,6 +82,21 @@ def test_null_input_backend_warns_through_logging(caplog, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_broad_exception_handlers_stay_within_budget():
+    broad_handlers = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ExceptHandler)
+                and isinstance(node.type, ast.Name)
+                and node.type.id == "Exception"
+            ):
+                broad_handlers.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+
+    assert len(broad_handlers) <= 96, broad_handlers
+
+
 def test_production_code_has_no_print_calls_or_silent_broad_exceptions():
     print_calls = []
     silent_handlers = []

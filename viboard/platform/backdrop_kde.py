@@ -8,10 +8,24 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
+from ..gtk import GLib
 from .backdrop import BackdropBackend
 from .panel_x11 import X11DisplayConnection
 
 logger = logging.getLogger(__name__)
+
+_BOUNDARY_ERRORS = (
+    GLib.Error,
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    IndexError,
+    ctypes.ArgumentError,
+)
+
 
 BLUR_REGION_PROPERTY = "_KDE_NET_WM_BLUR_BEHIND_REGION"
 WL_MARSHAL_FLAG_DESTROY = 1
@@ -30,7 +44,7 @@ def _gobject_pointer(obj: Any) -> int | None:
             ctypes.c_char_p,
         ]
         return pycapsule_get_pointer(capsule, None)
-    except Exception:
+    except _BOUNDARY_ERRORS:
         logger.debug("Recovered from error in _gobject_pointer", exc_info=True)
         return None
 
@@ -38,10 +52,20 @@ def _gobject_pointer(obj: Any) -> int | None:
 class X11BackdropBlur(BackdropBackend):
     """Set the KWin blur-behind region property on an X11 window."""
 
-    def __init__(self, host: Any) -> None:
+    def __init__(
+        self,
+        host: Any,
+        *,
+        connection: Any = None,
+        xid: int | None = None,
+        connection_factory: Any = None,
+        xid_getter: Any = None,
+    ) -> None:
         self.host = host
-        self._connection: X11DisplayConnection | None = None
-        self._xid: int | None = None
+        self._connection: X11DisplayConnection | None = connection
+        self._xid: int | None = xid
+        self._connection_factory = connection_factory or X11DisplayConnection
+        self._xid_getter = xid_getter
 
     def _ensure(self) -> bool:
         if self._xid is not None and self._connection is not None:
@@ -50,16 +74,19 @@ class X11BackdropBlur(BackdropBackend):
         if gdk_window is None:
             return False
         try:
-            import gi
+            if self._xid_getter is not None:
+                xid = int(self._xid_getter(gdk_window))
+            else:
+                import gi
 
-            gi.require_version("GdkX11", "3.0")
-            from gi.repository import GdkX11
+                gi.require_version("GdkX11", "3.0")
+                from gi.repository import GdkX11
 
-            xid = int(GdkX11.X11Window.get_xid(gdk_window))
-        except Exception:
+                xid = int(GdkX11.X11Window.get_xid(gdk_window))
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11BackdropBlur._ensure", exc_info=True)
             return False
-        connection = X11DisplayConnection()
+        connection = self._connection_factory()
         if not connection.open():
             return False
         self._connection = connection
@@ -77,7 +104,7 @@ class X11BackdropBlur(BackdropBackend):
             return False
         try:
             scale = max(1, int(self.host.get_scale_factor()))
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in X11BackdropBlur.set_region", exc_info=True)
             scale = 1
         values = []
@@ -132,6 +159,9 @@ class _WlInterface(ctypes.Structure):
         ("event_count", ctypes.c_int),
         ("events", ctypes.POINTER(_WlMessage)),
     ]
+
+
+WlInterface = _WlInterface
 
 
 class _WlArgument(ctypes.Union):
@@ -309,7 +339,7 @@ class _WaylandABI:
     def flush(self, display: Any) -> None:
         try:
             self.lib.wl_display_flush(display)
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Wayland display flush failed", exc_info=True)
 
 
@@ -340,16 +370,30 @@ def _gdk_library() -> Any:
 class WaylandBackdropBlur(BackdropBackend):
     """Request KWin blur behind a native Wayland surface."""
 
-    def __init__(self, host: Any) -> None:
+    def __init__(
+        self,
+        host: Any,
+        *,
+        abi: Any = None,
+        gdk: Any = None,
+        display: Any = None,
+        queue: Any = None,
+        manager: Any = None,
+        compositor: Any = None,
+        compositor_version: int = 1,
+        surface: Any = None,
+        pointer_getter: Any = None,
+    ) -> None:
         self.host = host
-        self._abi: _WaylandABI | None = None
-        self._gdk: Any = None
-        self._display: Any = None
-        self._queue: Any = None
-        self._manager: Any = None
-        self._compositor: Any = None
-        self._compositor_version = 1
-        self._surface: Any = None
+        self._abi: _WaylandABI | None = abi
+        self._gdk: Any = gdk
+        self._display: Any = display
+        self._queue: Any = queue
+        self._manager: Any = manager
+        self._compositor: Any = compositor
+        self._compositor_version = compositor_version
+        self._surface: Any = surface
+        self._pointer_getter = pointer_getter
         self._blur: Any = None
         self._region_rects: tuple[
             tuple[int, int, int, int], ...
@@ -358,7 +402,19 @@ class WaylandBackdropBlur(BackdropBackend):
         self._listener: Any = None
         self._listener_callbacks: Any = None
 
+    @property
+    def blur_proxy(self) -> Any:
+        """The active org_kde_kwin_blur proxy, if any."""
+        return self._blur
+
+    @property
+    def surface_proxy(self) -> Any:
+        """The Wayland surface currently associated with the blur object."""
+        return self._surface
+
     def _get_pointers(self) -> tuple[Any, Any]:
+        if self._pointer_getter is not None:
+            return self._pointer_getter()
         gdk_display = self.host.get_display()
         gdk_window = self.host.get_window()
         if gdk_display is None or gdk_window is None:
@@ -382,9 +438,11 @@ class WaylandBackdropBlur(BackdropBackend):
         if self._failed:
             return False
         try:
-            self._abi = _wayland_abi()
-            self._gdk = _gdk_library()
-        except Exception:
+            if self._abi is None:
+                self._abi = _wayland_abi()
+            if self._gdk is None:
+                self._gdk = _gdk_library()
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in WaylandBackdropBlur._init", exc_info=True)
             self._failed = True
             return False
@@ -421,7 +479,7 @@ class WaylandBackdropBlur(BackdropBackend):
         ) -> None:
             try:
                 iface = interface_name.decode("utf-8")
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug("Recovered from error in WaylandBackdropBlur._init.on_global", exc_info=True)
                 return
             globals_by_name[iface] = (int(name), int(version))
@@ -515,14 +573,14 @@ class WaylandBackdropBlur(BackdropBackend):
                 return None
             _display, surface = self._get_pointers()
             return surface or None
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Recovered from error in WaylandBackdropBlur._current_surface", exc_info=True)
             return None
 
     def _queue_redraw(self) -> None:
         try:
             self.host.queue_draw()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Backdrop redraw queueing failed", exc_info=True)
 
     def _surface_commit(self, surface: Any) -> None:
@@ -548,7 +606,7 @@ class WaylandBackdropBlur(BackdropBackend):
                 WL_MARSHAL_FLAG_DESTROY,
                 [],
             )
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Wayland surface commit failed", exc_info=True)
 
     def _clear_blur(self, commit: bool = True) -> None:
@@ -698,7 +756,7 @@ class WaylandBackdropBlur(BackdropBackend):
             return
         try:
             self.clear()
-        except Exception:
+        except _BOUNDARY_ERRORS:
             logger.debug("Could not clear backdrop before close", exc_info=True)
         abi = self._abi
         if abi is None:
@@ -707,14 +765,14 @@ class WaylandBackdropBlur(BackdropBackend):
             if proxy:
                 try:
                     abi.lib.wl_proxy_destroy(proxy)
-                except Exception:
+                except _BOUNDARY_ERRORS:
                     logger.debug(
                         "Could not destroy Wayland proxy", exc_info=True
                     )
         if self._compositor:
             try:
                 abi.lib.wl_proxy_destroy(self._compositor)
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug(
                     "Could not destroy Wayland compositor proxy",
                     exc_info=True,
@@ -726,7 +784,7 @@ class WaylandBackdropBlur(BackdropBackend):
         if self._queue:
             try:
                 abi.lib.wl_event_queue_destroy(self._queue)
-            except Exception:
+            except _BOUNDARY_ERRORS:
                 logger.debug(
                     "Could not destroy Wayland event queue", exc_info=True
                 )

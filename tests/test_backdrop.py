@@ -169,20 +169,20 @@ def test_backdrop_controller_obeys_global_opacity_and_restores(
 
     # Global opacity default is 0.90: blur must be suspended.
     assert desktop.blur_backends == []
-    assert keyboard.backdrop_ui._last_region is None
+    assert keyboard.backdrop_ui.last_region is None
 
     appearance_ui.set_opacity(active, 1.0)
     pump()
     assert len(desktop.blur_backends) == 1
     backend = desktop.blur_backends[0]
     assert backend.regions[-1] == [(0, 0, width, height)]
-    assert keyboard.backdrop_ui._backend is backend
+    assert keyboard.backdrop_ui.backend is backend
 
     # Lowering global opacity temporarily clears the blur but keeps the
     # backend; returning to 1.0 restores the same backend's region.
     appearance_ui.set_opacity(active, 0.60)
     pump()
-    assert keyboard.backdrop_ui._last_region is None
+    assert keyboard.backdrop_ui.last_region is None
     clears_before = backend.clear_count
     assert clears_before >= 1
     assert len(desktop.blur_backends) == 1
@@ -190,7 +190,7 @@ def test_backdrop_controller_obeys_global_opacity_and_restores(
     appearance_ui.set_opacity(active, 1.0)
     pump()
     assert len(desktop.blur_backends) == 1
-    assert keyboard.backdrop_ui._last_region == [
+    assert keyboard.backdrop_ui.last_region == [
         (0, 0, width, height)
     ]
 
@@ -198,12 +198,10 @@ def test_backdrop_controller_obeys_global_opacity_and_restores(
     assert appearance_ui.set_theme(active, DEFAULT_THEME_ID) is True
     pump()
     assert backend.clear_count >= clears_before + 1
-    assert keyboard.backdrop_ui._last_region is None
+    assert keyboard.backdrop_ui.last_region is None
 
 
-def test_backdrop_controller_reapplies_on_size_change(
-    make_keyboard, monkeypatch
-):
+def test_backdrop_controller_reapplies_on_size_change(make_keyboard):
     desktop = BlurDesktopBackend()
     keyboard = make_keyboard(desktop_backend=desktop)
     _show(keyboard)
@@ -217,9 +215,9 @@ def test_backdrop_controller_reapplies_on_size_change(
     backend = desktop.blur_backends[0]
     previous_region = backend.regions[-1]
 
-    monkeypatch.setattr(keyboard, "get_allocated_width", lambda: 600)
-    monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 420)
-    keyboard.backdrop_ui._on_size_allocate(keyboard, None)
+    keyboard.backdrop_ui.on_size_allocate(
+        keyboard, SimpleNamespace(width=600, height=420)
+    )
     pump()
     assert backend.regions[-1] != previous_region
     assert backend.regions[-1] == [(0, 0, 600, 420)]
@@ -241,7 +239,7 @@ def test_backdrop_controller_unsupported_backend_shows_warning_once(keyboard):
     pump()
     assert banner.is_showing() is True
     assert "Backdrop blur" in banner.message_label.get_text()
-    assert keyboard.backdrop_ui._backend is None
+    assert keyboard.backdrop_ui.backend is None
 
     # Re-applying the same unsupported state does not duplicate warnings or
     # crash.
@@ -306,12 +304,12 @@ def test_backdrop_hide_and_show_uses_suspend_and_reapplies(make_keyboard):
 
     keyboard.hide()
     pump()
-    assert keyboard.backdrop_ui._last_region is None
+    assert keyboard.backdrop_ui.last_region is None
     assert backend.suspend_count >= 1
 
     keyboard.show_all()
     pump()
-    assert keyboard.backdrop_ui._last_region == [
+    assert keyboard.backdrop_ui.last_region == [
         (0, 0, width, height)
     ]
 
@@ -326,7 +324,7 @@ def test_lockscreen_does_not_request_backdrop_blur(make_keyboard):
     appearance_ui.set_theme(appearance_ui.active_mode(), theme.id)
     pump()
     assert desktop.blur_backends == []
-    assert lockscreen.backdrop_ui._backend is None
+    assert lockscreen.backdrop_ui.backend is None
 
 
 def test_x11_blur_region_property_roundtrip(make_keyboard):
@@ -345,13 +343,13 @@ def test_x11_blur_region_property_roundtrip(make_keyboard):
     xid = int(GdkX11.X11Window.get_xid(keyboard.get_window()))
     connection = X11DisplayConnection()
     assert connection.open() is True
-    values = connection._get_property_values(
+    values = connection.get_property_values(
         xid, BLUR_REGION_PROPERTY, 6
     )
     assert values == [0, 0, 40, 30]
     assert backend.clear() is True
     assert (
-        connection._get_property_values(xid, BLUR_REGION_PROPERTY, 6)
+        connection.get_property_values(xid, BLUR_REGION_PROPERTY, 6)
         is None
     )
     connection.close()
@@ -405,7 +403,7 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
     class FakeAbi:
         lib = FakeLib()
         wl_region_interface = 111
-        blur_interface = module._WlInterface()
+        blur_interface = module.WlInterface()
         def flush(self, display):
             calls.append(("flush", display))
 
@@ -419,13 +417,6 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
                 return 700  # region
             return 999
 
-    fake_abi = FakeAbi()
-    monkeypatch.setattr(module, "_wayland_abi", lambda: fake_abi)
-    monkeypatch.setattr(module, "_gdk_library", lambda: object())
-    monkeypatch.setattr(
-        module, "_gobject_pointer", lambda obj: 1234
-    )
-
     class FakeDisplay:
         pass
 
@@ -436,15 +427,16 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
         get_visible=lambda: True,
         queue_draw=lambda: redraw_calls.append(True),
     )
-    backend = WaylandBackdropBlur(window)
-    backend._init = lambda: True
-    backend._abi = fake_abi
-    backend._display = "display"
-    backend._manager = "manager"
-    backend._compositor = "compositor"
-    backend._surface = 200
-    backend._compositor_version = 4
-    backend._get_pointers = lambda: ("display", 200)
+    backend = WaylandBackdropBlur(
+        window,
+        abi=FakeAbi(),
+        display="display",
+        manager="manager",
+        compositor="compositor",
+        compositor_version=4,
+        surface=200,
+        pointer_getter=lambda: ("display", 200),
+    )
 
     assert backend.set_region([(1, 2, 3, 4)]) is True
     # create region, add rect, set region on blur, destroy region,
@@ -495,16 +487,16 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
     assert any(call[0] == 600 and call[1] == 2 and call[4] == 1 for call in calls)
     assert any(call[0] == 200 and call[1] == 6 for call in calls)
     assert redraw_calls
-    assert backend._blur is None
-    assert backend._surface is None
+    assert backend.blur_proxy is None
+    assert backend.surface_proxy is None
 
     # Recreate blur and suspend it during an unmap without touching the
     # surface (only the blur release request may be sent).
     assert backend.set_region([(1, 2, 3, 4)]) is True
     calls.clear()
     backend.suspend()
-    assert backend._blur is None
-    assert backend._surface is None
+    assert backend.blur_proxy is None
+    assert backend.surface_proxy is None
     assert not any(call[0] == 200 and call[1] == 6 for call in calls)
     assert not any(call[0] == "manager" and call[1] == 1 for call in calls)
     assert any(call[0] == 600 and call[1] == 2 and call[4] == 1 for call in calls)
@@ -568,12 +560,10 @@ def test_theme_preview_updates_backdrop_and_restores(make_keyboard):
     assert keyboard.theme.clear_preview() is True
     pump()
     assert backend.clear_count >= 1
-    assert keyboard.backdrop_ui._last_region is None
+    assert keyboard.backdrop_ui.last_region is None
 
 
-def test_backdrop_size_allocate_uses_callback_allocation(
-    make_keyboard, monkeypatch
-):
+def test_backdrop_size_allocate_uses_callback_allocation(make_keyboard):
     desktop = BlurDesktopBackend()
     keyboard = make_keyboard(desktop_backend=desktop)
     _show(keyboard)
@@ -586,11 +576,9 @@ def test_backdrop_size_allocate_uses_callback_allocation(
     pump()
     backend = desktop.blur_backends[0]
 
-    # Simulate the widget allocation being stale inside the signal callback;
-    # the callback's own allocation argument must be used for the region.
-    monkeypatch.setattr(keyboard, "get_allocated_width", lambda: 532)
-    monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 471)
-    keyboard.backdrop_ui._on_size_allocate(
+    # The signal callback's own allocation argument must be used for the
+    # region rather than the widget's possibly stale current allocation.
+    keyboard.backdrop_ui.on_size_allocate(
         keyboard, SimpleNamespace(width=820, height=520)
     )
     assert backend.regions[-1] == [(0, 0, 820, 520)]
@@ -671,7 +659,7 @@ def test_resize_schedules_delayed_region_reapply(make_keyboard, monkeypatch):
         backdrop_module.GLib, "source_remove", lambda source: True
     )
 
-    keyboard.backdrop_ui._on_size_allocate(
+    keyboard.backdrop_ui.on_size_allocate(
         keyboard, SimpleNamespace(width=700, height=500)
     )
     assert backend.regions[-1] == [(0, 0, 700, 500)]

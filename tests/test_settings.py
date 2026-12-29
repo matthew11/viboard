@@ -110,35 +110,43 @@ def test_gnome_indicator_setting_defaults_and_roundtrips():
     )
 
 
-FULL_CONFIG = """\
-[DEFAULT]
-appearance = {"floating":{"style_variant":"enhanced","bg_color":"10, 20, 30","opacity":"0.75","show_altgr_values":true,"show_shifted_values":"non_letters","key_font_family":"Noto Sans"}}
-text_prediction_enabled = False
-start_minimized = True
-tray_icon_enabled = False
-gesture_enabled = False
-gesture_visual_feedback_enabled = False
-language = en
-auto_layout = False
-xkb_arrangement = ansi104
-auto_show_on_focus = False
-auto_hide_enabled = False
-auto_visibility_enabled = False
-layout_lock = True
-key_repeat_enabled = False
-key_repeat_interval_ms = 250
-lockscreen_height = 500
-hold_priority = repeat
-alternatives_enabled = False
-modifier_single_action = locked
-modifier_double_action = off
-modifier_long_action = panel
-modifier_long_press_delay_ms = 650
-width = 500
-height = 400
-pos_x = 11
-pos_y = 22
-"""
+FULL_CONFIG = {
+    "appearance": {
+        "floating": {
+            "style_variant": "enhanced",
+            "bg_color": "10, 20, 30",
+            "opacity": "0.75",
+            "show_altgr_values": True,
+            "show_shifted_values": "non_letters",
+            "key_font_family": "Noto Sans",
+        }
+    },
+    "text_prediction_enabled": False,
+    "start_minimized": True,
+    "tray_icon_enabled": False,
+    "gesture_enabled": False,
+    "gesture_visual_feedback_enabled": False,
+    "language": "en",
+    "auto_layout": False,
+    "xkb_arrangement": "ansi104",
+    "auto_show_on_focus": False,
+    "auto_hide_enabled": False,
+    "auto_visibility_enabled": False,
+    "layout_lock": True,
+    "key_repeat_enabled": False,
+    "key_repeat_interval_ms": 250,
+    "lockscreen_height": 500,
+    "hold_priority": "repeat",
+    "alternatives_enabled": False,
+    "modifier_single_action": "locked",
+    "modifier_double_action": "off",
+    "modifier_long_action": "panel",
+    "modifier_long_press_delay_ms": 650,
+    "width": 500,
+    "height": 400,
+    "pos_x": 11,
+    "pos_y": 22,
+}
 
 
 def test_reads_all_settings(make_keyboard):

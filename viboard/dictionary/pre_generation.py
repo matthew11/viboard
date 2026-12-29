@@ -73,36 +73,20 @@ def cache_paths(cache_dir: str | None, language: str) -> tuple[str, str, str]:
     )
 
 
-def read_cache_with_status(
-    cache_dir: str | None,
-    language: str,
-    signature: Mapping[str, Any],
-    max_words: int,
-    cancelled: Callable[[], bool] | None = None,
-) -> tuple[set[str] | None, str]:
-    """Read a pre-generated cache and report why it was rejected.
-
-    Returns ``(words, status)`` where ``status`` is ``"complete"``,
-    ``"missing"`` (no cache, invalid/corrupt cache) or ``"limit"`` (a
-    matching cache exists but holds more words than allowed).
-    """
-    _directory, words_path, metadata_path = cache_paths(
-        cache_dir, language
-    )
+def _read_cache_metadata(metadata_path: str) -> dict[str, Any] | None:
     try:
         with open(metadata_path, "r", encoding="utf-8") as handle:
             metadata = json.load(handle)
     except (OSError, ValueError, TypeError):
-        return None, "missing"
-    if (
-        not isinstance(metadata, dict)
-        or metadata.get("version") != PRE_GENERATED_CACHE_VERSION
-        or metadata.get("signature") != signature
-    ):
-        return None, "missing"
-    expected_count = metadata.get("word_count")
-    if isinstance(expected_count, int) and expected_count > max_words:
-        return None, "limit"
+        return None
+    return metadata if isinstance(metadata, dict) else None
+
+
+def _read_cache_words(
+    words_path: str,
+    max_words: int,
+    cancelled: Callable[[], bool] | None,
+) -> tuple[set[str] | None, str]:
     words = set()
     try:
         with open(words_path, "r", encoding="utf-8") as handle:
@@ -123,6 +107,38 @@ def read_cache_with_status(
         return None, "missing"
     if not words:
         return None, "missing"
+    return words, "complete"
+
+
+def read_cache_with_status(
+    cache_dir: str | None,
+    language: str,
+    signature: Mapping[str, Any],
+    max_words: int,
+    cancelled: Callable[[], bool] | None = None,
+) -> tuple[set[str] | None, str]:
+    """Read a pre-generated cache and report why it was rejected.
+
+    Returns ``(words, status)`` where ``status`` is ``"complete"``,
+    ``"missing"`` (no cache, invalid/corrupt cache) or ``"limit"`` (a
+    matching cache exists but holds more words than allowed).
+    """
+    _directory, words_path, metadata_path = cache_paths(
+        cache_dir, language
+    )
+    metadata = _read_cache_metadata(metadata_path)
+    if (
+        metadata is None
+        or metadata.get("version") != PRE_GENERATED_CACHE_VERSION
+        or metadata.get("signature") != signature
+    ):
+        return None, "missing"
+    expected_count = metadata.get("word_count")
+    if isinstance(expected_count, int) and expected_count > max_words:
+        return None, "limit"
+    words, status = _read_cache_words(words_path, max_words, cancelled)
+    if words is None:
+        return None, status
     if isinstance(expected_count, int) and expected_count != len(words):
         return None, "missing"
     return words, "complete"
@@ -145,20 +161,14 @@ def read_cache(
     return words
 
 
-
-def write_cache(
-    cache_dir: str | None,
-    language: str,
-    signature: Mapping[str, Any],
+def _write_cache_words(
+    directory: str,
+    words_path: str,
     words: Collection[str],
-    cancelled: Callable[[], bool] | None = None,
+    cancelled: Callable[[], bool] | None,
 ) -> bool:
-    directory, words_path, metadata_path = cache_paths(
-        cache_dir, language
-    )
     temporary_words: str | None = None
     try:
-        os.makedirs(directory, exist_ok=True)
         descriptor, temporary_words = tempfile.mkstemp(
             prefix=".words-",
             dir=directory,
@@ -177,13 +187,25 @@ def write_cache(
             return False
         os.replace(temporary_words, words_path)
         temporary_words = None
+    except OSError:
+        return False
+    finally:
+        if temporary_words is not None:
+            try:
+                os.unlink(temporary_words)
+            except OSError:
+                pass
+    return True
 
-        metadata = {
-            "version": PRE_GENERATED_CACHE_VERSION,
-            "signature": signature,
-            "word_count": len(words),
-        }
-        temporary_metadata: str | None
+
+def _write_cache_metadata(
+    directory: str,
+    metadata_path: str,
+    metadata: dict[str, Any],
+    cancelled: Callable[[], bool] | None,
+) -> bool:
+    temporary_metadata: str | None = None
+    try:
         descriptor, temporary_metadata = tempfile.mkstemp(
             prefix=".meta-",
             dir=directory,
@@ -207,13 +229,41 @@ def write_cache(
                     pass
     except OSError:
         return False
-    finally:
-        if temporary_words is not None:
-            try:
-                os.unlink(temporary_words)
-            except OSError:
-                pass
     return True
+
+
+def write_cache(
+    cache_dir: str | None,
+    language: str,
+    signature: Mapping[str, Any],
+    words: Collection[str],
+    cancelled: Callable[[], bool] | None = None,
+) -> bool:
+    directory, words_path, metadata_path = cache_paths(
+        cache_dir, language
+    )
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError:
+        return False
+    if not _write_cache_words(directory, words_path, words, cancelled):
+        return False
+    if cancelled is not None and cancelled():
+        return False
+    metadata = {
+        "version": PRE_GENERATED_CACHE_VERSION,
+        "signature": signature,
+        "word_count": len(words),
+    }
+    return _write_cache_metadata(
+        directory, metadata_path, metadata, cancelled
+    )
+
+
+
+
+
+
 
 
 def _emit(payload: Mapping[str, Any]) -> None:
@@ -229,16 +279,46 @@ WORKER_USAGE = (
 )
 
 
-def worker_main(argv: Sequence[str] | None = None) -> int:
-    if argv is None:
-        argv = sys.argv[1:]
-    if argv in (["--help"], ["-h"]):
-        sys.stdout.write(WORKER_USAGE)
-        return 0
-    if argv:
-        sys.stderr.write(WORKER_USAGE)
-        return 2
+def _worker_progress(
+    started_at: float,
+    last_emit: list[float],
+    info: dict[str, Any],
+) -> None:
+    now = time.monotonic()
+    is_final = info["processed"] >= info["total"]
+    if not is_final and now - last_emit[0] < 0.2:
+        return
+    last_emit[0] = now
+    weight = info.get("processed_weight", 0.0)
+    total_weight = info.get("total_weight", 0.0)
+    if total_weight > 0:
+        fraction = min(1.0, weight / total_weight)
+    elif info.get("total"):
+        fraction = min(1.0, info["processed"] / info["total"])
+    else:
+        fraction = 0.0
+    elapsed = now - started_at
+    eta = None
+    if fraction > 0.0:
+        eta = max(0.0, elapsed * (1.0 - fraction) / fraction)
+    _emit(
+        {
+            "type": "progress",
+            "phase": info.get("phase", "generate"),
+            "processed": info.get("processed", 0),
+            "total": info.get("total", 0),
+            "fraction": round(fraction, 4),
+            "words": info.get("words", 0),
+            "elapsed": round(elapsed, 3),
+            "eta": None if eta is None else round(eta, 3),
+        }
+    )
 
+
+def _worker_expand(
+    payload: dict[str, Any],
+    progress: Callable[[dict[str, Any]], None],
+) -> tuple[int | None, str | None, str]:
     from .hunspell_affix import (
         DEFAULT_MAX_DEPTH,
         DEFAULT_MAX_FORMS_PER_STEM,
@@ -247,41 +327,6 @@ def worker_main(argv: Sequence[str] | None = None) -> int:
         HunspellAffix,
         UnsupportedAffixError,
     )
-
-    payload: dict[str, Any] = json.load(sys.stdin)
-    started_at = time.monotonic()
-    last_emit = [0.0]
-
-    def progress(info: dict[str, Any]) -> None:
-        now = time.monotonic()
-        is_final = info["processed"] >= info["total"]
-        if not is_final and now - last_emit[0] < 0.2:
-            return
-        last_emit[0] = now
-        weight = info.get("processed_weight", 0.0)
-        total_weight = info.get("total_weight", 0.0)
-        if total_weight > 0:
-            fraction = min(1.0, weight / total_weight)
-        elif info.get("total"):
-            fraction = min(1.0, info["processed"] / info["total"])
-        else:
-            fraction = 0.0
-        elapsed = now - started_at
-        eta = None
-        if fraction > 0.0:
-            eta = max(0.0, elapsed * (1.0 - fraction) / fraction)
-        _emit(
-            {
-                "type": "progress",
-                "phase": info.get("phase", "generate"),
-                "processed": info.get("processed", 0),
-                "total": info.get("total", 0),
-                "fraction": round(fraction, 4),
-                "words": info.get("words", 0),
-                "elapsed": round(elapsed, 3),
-                "eta": None if eta is None else round(eta, 3),
-            }
-        )
 
     try:
         affix = HunspellAffix(payload["affix_path"])
@@ -310,34 +355,44 @@ def worker_main(argv: Sequence[str] | None = None) -> int:
                 progress_callback=progress,
             )
     except AffixLimitExceeded as exc:
-        _emit(
-            {
-                "type": "done",
-                "status": "limit",
-                "reason": str(exc),
-            }
-        )
-        return 0
+        return None, "limit", str(exc)
     except (OSError, UnsupportedAffixError, ValueError, KeyError) as exc:
-        _emit(
-            {
-                "type": "done",
-                "status": "failed",
-                "reason": str(exc),
-            }
-        )
-        return 0
+        return None, "failed", str(exc)
     except Exception as exc:
         logger.debug("Recovered from error in worker_main", exc_info=True)
+        return None, "failed", f"{type(exc).__name__}: {exc}"
+    return expanded_count, None, ""
+
+
+def worker_main(argv: Sequence[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv in (["--help"], ["-h"]):
+        sys.stdout.write(WORKER_USAGE)
+        return 0
+    if argv:
+        sys.stderr.write(WORKER_USAGE)
+        return 2
+
+    payload: dict[str, Any] = json.load(sys.stdin)
+    started_at = time.monotonic()
+    last_emit = [0.0]
+
+    def progress(info: dict[str, Any]) -> None:
+        _worker_progress(started_at, last_emit, info)
+
+    expanded_count, failure_status, reason = _worker_expand(
+        payload, progress
+    )
+    if failure_status is not None:
         _emit(
             {
                 "type": "done",
-                "status": "failed",
-                "reason": f"{type(exc).__name__}: {exc}",
+                "status": failure_status,
+                "reason": reason,
             }
         )
         return 0
-
     if expanded_count is None:
         _emit(
             {
@@ -356,6 +411,7 @@ def worker_main(argv: Sequence[str] | None = None) -> int:
         }
     )
     return 0
+
 
 
 if __name__ == "__main__":

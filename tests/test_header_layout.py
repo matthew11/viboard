@@ -672,11 +672,20 @@ def test_header_item_operations_reject_invalid_requests(keyboard):
 
 
 def test_header_item_options_survive_move_and_side_change(make_keyboard):
-    config = """\
-[DEFAULT]
-appearance = {"floating_portrait":{"header":{"left":[{"id":"spacer","options":{"width":20}},{"id":"layout_lock"}],"right":[]}}}
-"""
-    keyboard = make_keyboard(config_text=config)
+    config = {
+        "appearance": {
+            "floating_portrait": {
+                "header": {
+                    "left": [
+                        {"id": "spacer", "options": {"width": 20}},
+                        {"id": "layout_lock"},
+                    ],
+                    "right": [],
+                }
+            }
+        }
+    }
+    keyboard = make_keyboard(config=config)
     header_ui = keyboard.header_ui
 
     assert header_ui.move_header_item("floating_portrait", "left", 0, 1)
@@ -705,15 +714,14 @@ def test_multiple_separators_render_as_separate_widgets(keyboard):
 
 
 def test_added_header_item_is_visible_immediately(make_keyboard):
-    config = """\
-[DEFAULT]
-text_prediction_enabled = False
-gesture_enabled = False
-auto_layout = False
-tray_icon_enabled = False
-appearance = {"floating_portrait":{"header":{"right":["menu"]}}}
-"""
-    keyboard = make_keyboard(config_text=config)
+    config = {
+        "text_prediction_enabled": False,
+        "gesture_enabled": False,
+        "auto_layout": False,
+        "tray_icon_enabled": False,
+        "appearance": {"floating_portrait": {"header": {"right": ["menu"]}}},
+    }
+    keyboard = make_keyboard(config=config)
     opacity = keyboard.header_ui.opacity_control
     assert opacity.get_visible() is False
     assert opacity.get_parent() is None
@@ -727,15 +735,14 @@ appearance = {"floating_portrait":{"header":{"right":["menu"]}}}
 
 
 def test_menu_button_stays_square_after_reinsert(make_keyboard):
-    config = """\
-[DEFAULT]
-text_prediction_enabled = False
-gesture_enabled = False
-auto_layout = False
-tray_icon_enabled = False
-appearance = {"floating_portrait":{"header":{"height":16}}}
-"""
-    keyboard = make_keyboard(config_text=config)
+    config = {
+        "text_prediction_enabled": False,
+        "gesture_enabled": False,
+        "auto_layout": False,
+        "tray_icon_enabled": False,
+        "appearance": {"floating_portrait": {"header": {"height": 16}}},
+    }
+    keyboard = make_keyboard(config=config)
     keyboard.show_all()
     pump()
 
@@ -818,15 +825,14 @@ def test_layout_menu_item_switches_layout(keyboard):
 def test_disabled_floating_header_keeps_collapsed_csd_titlebar(
     make_keyboard,
 ):
-    config = """\
-[DEFAULT]
-text_prediction_enabled = False
-gesture_enabled = False
-auto_layout = False
-tray_icon_enabled = False
-appearance = {"floating_portrait":{"header":{"enabled":false}}}
-"""
-    keyboard = make_keyboard(config_text=config)
+    config = {
+        "text_prediction_enabled": False,
+        "gesture_enabled": False,
+        "auto_layout": False,
+        "tray_icon_enabled": False,
+        "appearance": {"floating_portrait": {"header": {"enabled": False}}},
+    }
+    keyboard = make_keyboard(config=config)
     keyboard.show_all()
     pump()
 
@@ -842,15 +848,14 @@ appearance = {"floating_portrait":{"header":{"enabled":false}}}
 
 
 def test_show_close_can_be_disabled(make_keyboard):
-    config = """\
-[DEFAULT]
-text_prediction_enabled = False
-gesture_enabled = False
-auto_layout = False
-tray_icon_enabled = False
-appearance = {"floating_portrait":{"header":{"show_close":false}}}
-"""
-    keyboard = make_keyboard(config_text=config)
+    config = {
+        "text_prediction_enabled": False,
+        "gesture_enabled": False,
+        "auto_layout": False,
+        "tray_icon_enabled": False,
+        "appearance": {"floating_portrait": {"header": {"show_close": False}}},
+    }
+    keyboard = make_keyboard(config=config)
     pump()
 
     assert keyboard.header_ui.header is not None
@@ -1083,7 +1088,7 @@ def test_window_move_drag_is_blocked_for_non_background_presses(
     ) is False
     assert keyboard.on_background_button_press(
         keyboard,
-        _background_press_event(type=Gdk.EventType._2BUTTON_PRESS),
+        _background_press_event(type=getattr(Gdk.EventType, "2BUTTON_PRESS")),
     ) is False
 
     keyboard.panel_mode.is_docked = True

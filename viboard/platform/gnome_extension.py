@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ EXTENSION_UUID = "viboard@matthew11.github.io"
 EXTENSION_IGNORED_NAMES = {"README.md", "__pycache__", ".DS_Store"}
 
 
-def get_extension_source_dir():
+def get_extension_source_dir() -> Any:
     """Return the bundled extension directory in the checkout or install."""
     override = os.environ.get("VIBOARD_GNOME_EXTENSION_DIR")
     if override:
@@ -29,7 +30,7 @@ def get_extension_source_dir():
     return root / "gnome-extension" / EXTENSION_UUID
 
 
-def get_user_extensions_dir():
+def get_user_extensions_dir() -> Any:
     """Return the per-user GNOME Shell extension root directory."""
     override = os.environ.get("VIBOARD_GNOME_EXTENSIONS_DIR")
     if override:
@@ -42,11 +43,11 @@ def get_user_extensions_dir():
     return base / "gnome-shell" / "extensions"
 
 
-def get_installed_extension_dir():
+def get_installed_extension_dir() -> Any:
     return get_user_extensions_dir() / EXTENSION_UUID
 
 
-def extension_payload_paths(directory):
+def extension_payload_paths(directory: Any) -> Any:
     """Return the relative paths that make up an installable extension."""
     root = Path(directory)
     if not root.is_dir():
@@ -65,7 +66,7 @@ def extension_payload_paths(directory):
     return payload
 
 
-def read_extension_metadata(directory):
+def read_extension_metadata(directory: Any) -> Any:
     """Return extension metadata as a dict, or ``None`` when invalid."""
     metadata_path = Path(directory) / "metadata.json"
     try:
@@ -78,7 +79,7 @@ def read_extension_metadata(directory):
     return metadata
 
 
-def get_extension_version(directory):
+def get_extension_version(directory: Any) -> Any:
     """Return the extension's metadata version as a string, or ``None``."""
     metadata = read_extension_metadata(directory)
     if metadata is None:
@@ -89,7 +90,7 @@ def get_extension_version(directory):
     return str(version)
 
 
-def extension_files_match(source_dir, destination_dir):
+def extension_files_match(source_dir: Any, destination_dir: Any) -> bool:
     """Return True when destination contains exactly the source payload."""
     source = Path(source_dir)
     destination = Path(destination_dir)
@@ -112,7 +113,7 @@ def extension_files_match(source_dir, destination_dir):
     return True
 
 
-def install_extension(source_dir=None, destination_dir=None, force=False):
+def install_extension(source_dir: Any = None, destination_dir: Any = None, force: Any = False) -> bool:
     """Install or update the user extension files; return True if changed.
 
     The destination belongs to Viboard's UUID only, so replacing its contents
@@ -162,7 +163,7 @@ def install_extension(source_dir=None, destination_dir=None, force=False):
             shutil.rmtree(temporary, ignore_errors=True)
 
 
-def write_extension_archive(source_dir=None, path=None):
+def write_extension_archive(source_dir: Any = None, path: Any = None) -> bool:
     """Write an installable GNOME extension zip archive."""
     source = Path(source_dir or get_extension_source_dir())
     destination = Path(path)

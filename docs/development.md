@@ -22,7 +22,26 @@ Run the checks from the source checkout:
 .venv/bin/mypy
 ```
 
-Ruff configuration and the current mypy scope live in `pyproject.toml`. The mypy gate starts with the typed core modules and is expanded module by module; add newly typed modules to the `files` list when they are clean. CI runs the same two checks in a separate `quality` job and enforces a coverage baseline from the pytest job.
+Ruff configuration and the current mypy scope live in `pyproject.toml`. The mypy gate starts with the typed core modules and is expanded module by module; add newly typed modules to the `files` list when they are clean. CI runs the same two checks plus a duplicate-code gate in a separate `quality` job and enforces the coverage threshold from the pytest job (currently `fail_under = 84.0`).
+
+The duplicate-code gate uses pylint's `R0801` checker at 10 similar lines; the two descoped gesture algorithms (`shape_match.py` and `contour_match.py`) are the only exclusions:
+
+```bash
+.venv/bin/pylint --disable=all --enable=duplicate-code \
+  --ignore=shape_match.py,contour_match.py --min-similarity-lines=10 viboard
+```
+
+Install the git hooks once per checkout to run the same ruff and mypy checks before every commit:
+
+```bash
+.venv/bin/pre-commit install
+```
+
+The configured hooks run `ruff check --fix` on changed Python files and `mypy` on the project scope.
+
+A packaging test verifies that version numbers stay in sync across `viboard/constants.py`, `meson.build`, `debian/changelog`, `AUR/PKGBUILD` and the AppStream metainfo file.
+
+Property-based tests use [Hypothesis](https://hypothesis.readthedocs.io/) for the layout/template validators and Hunspell affix expansion. They are pure Python tests, so run `tests/test_property_validation.py` together with the other non-GUI tests when changing those validators.
 
 ## Logging
 
@@ -120,7 +139,17 @@ Coverage is collected by `pytest-cov`. Use a targeted run while iterating, and t
 .venv/bin/python -m pytest --cov=viboard --cov-report=term-missing
 ```
 
+`pyproject.toml` enforces an 84% aggregate coverage threshold (`fail_under = 84.0`). `tests/test_test_quality.py` also keeps the test suite's white-box coupling within explicit AST budgets: at most 300 non-dunder private attribute accesses and 180 `monkeypatch.*` calls across `tests/**/*.py`. New tests should prefer public behavior, state snapshots, or constructor injection over reaching into implementation details.
+
 GUI tests can run headlessly under Xvfb or an isolated `gnome-shell --headless --wayland --virtual-monitor ... --mode=user` session started with `dbus-run-session`; point `DISPLAY`/`XAUTHORITY` at its XWayland display and set `GDK_BACKEND=x11`. The test helpers in `tests/helpers.py` flush pending GTK container resizes and GDK window updates, so allocation and draw assertions do not depend on a live compositor.
+
+CI also runs a startup smoke check that exercises the real CLI entry point under a headless display. Run it locally with:
+
+```bash
+dbus-run-session -- xvfb-run -a .venv/bin/python -m viboard --help
+```
+
+The command should print the usage text and exit with status 0. It complements the unit-level entry-point tests in `tests/test_environment.py` by catching stale package/dynamic imports and packaging path regressions before the GUI test suite runs.
 
 With Meson you can run the same suite via `meson test`:
 

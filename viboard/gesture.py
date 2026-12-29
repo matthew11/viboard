@@ -289,6 +289,16 @@ class GestureTypingController:
         self.finish_gesture(key_event)
         return True
 
+    @property
+    def layout_dirty(self) -> bool:
+        """Whether the cached gesture layout snapshot must be rebuilt."""
+        return self._layout_dirty
+
+    @property
+    def layout_snapshot(self) -> GestureLayout | None:
+        """The last built gesture layout snapshot, if any."""
+        return self._layout_snapshot
+
     def refresh_layout_cache(self) -> None:
         """Mark the geometry snapshot stale; it is rebuilt lazily on demand."""
         self._layout_dirty = True
@@ -333,13 +343,14 @@ class GestureTypingController:
         self._layout_dirty = False
         return layout
 
-    def _ensure_layout_snapshot(self) -> GestureLayout:
+    def ensure_layout_snapshot(self) -> GestureLayout:
+        """Return the current layout snapshot, rebuilding it if stale."""
         if self._layout_dirty or self._layout_snapshot is None:
             return self._build_layout_snapshot()
         return self._layout_snapshot
 
     def get_reference_key_pitch(self) -> float:
-        self._ensure_layout_snapshot()
+        self.ensure_layout_snapshot()
         return self.gesture_key_pitch
 
     def queue_overlay_draw(self) -> None:
@@ -369,7 +380,7 @@ class GestureTypingController:
         if not samples:
             return
         self.cancel_gesture_feedback_clear()
-        layout = self._ensure_layout_snapshot()
+        layout = self.ensure_layout_snapshot()
         sample_list = list(samples)
         self.active_gesture = {
             "widget": widget,

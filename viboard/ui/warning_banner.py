@@ -8,12 +8,13 @@ user may dismiss it.
 The backend warning uses ``dismissible=False``: a keyboard that cannot emit
 keys must not let the user close the only indication of the problem.
 """
+from typing import Any, Callable
 
 from ..gtk import Gtk
 
 
 class WarningBanner(Gtk.Revealer):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
         self.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
@@ -67,11 +68,15 @@ class WarningBanner(Gtk.Revealer):
         self.content_box.pack_end(self.close_button, False, False, 0)
 
         self.add(self.content_box)
-        self._on_dismiss = None
+        self._on_dismiss: Callable[[], None] | None = None
 
     def show_warning(
-        self, message, detail=None, dismissible=False, on_dismiss=None
-    ):
+        self,
+        message: str,
+        detail: str | None = None,
+        dismissible: bool = False,
+        on_dismiss: Callable[[], None] | None = None,
+    ) -> None:
         """Show ``message``, optionally with a smaller ``detail`` line.
 
         ``dismissible`` controls whether a close button is shown.  For a
@@ -93,7 +98,7 @@ class WarningBanner(Gtk.Revealer):
         self.show()
         self.set_reveal_child(True)
 
-    def hide_warning(self, immediate=False):
+    def hide_warning(self, immediate: bool = False) -> None:
         self._on_dismiss = None
         self.set_reveal_child(False)
         if immediate:
@@ -102,10 +107,10 @@ class WarningBanner(Gtk.Revealer):
             # both visible for a moment.
             self.hide()
 
-    def is_showing(self):
+    def is_showing(self) -> Any:
         return self.get_reveal_child()
 
-    def _on_close_clicked(self, _widget):
+    def _on_close_clicked(self, _widget: Any) -> None:
         callback = self._on_dismiss
         self.hide_warning()
         if callback is not None:

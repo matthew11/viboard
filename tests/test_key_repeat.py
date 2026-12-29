@@ -1,9 +1,8 @@
 """Tests for the optional key repeat and its configuration."""
 
-from helpers import FakeEvent, pump
+from helpers import FakeEvent, patch_timers, pump
 
 from viboard.constants import HOLD_ACTION_ALTERNATIVES, HOLD_ACTION_REPEAT
-from viboard.gtk import GLib
 
 
 def test_key_repeat_button_behaviour(keyboard):
@@ -36,17 +35,9 @@ def test_key_repeat_button_behaviour(keyboard):
 
 
 def test_disabled_repeat_does_not_schedule_a_delay(keyboard, monkeypatch):
-    scheduled = []
-    monkeypatch.setattr(
-        GLib,
-        "timeout_add",
-        lambda ms, callback, *args: scheduled.append((ms, callback, args)),
-    )
-    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
-    monkeypatch.setattr(
-        keyboard.input, "emit_key",
-        lambda key_event, modifiers=None, keep_modifiers=False: None,
-    )
+    from viboard.ui import window as window_module
+
+    scheduled = patch_timers(monkeypatch, window_module)
     keyboard.header_ui.set_key_repeat_enabled(False)
 
     keyboard.input.on_key_button_press_event(
@@ -57,17 +48,9 @@ def test_disabled_repeat_does_not_schedule_a_delay(keyboard, monkeypatch):
 
 
 def test_enabled_repeat_schedules_the_initial_delay(keyboard, monkeypatch):
-    scheduled = []
-    monkeypatch.setattr(
-        GLib,
-        "timeout_add",
-        lambda ms, callback, *args: scheduled.append((ms, callback, args)) or 1,
-    )
-    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
-    monkeypatch.setattr(
-        keyboard.input, "emit_key",
-        lambda key_event, modifiers=None, keep_modifiers=False: None,
-    )
+    from viboard.ui import window as window_module
+
+    scheduled = patch_timers(monkeypatch, window_module)
 
     keyboard.input.on_key_button_press_event(
         keyboard.header_ui.key_repeat_button, FakeEvent(), "a"
@@ -80,14 +63,9 @@ def test_enabled_repeat_schedules_the_initial_delay(keyboard, monkeypatch):
 
 
 def test_repeat_uses_the_configured_interval(keyboard, monkeypatch):
-    scheduled = []
-    monkeypatch.setattr(
-        GLib,
-        "timeout_add",
-        lambda ms, callback, *args: scheduled.append((ms, callback, args)) or 1,
-    )
-    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
+    from viboard.ui import window as window_module
 
+    scheduled = patch_timers(monkeypatch, window_module)
     keyboard.input.start_repeat("a")
     assert scheduled[-1][0] == 100
 
@@ -98,11 +76,9 @@ def test_repeat_uses_the_configured_interval(keyboard, monkeypatch):
 
 
 def test_disabling_repeat_stops_an_active_repeat(keyboard, monkeypatch):
-    monkeypatch.setattr(
-        GLib, "timeout_add", lambda ms, callback, *args: 1
-    )
-    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
+    from viboard.ui import window as window_module
 
+    patch_timers(monkeypatch, window_module)
     keyboard.input.start_repeat("a")
     assert hasattr(keyboard.input, "repeat_source")
 
