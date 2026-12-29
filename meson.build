@@ -56,6 +56,7 @@ install_data(
     'viboard/header_layout.py',
     'viboard/input_backends.py',
     'viboard/keyboard_grid.py',
+    'viboard/key_alternatives.py',
     'viboard/keyboard_input.py',
     'viboard/key_templates.py',
     'viboard/keymaps.py',

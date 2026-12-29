@@ -1,7 +1,6 @@
 """Layout selection, orientation handling and key-map helpers."""
 import logging
 import os
-import unicodedata
 
 from .constants import (
     DEFAULT_KEYBOARD_LAYOUT,
@@ -11,6 +10,8 @@ from .constants import (
 )
 from .context import ControllerBase
 from .gtk import Gdk, GLib
+from .key_alternatives import KeyAlternativeContext
+from .key_alternatives import collect_key_alternatives as collect_alternatives
 from .key_templates import (
     ARRANGEMENTS,
     DEFAULT_ARRANGEMENT,
@@ -893,171 +894,15 @@ class LayoutController(ControllerBase):
 
     def collect_key_alternatives(self, config):
         """Collect explicit and generated alternatives for the active layout."""
-        alternatives = {}
-
-        def add(key_event, char):
-            if (
-                key_event is None
-                or not isinstance(char, str)
-                or len(char) != 1
-                or not char.isprintable()
-            ):
-                return
-            alternatives.setdefault(key_event, []).append(char)
-
-        raw = (config or {}).get("alternatives", {})
-        if isinstance(raw, dict):
-            for key_event, chars in raw.items():
-                for char in chars:
-                    add(key_event, char)
-
-        key_events = self._visible_key_events()
-        visible = set(key_events)
-        labels = self.get_active_key_labels()
-        shifted_map = self.get_active_shifted_map()
-        visible_labels = {
-            labels.get(key_event, key_event) for key_event in key_events
-        }
-
-        # Hidden keys are still part of the layout, but have no buttons.  The
-        # accent and hidden alternative groups need them as a character source.
-        all_events = []
-        for row in self.get_active_key_rows():
-            for key_event in row:
-                if key_event not in all_events:
-                    all_events.append(key_event)
-        for mapping in (
-            labels,
-            shifted_map,
-            self.altgr_map,
-            self.altgr_shift_map,
-            (config or {}).get("key_map", {}),
-        ):
-            for key_event in mapping:
-                if key_event not in all_events:
-                    all_events.append(key_event)
-        hidden_keys = [
-            key_event
-            for key_event in all_events
-            if key_event not in visible and key_event not in MODIFIER_KEYS
-        ]
-
-        for group in (config or {}).get("alternative_include", ()):
-            if group in ("accents", "all_accents"):
-                include_visible = group == "all_accents"
-                base_keys = {}
-                for key_event in key_events:
-                    label = labels.get(key_event, key_event)
-                    if len(label) == 1 and label.isalpha():
-                        base_keys.setdefault(label.upper(), key_event)
-
-                for label in (config or {}).get("key_map", {}):
-                    if len(label) != 1 or not label.isalpha():
-                        continue
-                    if not include_visible and label in visible_labels:
-                        continue
-                    decomposed = unicodedata.normalize("NFD", label)
-                    if len(decomposed) <= 1:
-                        continue
-                    base = decomposed[0].upper()
-                    key_event = base_keys.get(base)
-                    if key_event is not None:
-                        add(key_event, label)
-
-                # Accented characters may live on hidden keys (the mini layout
-                # hides its number row and rarely used punctuation) or, for
-                # all_accents, on visible key levels as well.
-                if include_visible:
-                    accent_sources = [
-                        key_event
-                        for key_event in all_events
-                        if key_event not in MODIFIER_KEYS
-                        and not key_event.isspace()
-                    ]
-                else:
-                    accent_sources = hidden_keys
-                hidden_accents = {}
-                for hidden_key in accent_sources:
-                    for _attribute, mapping in (
-                        ("label", labels),
-                        ("shifted", shifted_map),
-                        ("altgr", self.altgr_map),
-                        ("altgr_shift", self.altgr_shift_map),
-                    ):
-                        value = mapping.get(hidden_key)
-                        if (
-                            not isinstance(value, str)
-                            or len(value) != 1
-                            or not value.isalpha()
-                        ):
-                            continue
-                        decomposed = unicodedata.normalize("NFD", value)
-                        if len(decomposed) <= 1:
-                            continue
-                        base = decomposed[0].upper()
-                        key_event = base_keys.get(base)
-                        if key_event is None or (
-                            not include_visible
-                            and value in visible_labels
-                        ):
-                            continue
-                        hidden_accents.setdefault(key_event, set()).add(
-                            value.lower()
-                        )
-                for key_event, characters in hidden_accents.items():
-                    for character in sorted(characters):
-                        add(key_event, character)
-            elif group == "hidden":
-                hidden_map = (config or {}).get(
-                    "hidden_alternatives", {}
-                )
-                for host, hidden_list in hidden_map.items():
-                    if host not in visible:
-                        continue
-                    for hidden_key in hidden_list:
-                        if hidden_key in visible:
-                            continue
-                        if labels.get(hidden_key) is None and len(hidden_key) == 1:
-                            add(host, hidden_key)
-                        for _attribute, mapping in (
-                            ("label", labels),
-                            ("shifted", shifted_map),
-                            ("altgr", self.altgr_map),
-                            ("altgr_shift", self.altgr_shift_map),
-                        ):
-                            value = mapping.get(hidden_key)
-                            if value:
-                                add(host, value)
-            elif group == "digit_shift":
-                for key_event in key_events:
-                    label = labels.get(key_event, key_event)
-                    if len(label) == 1 and label.isdigit():
-                        char = shifted_map.get(key_event)
-                        if char:
-                            add(key_event, char)
-            elif group == "altgr":
-                for key_event, char in self.altgr_map.items():
-                    if key_event in visible and not char.isalpha():
-                        add(key_event, char)
-            elif group == "altgr_shift":
-                for key_event, char in self.altgr_shift_map.items():
-                    if key_event in visible and not char.isalpha():
-                        add(key_event, char)
-            elif group == "rare_letters":
-                for source in (self.altgr_map, self.altgr_shift_map):
-                    for key_event, char in source.items():
-                        if key_event in visible and char.isalpha():
-                            add(key_event, char)
-            elif group == "shift":
-                for key_event, char in shifted_map.items():
-                    if key_event in visible:
-                        add(key_event, char)
-            else:
-                logger.warning(
-                    "Unknown alternative_include group: %s", group
-                )
-
-        return alternatives
+        context = KeyAlternativeContext(
+            key_events=tuple(self._visible_key_events()),
+            rows=tuple(tuple(row) for row in self.get_active_key_rows()),
+            labels=self.get_active_key_labels(),
+            shifted_map=self.get_active_shifted_map(),
+            altgr_map=self.altgr_map,
+            altgr_shift_map=self.altgr_shift_map,
+        )
+        return collect_alternatives(config, context)
 
     def refresh_key_alternatives(self):
         config = self.get_layout_config()

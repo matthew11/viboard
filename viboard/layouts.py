@@ -608,14 +608,13 @@ def load_keyboard_layout(path):
     }
 
 
-def validate_keyboard_layout(layout, path):
-    if not isinstance(layout, dict):
-        raise ValueError("layout must be a JSON object")
-
+def _validate_layout_required_fields(layout):
     for field in REQUIRED_LAYOUT_FIELDS:
         if field not in layout:
             raise ValueError(f"missing required field: {field}")
 
+
+def _validate_layout_identity(layout):
     if not isinstance(layout["id"], str) or not layout["id"]:
         raise ValueError("id must be a non-empty string")
     if not isinstance(layout["label"], str) or not layout["label"]:
@@ -625,38 +624,37 @@ def validate_keyboard_layout(layout, path):
     if "order" in layout and not isinstance(layout["order"], int):
         raise ValueError("order must be an integer")
 
-    for row in layout["rows"]:
+
+def _validate_layout_rows(rows):
+    for row in rows:
         if not isinstance(row, list) or not row:
             raise ValueError("each row must be a non-empty list")
         for key in row:
             if not isinstance(key, str) or not key:
                 raise ValueError("each key must be a non-empty string")
 
-    row_settings = _normalize_row_settings(
-        layout.get("row_settings"), len(layout["rows"])
-    )
-    row_ids = {setting["id"] for setting in row_settings}
 
-    if "key_map" in layout:
-        key_map = layout["key_map"]
-        if not isinstance(key_map, dict):
-            raise ValueError("key_map must be an object")
-        for key, value in key_map.items():
-            if not isinstance(key, str) or not key:
-                raise ValueError("key_map keys must be non-empty strings")
-            if isinstance(value, str):
-                if not value:
-                    raise ValueError("key_map values must be non-empty strings")
-                continue
-            if (
-                not isinstance(value, list)
-                or not value
-                or not all(isinstance(item, str) and item for item in value)
-            ):
-                raise ValueError(
-                    "key_map values must be non-empty strings or lists of them"
-                )
+def _validate_layout_key_map(key_map):
+    if not isinstance(key_map, dict):
+        raise ValueError("key_map must be an object")
+    for key, value in key_map.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError("key_map keys must be non-empty strings")
+        if isinstance(value, str):
+            if not value:
+                raise ValueError("key_map values must be non-empty strings")
+            continue
+        if (
+            not isinstance(value, list)
+            or not value
+            or not all(isinstance(item, str) and item for item in value)
+        ):
+            raise ValueError(
+                "key_map values must be non-empty strings or lists of them"
+            )
 
+
+def _validate_layout_language_fields(layout):
     if layout.get("language") is not None:
         if not isinstance(layout["language"], str) or not layout["language"]:
             raise ValueError("language must be a non-empty string")
@@ -664,131 +662,160 @@ def validate_keyboard_layout(layout, path):
         if not isinstance(layout["variant"], str) or not layout["variant"]:
             raise ValueError("variant must be a non-empty string")
 
-    alternative_include = layout.get("alternative_include")
-    if alternative_include is not None:
-        if (
-            not isinstance(alternative_include, list)
-            or not alternative_include
-            or not all(
-                isinstance(value, str) and value
-                for value in alternative_include
+
+def _validate_alternative_include(alternative_include):
+    if alternative_include is None:
+        return
+    if (
+        not isinstance(alternative_include, list)
+        or not alternative_include
+        or not all(
+            isinstance(value, str) and value
+            for value in alternative_include
+        )
+    ):
+        raise ValueError(
+            "alternative_include must be a non-empty list of non-empty strings"
+        )
+    for value in alternative_include:
+        if value not in ALTERNATIVE_INCLUDE_GROUPS:
+            raise ValueError(
+                f"unknown alternative_include value: {value}"
             )
+
+
+def _validate_key_attributes(key, attributes, row_ids):
+    label = attributes.get("label")
+    if label is not None and (not isinstance(label, str) or not label):
+        raise ValueError(f"keys label for {key} must be a non-empty string")
+    shifted = attributes.get("shifted")
+    if shifted is not None and (not isinstance(shifted, str) or not shifted):
+        raise ValueError(
+            f"keys shifted for {key} must be a non-empty string"
+        )
+    altgr = attributes.get("altgr")
+    if altgr is not None and (not isinstance(altgr, str) or not altgr):
+        raise ValueError(
+            f"keys altgr for {key} must be a non-empty string"
+        )
+    altgr_shift = attributes.get("altgr_shift")
+    if altgr_shift is not None and (
+        not isinstance(altgr_shift, str) or not altgr_shift
+    ):
+        raise ValueError(
+            f"keys altgr_shift for {key} must be a non-empty string"
+        )
+    for field in ("width", "height"):
+        value = attributes.get(field)
+        if value is None:
+            continue
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value < 1
         ):
             raise ValueError(
-                "alternative_include must be a non-empty list of non-empty strings"
+                f"keys {field} for {key} must be positive integers"
             )
-        for value in alternative_include:
-            if value not in ALTERNATIVE_INCLUDE_GROUPS:
+    shape = attributes.get("shape")
+    if shape is not None:
+        _validate_key_shapes(shape, f"keys shape for {key}", key, row_ids)
+
+    alternatives = attributes.get("alternatives")
+    if alternatives is not None:
+        if not isinstance(alternatives, list) or not alternatives:
+            raise ValueError(
+                f"keys alternatives for {key} must be a non-empty list"
+            )
+        for alternative in alternatives:
+            if not isinstance(alternative, str) or not alternative:
                 raise ValueError(
-                    f"unknown alternative_include value: {value}"
+                    f"keys alternatives for {key} must be non-empty strings"
                 )
+
+    if "visible_when" in attributes:
+        _normalize_visible_when(attributes["visible_when"], key, row_ids)
+
+
+def _validate_layout_key_attributes(keys, row_ids):
+    if not isinstance(keys, dict):
+        raise ValueError("keys must be an object")
+    for key, attributes in keys.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError("keys keys must be non-empty strings")
+        if not isinstance(attributes, dict):
+            raise ValueError(f"keys values must be objects for key: {key}")
+        _validate_key_attributes(key, attributes, row_ids)
+
+
+def _validate_hidden_alternatives(layout, keys):
+    hidden_alternatives = layout.get("hidden_alternatives")
+    if hidden_alternatives is None:
+        return
+    if not isinstance(hidden_alternatives, dict):
+        raise ValueError("hidden_alternatives must be an object")
+    visible_keys = {key for row in layout["rows"] for key in row}
+    conditional_keys = {
+        key
+        for key, attributes in (keys or {}).items()
+        if "visible_when" in attributes
+    }
+    known_keys = (
+        set(keys or {})
+        | set(layout.get("key_map", {}))
+        | set(DEFAULT_KEY_MAP)
+    )
+    for host, hidden in hidden_alternatives.items():
+        if not isinstance(host, str) or not host:
+            raise ValueError(
+                "hidden_alternatives keys must be non-empty strings"
+            )
+        if host not in visible_keys:
+            raise ValueError(
+                f"hidden_alternatives host is not a visible key: {host}"
+            )
+        if not isinstance(hidden, list) or not hidden:
+            raise ValueError(
+                f"hidden_alternatives for {host} must be a non-empty list"
+            )
+        for hidden_key in hidden:
+            if not isinstance(hidden_key, str) or not hidden_key:
+                raise ValueError(
+                    f"hidden_alternatives for {host} must contain "
+                    "non-empty strings"
+                )
+            if hidden_key in visible_keys and hidden_key not in conditional_keys:
+                raise ValueError(
+                    f"hidden_alternatives key is visible: {hidden_key}"
+                )
+            if hidden_key not in known_keys:
+                raise ValueError(
+                    f"hidden_alternatives key is unknown: {hidden_key}"
+                )
+
+
+def validate_keyboard_layout(layout, path):
+    if not isinstance(layout, dict):
+        raise ValueError("layout must be a JSON object")
+
+    _validate_layout_required_fields(layout)
+    _validate_layout_identity(layout)
+    _validate_layout_rows(layout["rows"])
+
+    row_settings = _normalize_row_settings(
+        layout.get("row_settings"), len(layout["rows"])
+    )
+    row_ids = {setting["id"] for setting in row_settings}
+
+    if "key_map" in layout:
+        _validate_layout_key_map(layout["key_map"])
+    _validate_layout_language_fields(layout)
+    _validate_alternative_include(layout.get("alternative_include"))
 
     keys = layout.get("keys")
     if keys is not None:
-        if not isinstance(keys, dict):
-            raise ValueError("keys must be an object")
-        for key, attributes in keys.items():
-            if not isinstance(key, str) or not key:
-                raise ValueError("keys keys must be non-empty strings")
-            if not isinstance(attributes, dict):
-                raise ValueError(f"keys values must be objects for key: {key}")
-            label = attributes.get("label")
-            if label is not None and (not isinstance(label, str) or not label):
-                raise ValueError(f"keys label for {key} must be a non-empty string")
-            shifted = attributes.get("shifted")
-            if shifted is not None and (not isinstance(shifted, str) or not shifted):
-                raise ValueError(
-                    f"keys shifted for {key} must be a non-empty string"
-                )
-            altgr = attributes.get("altgr")
-            if altgr is not None and (not isinstance(altgr, str) or not altgr):
-                raise ValueError(
-                    f"keys altgr for {key} must be a non-empty string"
-                )
-            altgr_shift = attributes.get("altgr_shift")
-            if altgr_shift is not None and (
-                not isinstance(altgr_shift, str) or not altgr_shift
-            ):
-                raise ValueError(
-                    f"keys altgr_shift for {key} must be a non-empty string"
-                )
-            for field in ("width", "height"):
-                value = attributes.get(field)
-                if value is None:
-                    continue
-                if (
-                    not isinstance(value, int)
-                    or isinstance(value, bool)
-                    or value < 1
-                ):
-                    raise ValueError(
-                        f"keys {field} for {key} must be positive integers"
-                    )
-            shape = attributes.get("shape")
-            if shape is not None:
-                _validate_key_shapes(shape, f"keys shape for {key}", key, row_ids)
-
-            alternatives = attributes.get("alternatives")
-            if alternatives is not None:
-                if not isinstance(alternatives, list) or not alternatives:
-                    raise ValueError(
-                        f"keys alternatives for {key} must be a non-empty list"
-                    )
-                for alternative in alternatives:
-                    if not isinstance(alternative, str) or not alternative:
-                        raise ValueError(
-                            f"keys alternatives for {key} must be non-empty strings"
-                        )
-
-            if "visible_when" in attributes:
-                _normalize_visible_when(
-                    attributes["visible_when"], key, row_ids
-                )
-
-    hidden_alternatives = layout.get("hidden_alternatives")
-    if hidden_alternatives is not None:
-        if not isinstance(hidden_alternatives, dict):
-            raise ValueError("hidden_alternatives must be an object")
-        visible_keys = {
-            key for row in layout["rows"] for key in row
-        }
-        conditional_keys = {
-            key
-            for key, attributes in (keys or {}).items()
-            if "visible_when" in attributes
-        }
-        known_keys = (
-            set(keys or {})
-            | set(layout.get("key_map", {}))
-            | set(DEFAULT_KEY_MAP)
-        )
-        for host, hidden in hidden_alternatives.items():
-            if not isinstance(host, str) or not host:
-                raise ValueError(
-                    "hidden_alternatives keys must be non-empty strings"
-                )
-            if host not in visible_keys:
-                raise ValueError(
-                    f"hidden_alternatives host is not a visible key: {host}"
-                )
-            if not isinstance(hidden, list) or not hidden:
-                raise ValueError(
-                    f"hidden_alternatives for {host} must be a non-empty list"
-                )
-            for hidden_key in hidden:
-                if not isinstance(hidden_key, str) or not hidden_key:
-                    raise ValueError(
-                        f"hidden_alternatives for {host} must contain "
-                        "non-empty strings"
-                    )
-                if hidden_key in visible_keys and hidden_key not in conditional_keys:
-                    raise ValueError(
-                        f"hidden_alternatives key is visible: {hidden_key}"
-                    )
-                if hidden_key not in known_keys:
-                    raise ValueError(
-                        f"hidden_alternatives key is unknown: {hidden_key}"
-                    )
+        _validate_layout_key_attributes(keys, row_ids)
+    _validate_hidden_alternatives(layout, keys)
 
 
 def get_layout_choices(layouts):

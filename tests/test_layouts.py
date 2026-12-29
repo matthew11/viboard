@@ -458,6 +458,129 @@ def test_invalid_layout_raises(make_layout):
         layouts.validate_keyboard_layout(make_layout(), "test.json")
 
 
+@pytest.mark.parametrize(
+    ("make_layout", "message"),
+    [
+        pytest.param(
+            lambda: [],
+            "layout must be a JSON object",
+            id="non-object-root",
+        ),
+        pytest.param(
+            lambda: valid_layout(id=""),
+            "id must be a non-empty string",
+            id="empty-id",
+        ),
+        pytest.param(
+            lambda: valid_layout(id=3),
+            "id must be a non-empty string",
+            id="non-string-id",
+        ),
+        pytest.param(
+            lambda: valid_layout(label=""),
+            "label must be a non-empty string",
+            id="empty-label",
+        ),
+        pytest.param(
+            lambda: valid_layout(rows="ab"),
+            "rows must be a non-empty list",
+            id="rows-not-list",
+        ),
+        pytest.param(
+            lambda: valid_layout(rows=[["a"], []]),
+            "each row must be a non-empty list",
+            id="empty-row",
+        ),
+        pytest.param(
+            lambda: valid_layout(rows=[["a"], "bc"]),
+            "each row must be a non-empty list",
+            id="row-not-list",
+        ),
+        pytest.param(
+            lambda: valid_layout(rows=[["a", ""]]),
+            "each key must be a non-empty string",
+            id="empty-key",
+        ),
+        pytest.param(
+            lambda: valid_layout(key_map=[]),
+            "key_map must be an object",
+            id="key-map-not-object",
+        ),
+        pytest.param(
+            lambda: valid_layout(key_map={"": "KEY_A"}),
+            "key_map keys must be non-empty strings",
+            id="empty-key-map-key",
+        ),
+        pytest.param(
+            lambda: valid_layout(language=""),
+            "language must be a non-empty string",
+            id="empty-language",
+        ),
+        pytest.param(
+            lambda: valid_layout(language=3),
+            "language must be a non-empty string",
+            id="non-string-language",
+        ),
+        pytest.param(
+            lambda: valid_layout(variant=""),
+            "variant must be a non-empty string",
+            id="empty-variant",
+        ),
+        pytest.param(
+            lambda: valid_layout(variant=3),
+            "variant must be a non-empty string",
+            id="non-string-variant",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys=[]),
+            "keys must be an object",
+            id="keys-not-object",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys={"": {}}),
+            "keys keys must be non-empty strings",
+            id="empty-keys-key",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys={"a": []}),
+            "keys values must be objects for key: a",
+            id="key-attributes-not-object",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys={"a": {"label": ""}}),
+            "keys label for a must be a non-empty string",
+            id="empty-key-label",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys={"a": {"label": 3}}),
+            "keys label for a must be a non-empty string",
+            id="non-string-key-label",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys={"a": {"altgr_shift": ""}}),
+            "keys altgr_shift for a must be a non-empty string",
+            id="empty-key-altgr-shift",
+        ),
+        pytest.param(
+            lambda: valid_layout(keys={"a": {"altgr_shift": 3}}),
+            "keys altgr_shift for a must be a non-empty string",
+            id="non-string-key-altgr-shift",
+        ),
+        pytest.param(
+            lambda: valid_layout(
+                hidden_alternatives={"": ["1"]}
+            ),
+            "hidden_alternatives keys must be non-empty strings",
+            id="empty-hidden-alternatives-host",
+        ),
+    ],
+)
+def test_layout_validation_error_messages(make_layout, message):
+    with pytest.raises(ValueError) as exc_info:
+        layouts.validate_keyboard_layout(make_layout(), "test.json")
+    assert str(exc_info.value) == message
+
+
 def test_invalid_json_raises(tmp_path):
     path = tmp_path / "broken.json"
     path.write_text("{ not json", encoding="utf-8")

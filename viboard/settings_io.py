@@ -503,7 +503,7 @@ class SettingsIOController(ControllerBase):
         }
 
     def _build_languages_data(self) -> dict[str, Any]:
-        languages = {}
+        languages: dict[str, Any] = {}
 
         for language, preferences in self.host.layout_preferences.items():
             if not isinstance(language, str) or not language:

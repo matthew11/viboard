@@ -71,6 +71,10 @@ class X11BackdropBlur(BackdropBackend):
     ) -> bool:
         if not self._ensure():
             return False
+        connection = self._connection
+        xid = self._xid
+        if connection is None or xid is None:
+            return False
         try:
             scale = max(1, int(self.host.get_scale_factor()))
         except Exception:
@@ -90,8 +94,8 @@ class X11BackdropBlur(BackdropBackend):
             )
         if not values:
             return self.clear()
-        return self._connection.set_window_property_values(
-            self._xid, BLUR_REGION_PROPERTY, values
+        return connection.set_window_property_values(
+            xid, BLUR_REGION_PROPERTY, values
         )
 
     def clear(self) -> bool:
@@ -339,29 +343,33 @@ class WaylandBackdropBlur(BackdropBackend):
     def __init__(self, host: Any) -> None:
         self.host = host
         self._abi: _WaylandABI | None = None
-        self._gdk = None
-        self._display = None
-        self._queue = None
-        self._manager = None
-        self._compositor = None
+        self._gdk: Any = None
+        self._display: Any = None
+        self._queue: Any = None
+        self._manager: Any = None
+        self._compositor: Any = None
         self._compositor_version = 1
-        self._surface = None
-        self._blur = None
-        self._region_rects = None
+        self._surface: Any = None
+        self._blur: Any = None
+        self._region_rects: tuple[
+            tuple[int, int, int, int], ...
+        ] | None = None
         self._failed = False
-        self._listener = None
-        self._listener_callbacks = None
+        self._listener: Any = None
+        self._listener_callbacks: Any = None
 
     def _get_pointers(self) -> tuple[Any, Any]:
         gdk_display = self.host.get_display()
         gdk_window = self.host.get_window()
         if gdk_display is None or gdk_window is None:
             return None, None
+        gdk = self._gdk
+        if gdk is None:
+            return None, None
         display_ptr = _gobject_pointer(gdk_display)
         window_ptr = _gobject_pointer(gdk_window)
         if not display_ptr or not window_ptr:
             return None, None
-        gdk = self._gdk
         display = gdk.gdk_wayland_display_get_wl_display(display_ptr)
         surface = gdk.gdk_wayland_window_get_wl_surface(window_ptr)
         if not display or not surface:
@@ -519,6 +527,8 @@ class WaylandBackdropBlur(BackdropBackend):
 
     def _surface_commit(self, surface: Any) -> None:
         abi = self._abi
+        if abi is None:
+            return
         version = abi.lib.wl_proxy_get_version(surface)
         abi.marshal(surface, 6, None, version, 0, [])
 
@@ -545,6 +555,8 @@ class WaylandBackdropBlur(BackdropBackend):
         if self._blur is None:
             return
         abi = self._abi
+        if abi is None:
+            return
         surface = self._surface
         current_surface = self._current_surface() if commit else None
         if (
@@ -590,6 +602,8 @@ class WaylandBackdropBlur(BackdropBackend):
             if int(width) > 0 and int(height) > 0
         )
         abi = self._abi
+        if abi is None:
+            return False
         if self._blur is not None:
             if self._surface == surface and self._region_rects == normalized:
                 return True
@@ -687,6 +701,8 @@ class WaylandBackdropBlur(BackdropBackend):
         except Exception:
             logger.debug("Could not clear backdrop before close", exc_info=True)
         abi = self._abi
+        if abi is None:
+            return
         for proxy, _name in ((self._manager, "manager"),):
             if proxy:
                 try:

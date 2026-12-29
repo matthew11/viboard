@@ -303,7 +303,7 @@ class DictionaryEngine(GestureMorphology, ABC):
     load_error: str | None
     dictionary_path: str | None
     words: list[str]
-    dictionary_config: dict[str, Any] | None
+    dictionary_config: dict[str, Any]
     generation_mode: str
     affix_available: bool
     pre_generate_status: str | None
@@ -437,15 +437,17 @@ class HunspellDictionary(DictionaryEngine):
         self.pre_generate_from_cache = False
         self.pre_generate_error = None
         self.pre_generate_progress = None
-        self._pre_generate_process = None
+        self._pre_generate_process: subprocess.Popen[str] | None = None
         self._pre_generate_cancel_event = threading.Event()
         self._pre_generate_active = False
         self._pre_generate_requested = False
-        self._pre_generate_thread = None
-        self._pre_generated_listeners = []
+        self._pre_generate_thread: threading.Thread | None = None
+        self._pre_generated_listeners: list[
+            Callable[[DictionaryEngine], None]
+        ] = []
         self.affix_available = False
-        self.words = []
-        self.dictionary_path = None
+        self.words: list[str] = []
+        self.dictionary_path: str | None = None
         self.loaded = False
         self.load_error = None
         self._search_dirs = (
@@ -457,17 +459,33 @@ class HunspellDictionary(DictionaryEngine):
         self._ready = threading.Event()
         self._stop = threading.Event()
         self._load_started = False
-        self._load_thread = None
-        self._loaded_listeners = []
-        self._affix = None
-        self._gesture_entries = ()
-        self._gesture_entries_by_first = {}
-        self._prefix_gesture_entries = ()
-        self._suggestion_stems = ()
-        self._suggestion_flags_by_word = {}
-        self._suggestion_prefix_stems = {}
-        self._suggestion_prefix_stems_shortest = {}
-        self._suggestion_prefix_rules = ()
+        self._load_thread: threading.Thread | None = None
+        self._loaded_listeners: list[
+            Callable[[DictionaryEngine], None]
+        ] = []
+        self._affix: HunspellAffix | None = None
+        self._gesture_entries: tuple[
+            tuple[str, str, tuple[int, ...]], ...
+        ] = ()
+        self._gesture_entries_by_first: dict[
+            str, tuple[tuple[str, str, tuple[int, ...]], ...]
+        ] = {}
+        self._prefix_gesture_entries: tuple[
+            tuple[str, str, tuple[int, ...]], ...
+        ] = ()
+        self._suggestion_stems: tuple[
+            tuple[str, tuple[int, ...]], ...
+        ] = ()
+        self._suggestion_flags_by_word: dict[
+            str, tuple[int, ...]
+        ] = {}
+        self._suggestion_prefix_stems: dict[
+            int, tuple[tuple[str, tuple[int, ...]], ...]
+        ] = {}
+        self._suggestion_prefix_stems_shortest: dict[
+            int, tuple[tuple[str, tuple[int, ...]], ...]
+        ] = {}
+        self._suggestion_prefix_rules: tuple[tuple[int, Any], ...] = ()
 
     @property
     def disposed(self) -> bool:
@@ -749,7 +767,7 @@ class HunspellDictionary(DictionaryEngine):
                 self._pre_generate_requested = True
                 self.pre_generate_status = "running"
                 need_load = True
-                thread = None
+                thread: threading.Thread | None = None
             else:
                 if self._affix is None:
                     self.pre_generate_status = "no_affix"
@@ -764,7 +782,7 @@ class HunspellDictionary(DictionaryEngine):
                 )
                 self._pre_generate_thread = thread
 
-        if need_load:
+        if need_load or thread is None:
             self.start_loading()
             self._notify_pre_generated()
             return True
@@ -786,7 +804,7 @@ class HunspellDictionary(DictionaryEngine):
             thread.join(timeout)
 
     def _load_pre_generated_cache(
-        self, words: Iterable[str]
+        self, words: set[str]
     ) -> set[str]:
         self.pre_generate_from_cache = False
         self.pre_generate_error = None
@@ -796,9 +814,10 @@ class HunspellDictionary(DictionaryEngine):
             return words
         affix_path = self._affix.affix_path
         signature = self._pre_generate_signature(affix_path)
+        language = self.language or ""
         cached, cache_status = read_cache_with_status(
             self._cache_dir,
-            self.language,
+            language,
             signature,
             self.pre_generate_limit,
             self._stop.is_set,
@@ -839,7 +858,7 @@ class HunspellDictionary(DictionaryEngine):
             if status == "complete" and expanded is not None:
                 written = write_cache(
                     self._cache_dir,
-                    self.language,
+                    self.language or "",
                     signature,
                     expanded,
                     self._stop.is_set,
@@ -925,7 +944,7 @@ class HunspellDictionary(DictionaryEngine):
             "forms": self.form_options,
             "stream_path": stream_path,
         }
-        process = None
+        process: subprocess.Popen[str] | None = None
         status = "failed"
         reason = "worker did not finish"
         expanded = None
@@ -935,6 +954,11 @@ class HunspellDictionary(DictionaryEngine):
             if self._pre_generate_cancel_event.is_set():
                 return "cancelled", "cancelled by user", None
             process = self._spawn_pre_generate_worker()
+            stdin = process.stdin
+            stdout = process.stdout
+            if stdin is None or stdout is None:
+                self._terminate_process(process)
+                return "failed", "worker pipes unavailable", None
             with self._state_lock:
                 if self._stop.is_set():
                     self._terminate_process(process)
@@ -943,9 +967,9 @@ class HunspellDictionary(DictionaryEngine):
                     self._terminate_process(process)
                     return "cancelled", "cancelled by user", None
                 self._pre_generate_process = process
-            process.stdin.write(json.dumps(payload))
-            process.stdin.close()
-            for line in process.stdout:
+            stdin.write(json.dumps(payload))
+            stdin.close()
+            for line in stdout:
                 if (
                     self._stop.is_set()
                     or self._pre_generate_cancel_event.is_set()
@@ -969,7 +993,7 @@ class HunspellDictionary(DictionaryEngine):
                     status = str(message.get("status", "failed"))
                     reason = str(message.get("reason", ""))
             try:
-                process.stdout.close()
+                stdout.close()
             except OSError:
                 pass
             returncode = process.wait()
@@ -1100,9 +1124,12 @@ class HunspellDictionary(DictionaryEngine):
 
         dic_mtime, dic_size = stat_fields(self.dictionary_path)
         aff_mtime, aff_size = stat_fields(affix_path)
+        dictionary_path = self.dictionary_path
+        if dictionary_path is None:
+            return {}
         return {
             "version": PRE_GENERATED_CACHE_VERSION,
-            "dictionary_path": os.path.abspath(self.dictionary_path),
+            "dictionary_path": os.path.abspath(dictionary_path),
             "dictionary_mtime_ns": dic_mtime,
             "dictionary_size": dic_size,
             "affix_path": os.path.abspath(affix_path) if affix_path else "",
@@ -1113,9 +1140,12 @@ class HunspellDictionary(DictionaryEngine):
         }
 
     def _parse_dictionary_file(self) -> set[str]:
-        words = set()
+        dictionary_path = self.dictionary_path
+        if dictionary_path is None:
+            return set()
+        words: set[str] = set()
         with open(
-            self.dictionary_path,
+            dictionary_path,
             "r",
             encoding="utf-8",
             errors="ignore",
@@ -1135,7 +1165,8 @@ class HunspellDictionary(DictionaryEngine):
         return words
 
     def _find_affix_path(self) -> str | None:
-        if not self.dictionary_path:
+        dictionary_path = self.dictionary_path
+        if not dictionary_path:
             return None
         if self.dictionary_config["source"] == DICTIONARY_SOURCE_CUSTOM:
             explicit = os.path.expanduser(
@@ -1143,7 +1174,7 @@ class HunspellDictionary(DictionaryEngine):
             )
             if explicit and os.path.isfile(explicit):
                 return explicit
-        stem, _extension = os.path.splitext(self.dictionary_path)
+        stem, _extension = os.path.splitext(dictionary_path)
         for suffix in (".aff", ".AFF"):
             candidate = stem + suffix
             if os.path.isfile(candidate):
@@ -1164,11 +1195,14 @@ class HunspellDictionary(DictionaryEngine):
         affix_path = self._find_affix_path()
         if affix_path is None:
             return
+        dictionary_path = self.dictionary_path
+        if dictionary_path is None:
+            return
         try:
             affix = HunspellAffix(affix_path)
-            entries = {}
+            entries: dict[str, tuple[str, tuple[int, ...]]] = {}
             for word, flags in affix._iter_dictionary_entries(
-                self.dictionary_path,
+                dictionary_path,
                 self.normalize_word,
                 self._stop.is_set,
             ):
@@ -1203,7 +1237,9 @@ class HunspellDictionary(DictionaryEngine):
             if flags
         )
         prefix_entries = []
-        by_first = {}
+        by_first: dict[
+            str, list[tuple[str, str, tuple[int, ...]]]
+        ] = {}
         for entry in gesture_entries:
             route, word, flags = entry
             by_first.setdefault(word[0], []).append(entry)
@@ -1230,7 +1266,9 @@ class HunspellDictionary(DictionaryEngine):
         self._suggestion_stems = tuple(stem_items)
         self._suggestion_flags_by_word = dict(stem_items)
         prefix_flag_set = set(affix.prefix_rules)
-        prefix_stems = {}
+        prefix_stems: dict[
+            int, list[tuple[str, tuple[int, ...]]]
+        ] = {}
         for word, flags in stem_items:
             for flag in flags:
                 if flag in prefix_flag_set:
@@ -1476,22 +1514,22 @@ class HunspellDictionary(DictionaryEngine):
         if self._stop.is_set():
             return []
         self.ensure_loaded()
-        prefix = self.normalize_word(prefix)
-        if not prefix or not self.words:
+        normalized_prefix = self.normalize_word(prefix)
+        if not normalized_prefix or not self.words:
             return []
 
-        start_index = bisect.bisect_left(self.words, prefix)
+        start_index = bisect.bisect_left(self.words, normalized_prefix)
         matches = []
         for word in self.words[start_index:]:
-            if not word.startswith(prefix):
+            if not word.startswith(normalized_prefix):
                 break
-            if word == prefix:
+            if word == normalized_prefix:
                 continue
             matches.append(word)
             if len(matches) >= 50:
                 break
 
-        derived = self._derived_suggestions(prefix, limit)
+        derived = self._derived_suggestions(normalized_prefix, limit)
         if derived:
             seen = set(matches)
             for word in derived:
@@ -1692,7 +1730,7 @@ class HunspellDictionary(DictionaryEngine):
             except OSError:
                 continue
 
-            available = {}
+            available: dict[str, str] = {}
             for entry in entries:
                 if not entry.lower().endswith(".dic"):
                     continue
@@ -1819,8 +1857,10 @@ class DictionaryService(DictionaryStore):
         self, max_entries: int = SUGGESTION_DICTIONARY_CACHE_SIZE
     ) -> None:
         self.max_entries = max(1, int(max_entries))
-        self._entries = OrderedDict()
-        self._dismissed_warnings = set()
+        self._entries: OrderedDict[
+            tuple[str, tuple[Any, ...]], HunspellDictionary
+        ] = OrderedDict()
+        self._dismissed_warnings: set[tuple[str, str]] = set()
         self._disposed = False
 
     @property

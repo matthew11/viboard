@@ -422,3 +422,186 @@ def test_templates_reject_overlaps():
     )
     with pytest.raises(ValueError):
         key_templates.validate_template(template)
+
+
+def make_template(**overrides):
+    values = {
+        "name": "test",
+        "rows": 2,
+        "width": 2,
+        "placements": (
+            key_templates.Placement("A", 0, 0, 1, 1),
+            key_templates.Placement("B", 0, 1, 1, 1),
+        ),
+    }
+    values.update(overrides)
+    return key_templates.Template(**values)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param(
+            {"rows": 0},
+            "template dimensions must be positive",
+            id="zero-rows",
+        ),
+        pytest.param(
+            {"width": 0},
+            "template dimensions must be positive",
+            id="zero-width",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("", 0, 0, 1, 1),
+                )
+            },
+            "template key ids must be non-empty strings",
+            id="empty-key-id",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("A", 0, 0, 1, 1),
+                    key_templates.Placement("A", 0, 1, 1, 1),
+                )
+            },
+            "duplicate template key: A",
+            id="duplicate-key",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("A", 0, 0, 0, 1),
+                )
+            },
+            "invalid size for template key A",
+            id="zero-width-placement",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("A", 0, 0, 1, 0),
+                )
+            },
+            "invalid size for template key A",
+            id="zero-height-placement",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("A", -1, 0, 1, 1),
+                )
+            },
+            "template key A is outside the grid",
+            id="negative-row",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("A", 0, 1, 2, 1),
+                )
+            },
+            "template key A is outside the grid",
+            id="column-overflow",
+        ),
+        pytest.param(
+            {
+                "placements": (
+                    key_templates.Placement("A", 0, 0, 2, 1),
+                    key_templates.Placement("B", 0, 1, 1, 1),
+                )
+            },
+            "overlapping template key at row 0, col 1",
+            id="overlap",
+        ),
+        pytest.param(
+            {"hidden": ("A",)},
+            "hidden keys must not be rendered",
+            id="hidden-rendered-key",
+        ),
+        pytest.param(
+            {"shapes": {"Z": ((0, 0, 1, 1),)}},
+            "shape points to unknown key: Z",
+            id="shape-unknown-key",
+        ),
+        pytest.param(
+            {"shapes": {"A": ()}},
+            "shape for A must be a non-empty list",
+            id="shape-empty-list",
+        ),
+        pytest.param(
+            {"shapes": {"A": ((0, 0, 1),)}},
+            "shape part for A must have dx, dy, width, height",
+            id="shape-part-wrong-length",
+        ),
+        pytest.param(
+            {"shapes": {"A": ((0, 0, 1, 1, "bad"),)}},
+            "shape part condition for A must be an object",
+            id="shape-part-invalid-condition",
+        ),
+        pytest.param(
+            {"shapes": {"A": ((True, 0, 1, 1),)}},
+            "shape part for A must use integer offsets and positive sizes",
+            id="shape-part-bool-offset",
+        ),
+        pytest.param(
+            {"shapes": {"A": ((0, 0, 0, 1),)}},
+            "shape part for A must use integer offsets and positive sizes",
+            id="shape-part-zero-size",
+        ),
+        pytest.param(
+            {"shapes": {"A": ((0, 0, 3, 1),)}},
+            "shape part for A is outside the grid",
+            id="shape-part-outside-grid",
+        ),
+        pytest.param(
+            {
+                "hidden": ("H",),
+                "hidden_alternatives": {"Z": ("H",)},
+            },
+            "hidden alternative points to unknown visible key: Z",
+            id="hidden-alternative-unknown-visible",
+        ),
+        pytest.param(
+            {"hidden_alternatives": {"A": ("B",)}},
+            "hidden alternative points to non-hidden key: B",
+            id="hidden-alternative-not-hidden",
+        ),
+        pytest.param(
+            {"hidden": ("H",)},
+            "hidden keys without an alternative host: H",
+            id="hidden-key-missing-host",
+        ),
+        pytest.param(
+            {"row_settings": {-1: {}}},
+            "row_settings row is out of range: -1",
+            id="row-settings-negative-row",
+        ),
+        pytest.param(
+            {"row_settings": {2: {}}},
+            "row_settings row is out of range: 2",
+            id="row-settings-row-out-of-range",
+        ),
+        pytest.param(
+            {"row_settings": {0: []}},
+            "row_settings values must be objects",
+            id="row-settings-not-object",
+        ),
+    ],
+)
+def test_template_validation_error_messages(overrides, message):
+    template = make_template(**overrides)
+    with pytest.raises(ValueError) as exc_info:
+        key_templates.validate_template(template)
+    assert str(exc_info.value) == message
+
+
+def test_hidden_keys_with_alternative_host_validate():
+    template = make_template(
+        hidden=("H",),
+        hidden_alternatives={"A": ("H",)},
+    )
+
+    assert key_templates.validate_template(template) is True

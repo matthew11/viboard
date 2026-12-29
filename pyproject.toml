@@ -35,11 +35,15 @@ files = [
   "viboard/gesture_algorithms",
   "viboard/gesture.py",
   "viboard/hunspell_affix.py",
+  "viboard/key_alternatives.py",
   "viboard/logging_setup.py",
   "viboard/pre_generation.py",
   "viboard/theme.py",
   "viboard/backdrop.py",
+  "viboard/backdrop_kde.py",
+  "viboard/dictionaries.py",
   "viboard/input_backends.py",
+  "viboard/settings_io.py",
   "viboard/styles",
 ]
 

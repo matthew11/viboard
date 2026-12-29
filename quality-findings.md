@@ -153,7 +153,7 @@
 |---|---|---|---|
 | P0.1 | Lint + typecheck + coverage kapuk | Kész | `ruff 0.17.8`, `mypy 2.5.0`, `pytest-cov 7.1.0`; CI `quality` job + coverage baseline 78.0% |
 | P0.2 | Logging és hibaelnyelés | Kész | központi logging setup, 0 `print()`, minden széles kivétel naplózva/kezelve |
-| P0.3 | Hotspot-refaktorok | TODO | – |
+| P0.3 | Hotspot-refaktorok | Kész | P0.3a (validátorok), P0.3b (alternatíva-gyűjtés), P0.3c (settings dialog oldalak), P0.3d (affix expansion) kész |
 
 ### P0.1 részletek (2026-12-29)
 
@@ -174,6 +174,52 @@
 - **Tesztek:** új `tests/test_logging_setup.py` (idempotencia, env szint, fallback, `best_effort`, `NullInputBackend` caplog, print/silent-exception policy). Célzott érintett tesztek: 208 GUI/desktop/settings teszt headless GNOME Shell alatt zöld; a teljes suite headless GNOME Shell alatt sikeres, coverage 78,5% (a 78,0%-os küszöb teljesül).
 - **Docs:** `docs/development.md` logging szakasz és `docs/troubleshooting.md` `VIBOARD_LOG_LEVEL=DEBUG` útmutató; `meson.build` tartalmazza az új modult; mypy scope 20 fájlra bővült a `logging_setup.py`-val.
 - **Következő lépés:** P0.3 hotspot-refaktorok; a mypy scope bővítése `dictionaries`, `settings_io`, `backdrop_kde` modulokkal.
+
+### P0.2b – mypy scope bővítése (Kész)
+
+- **Mypy scope:** a `settings_io.py`, `dictionaries.py` és `backdrop_kde.py` modulok felvéve a `pyproject.toml` `files` listájába; a típusos mag 24 fájlra bővült.
+- **`context.py`:** a `KeyboardHost` Protocol kiegészült a `SettingsIOController` által olvasott/írt konfigurációs és beállításmezőkkel (útvonalak, megjelenés, dock, modifier, ablakgeometria stb.), így a settings perzisztencia típusosan ellenőrizhető.
+- **`dictionaries.py`:** explicit annotációk a hallgatólistákhoz, szálakhoz, folyamatkezeléshez, gesturális/szótári indexekhez; a folyamat stdin/stdout pipe-jai None-ellenőrzést kaptak; a szótár `dictionary_config` szerződése nem-Optional lett; a `get_suggestions` normalizált prefix lokális változót használ.
+- **`backdrop_kde.py`:** a Wayland/X11 backend belső attribútumai annotálva; az `_abi`, `_gdk`, `_connection`/`_xid` használat előtt explicit None-ellenőrzést kapott; a viselkedés változatlan.
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld (24 fájl); pure tesztek zöldek; érintett headless tesztek (`test_dictionary_integration.py`, `test_backdrop.py`, `test_settings.py`, `test_settings_dialog.py`) 105 teszttel zöldek.
+
+### P0.3 részletek (2026-12-29)
+
+#### P0.3a – layout-validátorok (Kész)
+
+- **Karakterizációs tesztek előre:** a `tests/test_layouts.py` és `tests/test_key_templates.py` új, paraméterezett eseteket kapott a korábban fedetlen validációs ágakra (rossz típusú/üres mezők, hibás `key_map`, `keys` attribútumok, `hidden_alternatives`, placement/shape/hidden/row_settings hibák), reprezentatív pontos hibaüzenet-ellenőrzésekkel.
+- **`viboard/layouts.py`:** `validate_keyboard_layout` 181 sorról 22 soros koordinátorra csökkent; a validáció kis helperekre bomlott (`_validate_layout_required_fields`, `_validate_layout_identity`, `_validate_layout_rows`, `_validate_layout_key_map`, `_validate_layout_language_fields`, `_validate_alternative_include`, `_validate_key_attributes`, `_validate_layout_key_attributes`, `_validate_hidden_alternatives`). A validációk sorrendje és minden hibaüzenet változatlan.
+- **`viboard/key_templates.py`:** `validate_template` 103 sorról 9 soros koordinátorra csökkent; helperek: `_validate_template_placements`, `_validate_template_hidden`, `_validate_template_shapes`, `_validate_template_hidden_alternatives`, `_validate_template_row_settings`. A viselkedés és a hibaüzenetek változatlanok.
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld; célzott tesztek (`test_layouts.py`, `test_key_templates.py`, `test_xkb_layouts.py`, `test_packaging.py`) 135 tesztje zöld.
+#### P0.3b – `collect_key_alternatives` kiemelése (Kész)
+
+- **Új pure modul:** `viboard/key_alternatives.py` `KeyAlternativeContext` dataclass-szal és tiszta helperekkel az explicit alternatívákhoz, az `accents`/`all_accents`, `hidden`, `digit_shift`, `altgr`, `altgr_shift`, `rare_letters` és `shift` csoportokhoz.
+- **`LayoutController.collect_key_alternatives`:** 167 sorról 11 soros adapterre csökkent, amely csak összeállítja a kontextust és meghívja a pure `collect_key_alternatives`-t; a `unicodedata` import elkerült a controllerből.
+- **Új tesztek:** `tests/test_key_alternatives.py` 10 pure teszt az összes csoportra, a szűrési szabályokra, a látható/rejtett kulcsok különbségére és az ismeretlen csoport naplózására.
+- **Packaging/typecheck:** `key_alternatives.py` felvéve a `meson.build` listába és a mypy scope-ba (21 fájl).
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld; pure tesztek zöldek; érintett GUI/integrációs tesztek (`test_alternatives.py`, `test_xkb_integration.py`, `test_row_takeover.py`, `test_row_visibility.py`) headless GNOME Shell alatt 59 tesztje zöld.
+#### P0.3c – `open_settings_dialog` oldalankénti bontása (Kész)
+
+- **`viboard/settings_dialog.py`:** `open_settings_dialog` 1019 sorról 87 sorosra csökkent; a hét notebook-oldal külön builder metódust kapott:
+  - `_build_general_page` (76 sor)
+  - `_build_typing_page` (121 sor, a korábban később szétszórt modifier szakasszal együtt)
+  - `_build_layout_page` (131 sor)
+  - `_build_appearance_page` (59 sor)
+  - `_build_header_page` (73 sor)
+  - `_build_system_page` (177 sor)
+  - `_build_prediction_page` (317 sor)
+- A widget-létrehozási sorrend az oldalakon belül, a `self.settings_*` attribútumok és az oldalak hozzáfűzési sorrendje változatlan; a `capabilities` lekérése a general és system builderekben lokálisan történik.
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld; érintett tesztek (`test_settings_dialog.py`, `test_settings.py`, `test_header_key.py`, `test_row_visibility.py`) headless GNOME Shell alatt 94 teszttel zöldek.
+- **Megjegyzés:** a `_build_prediction_page` (317 sor) és `_build_system_page` (177 sor) továbbra is hosszú; ezek további modulokra/szekciókra bontása inkább P1 téma.
+#### P0.3d – `hunspell_affix` törzs- és toldalékbővítés (Kész)
+
+- **Karakterizációs tesztek előre:** 6 új teszt a `tests/test_dictionary_expansion.py`-ban: `word_filter`, `max_word_length`, `cancelled` korai visszatérés, `max_steps` részleges eredmény, `raise_on_limit=False` részleges eredmény, prefix `condition.match` viselkedés, valamint a cross-product `only_cross` prefix-szabály szűrése.
+- **Refaktor:** a `_suffix_forms` (147 → 83 sor) és `_prefix_forms` (140 → 82 sor) belső szabályfeldolgozása külön `_suffix_transition` (60 sor) / `_prefix_transition` (59 sor) helperbe került; a közös normalizálás, feltétel-kiértékelés és határfeltétel-ellenőrzés modulszintű helpereket kapott (`_normalize_candidate`, `_condition_matches`, `_suffix_boundaries_allow`, `_prefix_result_allowed`). A bővítési sorrend, a limitek, a cancellation és a hibaüzenetek változatlanok.
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld; `test_dictionary_expansion.py`, `test_dictionaries.py`, `test_dictionary_integration.py` 64 teszttel zöld; a `test_dictionary_integration.py` headless GNOME Shell alatt is zöld (19 teszt).
+
+### P0 lezárása
+
+A P0 minden tervezett szelete elkészült: P0.1 (lint/type/coverage), P0.2 (logging/hibakezelés), P0.2b (mypy scope bővítés), P0.3a–d (hotspot-refaktorok). A P0.1 és P0.2 külön commitokban már rögzítve lettek; a P0.2b és P0.3a–d változások a working tree-ben várnak egy közös commitra.
 
 ---
 

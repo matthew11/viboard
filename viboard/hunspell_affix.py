@@ -151,6 +151,65 @@ class _Rule:
         self.continuation: Flags = continuation
 
 
+def _normalize_candidate(
+    candidate: str,
+    normalize_word: WordNormalizer | None,
+) -> str | None:
+    if normalize_word is None:
+        return candidate
+    return normalize_word(candidate)
+
+
+def _condition_matches(
+    rule: _Rule,
+    word: str,
+    cache: dict[_Condition, bool],
+    *,
+    prefix: bool,
+) -> bool:
+    matched = cache.get(rule.condition)
+    if matched is None:
+        if prefix:
+            matched = rule.condition.match(word) is not None
+        else:
+            matched = rule.condition.search(word) is not None
+        cache[rule.condition] = matched
+    return matched
+
+
+def _suffix_boundaries_allow(
+    normalized: str,
+    start_chars: Collection[str] | None,
+    end_chars: Collection[str] | None,
+    prefix_cross: bool,
+    result_prefix: str | None,
+) -> bool:
+    if end_chars is not None and normalized[-1] not in end_chars:
+        return False
+    if (
+        start_chars is not None
+        and not prefix_cross
+        and normalized[0] not in start_chars
+    ):
+        return False
+    if result_prefix is not None and not normalized.startswith(result_prefix):
+        return False
+    return True
+
+
+def _prefix_result_allowed(
+    normalized: str,
+    start_chars: Collection[str] | None,
+    end_chars: Collection[str] | None,
+    result_prefix: str | None,
+) -> bool:
+    return (
+        (start_chars is None or normalized[0] in start_chars)
+        and (end_chars is None or normalized[-1] in end_chars)
+        and (result_prefix is None or normalized.startswith(result_prefix))
+    )
+
+
 class HunspellAffix:
     """Parsed PFX/SFX rules and AF aliases from one ``.aff`` file."""
 
@@ -536,6 +595,67 @@ class HunspellAffix:
             }
         return forms
 
+    def _suffix_transition(
+        self,
+        current_word: str,
+        rule: _Rule,
+        normalize_word: WordNormalizer | None,
+        word_filter: Callable[[str], bool] | None,
+        max_word_length: int,
+        start_chars: Collection[str] | None,
+        end_chars: Collection[str] | None,
+        prefix_cross: bool,
+        result_prefix: str | None,
+        condition_cache: dict[_Condition, bool],
+        chaining_allowed: bool,
+    ) -> tuple[str, bool, bool] | None:
+        if rule.strip and not current_word.endswith(rule.strip):
+            return None
+        stripped = (
+            current_word[: -len(rule.strip)]
+            if rule.strip
+            else current_word
+        )
+        candidate = stripped + rule.add
+        if not candidate or len(candidate) > max_word_length:
+            return None
+        can_chain = chaining_allowed and bool(rule.continuation)
+        normalized = None
+        if not can_chain and (
+            start_chars is not None
+            or end_chars is not None
+            or result_prefix is not None
+        ):
+            normalized = _normalize_candidate(candidate, normalize_word)
+            if normalized is None:
+                return None
+            if not _suffix_boundaries_allow(
+                normalized,
+                start_chars,
+                end_chars,
+                prefix_cross,
+                result_prefix,
+            ):
+                return None
+        if not _condition_matches(
+            rule, current_word, condition_cache, prefix=False
+        ):
+            return None
+        if normalized is None:
+            normalized = _normalize_candidate(candidate, normalize_word)
+            if normalized is None:
+                return None
+        if word_filter is not None and not word_filter(normalized):
+            return None
+        result_allowed = _suffix_boundaries_allow(
+            normalized,
+            start_chars,
+            end_chars,
+            prefix_cross,
+            result_prefix,
+        )
+        return normalized, can_chain, result_allowed
+
     def _suffix_forms(
         self,
         word: str,
@@ -554,7 +674,7 @@ class HunspellAffix:
         raise_on_limit: bool = True,
         max_steps: int | None = None,
     ) -> dict[str, bool]:
-        results = {word: True}
+        results: dict[str, bool] = {word: True}
         stack = [(word, flags, True, 0)]
         seen = set()
         steps = 0
@@ -581,86 +701,22 @@ class HunspellAffix:
                         steps += 1
                         if steps > max_steps:
                             return results
-                    if rule.strip and not current_word.endswith(rule.strip):
-                        continue
-                    stripped = (
-                        current_word[: -len(rule.strip)]
-                        if rule.strip
-                        else current_word
+                    transition = self._suffix_transition(
+                        current_word,
+                        rule,
+                        normalize_word,
+                        word_filter,
+                        max_word_length,
+                        start_chars,
+                        end_chars,
+                        prefix_cross,
+                        result_prefix,
+                        condition_cache,
+                        chaining_allowed,
                     )
-                    candidate = stripped + rule.add
-                    if (
-                        not candidate
-                        or len(candidate) > max_word_length
-                    ):
+                    if transition is None:
                         continue
-                    can_chain = chaining_allowed and bool(
-                        rule.continuation
-                    )
-                    normalized = None
-                    if not can_chain and (
-                        start_chars is not None
-                        or end_chars is not None
-                        or result_prefix is not None
-                    ):
-                        if normalize_word is None:
-                            normalized = candidate
-                        else:
-                            normalized = normalize_word(candidate)
-                            if normalized is None:
-                                continue
-                        if (
-                            end_chars is not None
-                            and normalized[-1] not in end_chars
-                        ):
-                            continue
-                        if (
-                            start_chars is not None
-                            and not prefix_cross
-                            and normalized[0] not in start_chars
-                        ):
-                            continue
-                        if (
-                            result_prefix is not None
-                            and not normalized.startswith(result_prefix)
-                        ):
-                            continue
-                    matched = condition_cache.get(rule.condition)
-                    if matched is None:
-                        matched = (
-                            rule.condition.search(current_word) is not None
-                        )
-                        condition_cache[rule.condition] = matched
-                    if not matched:
-                        continue
-                    if normalized is None:
-                        if normalize_word is None:
-                            normalized = candidate
-                        else:
-                            normalized = normalize_word(candidate)
-                            if normalized is None:
-                                continue
-                    if word_filter is not None and not word_filter(
-                        normalized
-                    ):
-                        continue
-                    result_allowed = True
-                    if (
-                        end_chars is not None
-                        and normalized[-1] not in end_chars
-                    ):
-                        result_allowed = False
-                    elif (
-                        start_chars is not None
-                        and not prefix_cross
-                        and normalized[0] not in start_chars
-                    ):
-                        result_allowed = False
-                    elif (
-                        result_prefix is not None
-                        and not normalized.startswith(result_prefix)
-                    ):
-                        result_allowed = False
+                    normalized, can_chain, result_allowed = transition
                     if result_allowed:
                         previous = results.get(normalized)
                         if previous is None or (
@@ -683,6 +739,66 @@ class HunspellAffix:
                             )
                         return results
         return results
+
+    def _prefix_transition(
+        self,
+        current_word: str,
+        rule: _Rule,
+        normalize_word: WordNormalizer | None,
+        word_filter: Callable[[str], bool] | None,
+        max_word_length: int,
+        start_chars: Collection[str] | None,
+        end_chars: Collection[str] | None,
+        result_prefix: str | None,
+        condition_cache: dict[_Condition, bool],
+        chaining_allowed: bool,
+        only_cross: bool,
+        rule_cross: bool,
+    ) -> tuple[str, bool] | None:
+        if rule.strip and not current_word.startswith(rule.strip):
+            return None
+        stripped = (
+            current_word[len(rule.strip) :]
+            if rule.strip
+            else current_word
+        )
+        candidate = rule.add + stripped
+        if not candidate or len(candidate) > max_word_length:
+            return None
+        can_chain = (
+            bool(rule.continuation)
+            and chaining_allowed
+            and (not only_cross or rule_cross)
+        )
+        normalized = None
+        if not can_chain and (
+            start_chars is not None
+            or end_chars is not None
+            or result_prefix is not None
+        ):
+            normalized = _normalize_candidate(candidate, normalize_word)
+            if normalized is None:
+                return None
+            if start_chars is not None and normalized[0] not in start_chars:
+                return None
+            if end_chars is not None and normalized[-1] not in end_chars:
+                return None
+            if (
+                result_prefix is not None
+                and not normalized.startswith(result_prefix)
+            ):
+                return None
+        if not _condition_matches(
+            rule, current_word, condition_cache, prefix=True
+        ):
+            return None
+        if normalized is None:
+            normalized = _normalize_candidate(candidate, normalize_word)
+            if normalized is None:
+                return None
+        if word_filter is not None and not word_filter(normalized):
+            return None
+        return normalized, can_chain
 
     def _prefix_forms(
         self,
@@ -714,6 +830,7 @@ class HunspellAffix:
                 continue
             seen.add(state)
             condition_cache: dict[_Condition, bool] = {}
+            chaining_allowed = depth < max_depth
             for flag in current_flags:
                 rules = self.prefix_rules.get(flag)
                 if not rules:
@@ -726,90 +843,31 @@ class HunspellAffix:
                         steps += 1
                         if steps > max_steps:
                             return results
-                    if (
-                        rule.strip
-                        and not current_word.startswith(rule.strip)
-                    ):
-                        continue
-                    stripped = (
-                        current_word[len(rule.strip) :]
-                        if rule.strip
-                        else current_word
+                    transition = self._prefix_transition(
+                        current_word,
+                        rule,
+                        normalize_word,
+                        word_filter,
+                        max_word_length,
+                        start_chars,
+                        end_chars,
+                        result_prefix,
+                        condition_cache,
+                        chaining_allowed,
+                        only_cross,
+                        rule_cross,
                     )
-                    candidate = rule.add + stripped
-                    if (
-                        not candidate
-                        or len(candidate) > max_word_length
-                    ):
+                    if transition is None:
                         continue
-                    can_chain = (
-                        bool(rule.continuation)
-                        and depth < max_depth
-                        and (not only_cross or rule_cross)
-                    )
-                    normalized = None
-                    if not can_chain and (
-                        start_chars is not None
-                        or end_chars is not None
-                        or result_prefix is not None
+                    normalized, can_chain = transition
+                    if _prefix_result_allowed(
+                        normalized,
+                        start_chars,
+                        end_chars,
+                        result_prefix,
                     ):
-                        if normalize_word is None:
-                            normalized = candidate
-                        else:
-                            normalized = normalize_word(candidate)
-                            if normalized is None:
-                                continue
-                        if (
-                            start_chars is not None
-                            and normalized[0] not in start_chars
-                        ):
-                            continue
-                        if (
-                            end_chars is not None
-                            and normalized[-1] not in end_chars
-                        ):
-                            continue
-                        if (
-                            result_prefix is not None
-                            and not normalized.startswith(result_prefix)
-                        ):
-                            continue
-                    matched = condition_cache.get(rule.condition)
-                    if matched is None:
-                        matched = (
-                            rule.condition.match(current_word) is not None
-                        )
-                        condition_cache[rule.condition] = matched
-                    if not matched:
-                        continue
-                    if normalized is None:
-                        if normalize_word is None:
-                            normalized = candidate
-                        else:
-                            normalized = normalize_word(candidate)
-                            if normalized is None:
-                                continue
-                    if word_filter is not None and not word_filter(
-                        normalized
-                    ):
-                        continue
-                    result_allowed = (
-                        start_chars is None
-                        or normalized[0] in start_chars
-                    ) and (
-                        end_chars is None
-                        or normalized[-1] in end_chars
-                    ) and (
-                        result_prefix is None
-                        or normalized.startswith(result_prefix)
-                    )
-                    if result_allowed:
                         results.add(normalized)
-                    if (
-                        rule.continuation
-                        and depth < max_depth
-                        and (not only_cross or rule_cross)
-                    ):
+                    if can_chain:
                         stack.append(
                             (
                                 normalized,

@@ -866,44 +866,8 @@ class SettingsDialogController(ControllerBase):
         button.connect("clicked", callback, *args)
         return button
 
-    def open_settings_dialog(self, widget=None):
-        if self.settings_dialog is not None:
-            self.settings_dialog.present()
-            return
-        self._suppress_auto_preview = True
-
-        dialog = Gtk.Dialog(
-            title=f"Options for {APP_DISPLAY_NAME}",
-            # The Settings window is owned by the application, not the
-            # keyboard window, so it keeps its state and stays visible across
-            # floating/docked window rebuilds.  Keep it non-modal so preview
-            # remains interactive.
-            modal=False,
-        )
-        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
-        dialog.connect("response", self.on_settings_dialog_response)
-        dialog.connect("destroy", self.on_settings_dialog_destroy)
-
-        content = dialog.get_content_area()
-        content.set_border_width(0)
-        notebook = Gtk.Notebook()
-        notebook.set_tab_pos(Gtk.PositionType.TOP)
-        notebook.set_scrollable(False)
-        self.settings_notebook = notebook
-
+    def _build_general_page(self):
         general_page = self.create_settings_page()
-        typing_page = self.create_settings_page()
-        prediction_page = self.create_settings_page()
-        layout_page = self.create_settings_page()
-        appearance_page = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=10
-        )
-        appearance_page.set_border_width(12)
-        header_page = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=10
-        )
-        header_page.set_border_width(12)
-        system_page = self.create_settings_page()
 
         tray_icon_check = Gtk.CheckButton(label="Show Tray Icon")
         tray_icon_check.set_active(self.host.tray_icon_enabled)
@@ -977,6 +941,10 @@ class SettingsDialogController(ControllerBase):
         auto_visibility_group.add(auto_visibility_box)
         general_page.attach(auto_visibility_group, 0, 2, 2, 1)
         self.update_auto_visibility_sensitivity()
+        return general_page
+
+    def _build_typing_page(self):
+        typing_page = self.create_settings_page()
 
         key_repeat_check = Gtk.CheckButton(label="Enable Key Repeat")
         key_repeat_check.set_active(self.host.key_repeat_enabled)
@@ -1056,6 +1024,49 @@ class SettingsDialogController(ControllerBase):
         interval_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
         typing_page.attach(key_repeat_interval_label, 0, 3, 1, 1)
         typing_page.attach(interval_box, 1, 3, 1, 1)
+
+        modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
+        typing_page.attach(modifier_section, 0, 4, 2, 1)
+        for row, (gesture, label) in enumerate(
+            (
+                ("single", "Single click"),
+                ("double", "Double click"),
+                ("long", "Long press"),
+            ),
+            start=5,
+        ):
+            combo = self.create_modifier_action_combo(gesture)
+            typing_page.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
+            typing_page.attach(combo, 1, row, 1, 1)
+            self.settings_modifier_action_combos[gesture] = combo
+
+        modifier_delay_label = Gtk.Label(label="Long-press delay", xalign=0)
+        modifier_delay = Gtk.SpinButton.new_with_range(
+            self.host.MODIFIER_LONG_PRESS_MIN_MS,
+            self.host.MODIFIER_LONG_PRESS_MAX_MS,
+            self.host.MODIFIER_LONG_PRESS_STEP_MS,
+        )
+        modifier_delay.set_numeric(True)
+        modifier_delay.set_value(self.host.modifier_long_press_delay_ms)
+        modifier_delay.set_tooltip_text(
+            "How long a modifier key must be held before its long-press "
+            "action is triggered (milliseconds)"
+        )
+        modifier_delay.connect(
+            "value-changed", self.on_settings_modifier_long_press_delay_changed
+        )
+        self.settings_modifier_long_press_delay = modifier_delay
+        modifier_delay_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        modifier_delay_box.pack_start(modifier_delay, False, False, 0)
+        modifier_delay_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
+        typing_page.attach(modifier_delay_label, 0, 8, 1, 1)
+        typing_page.attach(modifier_delay_box, 1, 8, 1, 1)
+        return typing_page
+
+    def _build_layout_page(self):
+        layout_page = self.create_settings_page()
 
         language_label = Gtk.Label(label="Language", xalign=0)
         language_combo = Gtk.ComboBoxText()
@@ -1184,6 +1195,13 @@ class SettingsDialogController(ControllerBase):
         self.settings_generated_layout_frame = generated_frame
         self.settings_regenerate_xkb_button = regenerate_button
         self.settings_generated_layout_status = generated_status
+        return layout_page
+
+    def _build_appearance_page(self):
+        appearance_page = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=10
+        )
+        appearance_page.set_border_width(12)
 
         appearance_mode_stack = Gtk.Stack()
         appearance_mode_stack.set_transition_type(
@@ -1237,6 +1255,13 @@ class SettingsDialogController(ControllerBase):
         appearance_page.pack_end(
             appearance_copy_bar, False, False, 0
         )
+        return appearance_page
+
+    def _build_header_page(self):
+        header_page = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=10
+        )
+        header_page.set_border_width(12)
 
         header_mode_stack = Gtk.Stack()
         header_mode_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -1304,6 +1329,11 @@ class SettingsDialogController(ControllerBase):
             self.on_header_mode_stack_changed,
         )
         header_page.pack_end(header_copy_bar, False, False, 0)
+        return header_page
+
+    def _build_system_page(self):
+        system_page = self.create_settings_page()
+        capabilities = self.host.desktop.capabilities
 
         support_label = Gtk.Label(label="Desktop support", xalign=0)
         if capabilities.support_install:
@@ -1477,45 +1507,10 @@ class SettingsDialogController(ControllerBase):
         )
         self.update_gnome_indicator_sensitivity()
         system_page.attach(gnome_indicator_check, 0, 8, 2, 1)
+        return system_page
 
-        modifier_section = Gtk.Label(label="Modifier keys", xalign=0)
-        typing_page.attach(modifier_section, 0, 4, 2, 1)
-        for row, (gesture, label) in enumerate(
-            (
-                ("single", "Single click"),
-                ("double", "Double click"),
-                ("long", "Long press"),
-            ),
-            start=5,
-        ):
-            combo = self.create_modifier_action_combo(gesture)
-            typing_page.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
-            typing_page.attach(combo, 1, row, 1, 1)
-            self.settings_modifier_action_combos[gesture] = combo
-
-        modifier_delay_label = Gtk.Label(label="Long-press delay", xalign=0)
-        modifier_delay = Gtk.SpinButton.new_with_range(
-            self.host.MODIFIER_LONG_PRESS_MIN_MS,
-            self.host.MODIFIER_LONG_PRESS_MAX_MS,
-            self.host.MODIFIER_LONG_PRESS_STEP_MS,
-        )
-        modifier_delay.set_numeric(True)
-        modifier_delay.set_value(self.host.modifier_long_press_delay_ms)
-        modifier_delay.set_tooltip_text(
-            "How long a modifier key must be held before its long-press "
-            "action is triggered (milliseconds)"
-        )
-        modifier_delay.connect(
-            "value-changed", self.on_settings_modifier_long_press_delay_changed
-        )
-        self.settings_modifier_long_press_delay = modifier_delay
-        modifier_delay_box = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
-        )
-        modifier_delay_box.pack_start(modifier_delay, False, False, 0)
-        modifier_delay_box.pack_start(Gtk.Label(label="ms"), False, False, 0)
-        typing_page.attach(modifier_delay_label, 0, 8, 1, 1)
-        typing_page.attach(modifier_delay_box, 1, 8, 1, 1)
+    def _build_prediction_page(self):
+        prediction_page = self.create_settings_page()
 
         prediction_check = Gtk.CheckButton(label="Text Prediction")
         prediction_check.set_active(
@@ -1830,6 +1825,40 @@ class SettingsDialogController(ControllerBase):
             dictionary_generate_button
         )
         self.update_dictionary_controls()
+        return prediction_page
+
+    def open_settings_dialog(self, widget=None):
+        if self.settings_dialog is not None:
+            self.settings_dialog.present()
+            return
+        self._suppress_auto_preview = True
+
+        dialog = Gtk.Dialog(
+            title=f"Options for {APP_DISPLAY_NAME}",
+            # The Settings window is owned by the application, not the
+            # keyboard window, so it keeps its state and stays visible across
+            # floating/docked window rebuilds.  Keep it non-modal so preview
+            # remains interactive.
+            modal=False,
+        )
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", self.on_settings_dialog_response)
+        dialog.connect("destroy", self.on_settings_dialog_destroy)
+
+        content = dialog.get_content_area()
+        content.set_border_width(0)
+        notebook = Gtk.Notebook()
+        notebook.set_tab_pos(Gtk.PositionType.TOP)
+        notebook.set_scrollable(False)
+        self.settings_notebook = notebook
+
+        general_page = self._build_general_page()
+        typing_page = self._build_typing_page()
+        layout_page = self._build_layout_page()
+        appearance_page = self._build_appearance_page()
+        header_page = self._build_header_page()
+        system_page = self._build_system_page()
+        prediction_page = self._build_prediction_page()
 
         notebook.append_page(general_page, Gtk.Label(label="General"))
         notebook.append_page(typing_page, Gtk.Label(label="Typing"))

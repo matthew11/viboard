@@ -367,6 +367,181 @@ SFX A 0 aa .
         )
 
 
+def test_affix_expansion_filters_words_and_enforces_max_word_length(tmp_path):
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+SFX A Y 2
+SFX A 0 bc .
+SFX A 0 bcd .
+PFX P Y 2
+PFX P 0 pr .
+PFX P 0 pre .
+""",
+    )
+    affix = HunspellAffix(tmp_path / "xx.aff")
+    normalize = HunspellDictionary("xx").normalize_word
+
+    assert affix.expand_word(
+        "a", (ord("A"),), normalize, max_word_length=3
+    ) == {"a", "abc"}
+    assert affix.expand_word(
+        "a",
+        (ord("A"),),
+        normalize,
+        max_word_length=3,
+        word_filter=lambda word: word != "abc",
+    ) == {"a"}
+    assert affix.expand_word(
+        "a",
+        (ord("P"),),
+        normalize,
+        form_options={"prefixes": True, "suffixes": False},
+    ) == {"a", "pra", "prea"}
+    assert affix.expand_word(
+        "a",
+        (ord("P"),),
+        normalize,
+        word_filter=lambda word: word != "prea",
+        form_options={"prefixes": True, "suffixes": False},
+    ) == {"a", "pra"}
+
+
+def test_affix_expansion_cancellation_returns_base_word(tmp_path):
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+SFX A Y 1
+SFX A 0 s .
+""",
+    )
+    affix = HunspellAffix(tmp_path / "xx.aff")
+    normalize = HunspellDictionary("xx").normalize_word
+
+    assert affix.expand_word(
+        "a",
+        (ord("A"),),
+        normalize,
+        cancelled=lambda: True,
+    ) == {"a"}
+
+
+def test_affix_expansion_max_steps_returns_partial_results(tmp_path):
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+SFX A Y 2
+SFX A 0 b .
+SFX A 0 c .
+PFX P Y 2
+PFX P 0 p .
+PFX P 0 q .
+""",
+    )
+    affix = HunspellAffix(tmp_path / "xx.aff")
+    normalize = HunspellDictionary("xx").normalize_word
+
+    assert affix.expand_word(
+        "a", (ord("A"),), normalize, max_steps=1
+    ) == {"a", "ab"}
+    assert affix.expand_word(
+        "a",
+        (ord("P"),),
+        normalize,
+        max_steps=1,
+        form_options={"prefixes": True, "suffixes": False},
+    ) == {"a", "pa"}
+
+
+def test_affix_expansion_limit_without_raising_returns_partial(tmp_path):
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+SFX A Y 2
+SFX A 0 b .
+SFX A 0 c .
+PFX P Y 2
+PFX P 0 p .
+PFX P 0 q .
+""",
+    )
+    affix = HunspellAffix(tmp_path / "xx.aff")
+    normalize = HunspellDictionary("xx").normalize_word
+
+    assert affix.expand_word(
+        "a",
+        (ord("A"),),
+        normalize,
+        max_forms=1,
+        raise_on_limit=False,
+    ) == {"a", "ab"}
+    assert affix.expand_word(
+        "a",
+        (ord("P"),),
+        normalize,
+        max_forms=0,
+        raise_on_limit=False,
+        form_options={"prefixes": True, "suffixes": False},
+    ) == {"a", "pa"}
+
+
+def test_prefix_conditions_match_at_word_start(tmp_path):
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+PFX P Y 2
+PFX P 0 re [^aeiou]
+PFX P 0 un [aeiou]
+""",
+    )
+    affix = HunspellAffix(tmp_path / "xx.aff")
+    normalize = HunspellDictionary("xx").normalize_word
+
+    assert affix.expand_word("cat", (ord("P"),), normalize) == {
+        "cat",
+        "recat",
+    }
+    assert affix.expand_word("apple", (ord("P"),), normalize) == {
+        "apple",
+        "unapple",
+    }
+
+
+def test_cross_product_only_uses_cross_prefix_rules(tmp_path):
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+PFX A Y 1
+PFX A 0 pre .
+PFX B N 1
+PFX B 0 un .
+SFX S Y 1
+SFX S 0 s .
+""",
+    )
+    affix = HunspellAffix(tmp_path / "xx.aff")
+    normalize = HunspellDictionary("xx").normalize_word
+
+    forms = affix.expand_word(
+        "x", (ord("A"), ord("B"), ord("S")), normalize
+    )
+
+    assert forms == {"x", "xs", "prex", "unx", "prexs"}
+    assert "unxs" not in forms
+
+
 def test_dictionary_keeps_base_words_and_derives_gesture_forms(
     tmp_path,
 ):

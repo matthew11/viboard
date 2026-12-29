@@ -489,8 +489,7 @@ def get_template(name, arrangement=DEFAULT_ARRANGEMENT):
     raise ValueError(f"Unknown keyboard template: {name}")
 
 
-def validate_template(template):
-    """Raise ``ValueError`` when a template has overlapping or duplicate keys."""
+def _validate_template_placements(template):
     if template.rows < 1 or template.width < 1:
         raise ValueError("template dimensions must be positive")
 
@@ -522,11 +521,17 @@ def validate_template(template):
                         f"overlapping template key at row {row}, col {col}"
                     )
                 occupied.add((row, col))
+    return seen
 
-    by_key = {placement.key: placement for placement in template.placements}
+
+def _validate_template_hidden(template, seen):
     hidden = set(template.hidden)
     if hidden & seen:
         raise ValueError("hidden keys must not be rendered")
+    return hidden
+
+
+def _validate_template_shapes(template, by_key):
     for key, parts in template.shapes.items():
         if key not in by_key:
             raise ValueError(f"shape points to unknown key: {key}")
@@ -567,6 +572,9 @@ def validate_template(template):
                         raise ValueError(
                             f"shape part for {key} is outside the grid"
                         )
+
+
+def _validate_template_hidden_alternatives(template, hidden, seen):
     for visible, keys in template.hidden_alternatives.items():
         if visible not in seen:
             raise ValueError(
@@ -586,11 +594,23 @@ def validate_template(template):
             + ", ".join(sorted(missing))
         )
 
+
+def _validate_template_row_settings(template):
     for row, settings in template.row_settings.items():
         if not isinstance(row, int) or not 0 <= row < template.rows:
             raise ValueError(f"row_settings row is out of range: {row}")
         if not isinstance(settings, dict):
             raise ValueError("row_settings values must be objects")
+
+
+def validate_template(template):
+    """Raise ``ValueError`` when a template has overlapping or duplicate keys."""
+    seen = _validate_template_placements(template)
+    by_key = {placement.key: placement for placement in template.placements}
+    hidden = _validate_template_hidden(template, seen)
+    _validate_template_shapes(template, by_key)
+    _validate_template_hidden_alternatives(template, hidden, seen)
+    _validate_template_row_settings(template)
     return True
 
 
