@@ -2,12 +2,14 @@
 
 import re
 
-from .base import ParamSpec, StyleSpec
+from .base import FeedbackStyle, ParamSpec, StyleSpec
 from .colors import (
     accent_color,
     accent_color_rgb,
     adjust_rgb,
     contrast_text_rgb,
+    ensure_contrast_against,
+    luminance,
     modifier_tokens,
     parse_rgb_value,
     rgb_components,
@@ -77,6 +79,29 @@ def resolve_effects(params):
             params.get("backdrop_blur", False)
         )
     }
+
+
+def resolve_feedback(params):
+    """Derive a gesture-trail colour visible on the theme's key surfaces."""
+    base_rgb = parse_rgb_value(params.get("bg_color", DEFAULT_BG_COLOR))
+    key_rgb = adjust_rgb(base_rgb, 30)
+    hover_rgb = adjust_rgb(base_rgb, 48)
+    pressed_rgb = adjust_rgb(base_rgb, 78)
+    suggestion_rgb = adjust_rgb(base_rgb, 18)
+    accent_seed = accent_color_rgb(base_rgb)
+    stroke = ensure_contrast_against(
+        accent_seed,
+        (key_rgb, hover_rgb, pressed_rgb, suggestion_rgb),
+        minimum_ratio=2.5,
+    )
+    halo = (0, 0, 0) if luminance(stroke) >= 128 else (255, 255, 255)
+    return FeedbackStyle(
+        stroke_rgb=stroke,
+        stroke_alpha=0.72,
+        halo_rgb=halo,
+        halo_alpha=0.32,
+        halo_width_scale=1.8,
+    )
 
 
 def resolve_tokens(params, opacity=0.90):
@@ -248,4 +273,5 @@ STYLE = StyleSpec(
     normalize_params=normalize_params,
     resolve_tokens=resolve_tokens,
     resolve_effects=resolve_effects,
+    resolve_feedback=resolve_feedback,
 )

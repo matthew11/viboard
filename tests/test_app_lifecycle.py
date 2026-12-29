@@ -69,55 +69,38 @@ class FakeCommandLine:
         self.printed.append(text)
 
 
-def test_enable_tray_command_enables_the_tray_icon():
-    app = make_app()
-    calls = []
+def test_enable_tray_command_enables_or_recreates_the_icon():
+    scenarios = [
+        (False, [("enable", True), "menu"]),
+        (True, ["create", "menu"]),
+    ]
+    for enabled, expected in scenarios:
+        calls = []
 
-    class FakeTray:
-        def set_tray_icon_enabled(self, enabled):
-            calls.append(("enable", enabled))
+        class FakeTray:
+            tray_icon = None
 
-        def update_tray_menu(self):
-            calls.append("menu")
+            def set_tray_icon_enabled(self, value):
+                calls.append(("enable", value))
 
-    class FakeWindow:
-        tray = FakeTray()
-        tray_icon_enabled = False
+            def create_tray_icon(self):
+                calls.append("create")
 
-    app.window = None
-    app.get_or_create_normal_window = lambda: FakeWindow()
-    command_line = FakeCommandLine(["--enable-tray"])
+            def update_tray_menu(self):
+                calls.append("menu")
 
-    assert ViboardApplication.do_command_line(app, command_line) == 0
-    assert calls == [("enable", True), "menu"]
+        class FakeWindow:
+            tray = FakeTray()
 
+        window = FakeWindow()
+        window.tray_icon_enabled = enabled
+        app = make_app()
+        app.window = None
+        app.get_or_create_normal_window = lambda: window
+        command_line = FakeCommandLine(["--enable-tray"])
 
-def test_enable_tray_recreates_a_missing_icon():
-    app = make_app()
-    calls = []
-
-    class FakeTray:
-        tray_icon = None
-
-        def set_tray_icon_enabled(self, enabled):
-            calls.append(("enable", enabled))
-
-        def create_tray_icon(self):
-            calls.append("create")
-
-        def update_tray_menu(self):
-            calls.append("menu")
-
-    class FakeWindow:
-        tray = FakeTray()
-        tray_icon_enabled = True
-
-    app.window = None
-    app.get_or_create_normal_window = lambda: FakeWindow()
-    command_line = FakeCommandLine(["--enable-tray"])
-
-    assert ViboardApplication.do_command_line(app, command_line) == 0
-    assert calls == ["create", "menu"]
+        assert ViboardApplication.do_command_line(app, command_line) == 0
+        assert calls == expected
 
 def test_application_avoids_gtk_application_portal_startup():
     from viboard.gtk import Gio, Gtk

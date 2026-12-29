@@ -1,6 +1,9 @@
 """Settings dialog UI, handlers and control synchronization."""
 
+from __future__ import annotations
+
 import os
+from typing import Any
 
 from .constants import (
     APP_DISPLAY_NAME,
@@ -53,6 +56,28 @@ from .header_layout import (
     get_item_option,
     header_item_lockscreen_allowed,
 )
+from .dictionaries import (
+    DICTIONARY_GENERATION_NEVER,
+    DICTIONARY_GENERATION_ON_DEMAND,
+    DICTIONARY_GENERATION_PRE_GENERATE,
+    DICTIONARY_SOURCE_AUTO,
+    DICTIONARY_SOURCE_CUSTOM,
+    GENERATION_LIMIT_RANGES,
+    GESTURE_LIMIT_RANGES,
+    PRE_GENERATE_MIN_LIMIT,
+    PRE_GENERATE_SPINBOX_MAX_THOUSANDS,
+    SUGGESTION_LIMIT_RANGES,
+    clamp_pre_generate_limit,
+    default_generation_limits,
+    default_gesture_limits,
+    default_suggestion_limits,
+    normalize_dictionary_config,
+)
+from .gesture_algorithms import (
+    algorithm_specs,
+    get_algorithm_spec,
+    has_algorithm,
+)
 from .keymaps import DEFAULT_KEY_MAP
 from .panel import (
     DOCK_HEIGHT_MAX,
@@ -77,6 +102,161 @@ from .xkb_layouts import (
     DEFAULT_STYLE,
     STYLES,
     normalize_arrangement,
+)
+
+
+GENERATION_LIMITS_RESET_RESPONSE = 101
+
+GENERATION_LIMIT_DEFAULTS = {
+    "generation_limits": default_generation_limits,
+    "gesture_limits": default_gesture_limits,
+    "suggestion_limits": default_suggestion_limits,
+}
+
+GENERATION_LIMIT_SECTIONS = (
+    (
+        "generation_limits",
+        "Affix expansion",
+        "Shared limits for affix expansion used by pre-generation and "
+        "dictionary expansion.",
+        (
+            (
+                "max_depth",
+                "Maximum affix chain depth",
+                "Maximum number of continuation steps when chaining "
+                "prefix and suffix rules.",
+                "Higher allows deeper chains and more inflected forms, but "
+                "increases generation time and combinatorial growth. Lower "
+                "is faster, but multiple-suffix forms may be omitted.",
+            ),
+            (
+                "max_forms_per_stem",
+                "Maximum forms per stem",
+                "Maximum number of generated forms produced from one base "
+                "word.",
+                "Higher gives more complete coverage for heavily inflected "
+                "stems, but a single stem can consume much more time and "
+                "memory. Lower is faster, but stems exceeding the limit can "
+                "be skipped or stop pre-generation with a limit error.",
+            ),
+            (
+                "max_word_length",
+                "Maximum word length",
+                "Maximum length in characters of a generated word.",
+                "Higher keeps very long agglutinated words but increases "
+                "cache size and processing cost. Lower drops long words "
+                "sooner.",
+            ),
+        ),
+    ),
+    (
+        "gesture_limits",
+        "Touch typing / swipe morphology",
+        "Budgets applied while deriving inflected words for a swipe "
+        "gesture. These affect response time and recall, not the cache "
+        "contents.",
+        (
+            (
+                "max_words",
+                "Maximum derived words per swipe",
+                "Maximum number of derived candidates returned to gesture "
+                "scoring for a single swipe.",
+                "Higher may improve recognition by scoring more candidates, "
+                "but costs more CPU and memory per swipe. Lower is faster, "
+                "but the intended word may be cut off.",
+            ),
+            (
+                "max_stems",
+                "Maximum suffix stems per swipe",
+                "Maximum number of suffix-capable stems expanded for one "
+                "swipe.",
+                "Higher improves recall for heavily inflected words, but "
+                "increases swipe latency. Lower reacts faster, but expands "
+                "fewer possible stems.",
+            ),
+            (
+                "max_prefix_stems",
+                "Maximum prefix stems per swipe",
+                "Maximum number of prefix-capable stems expanded for one "
+                "swipe.",
+                "Higher covers more prefixed verbs and derived words, but "
+                "costs more time. Lower is faster, but may miss prefixed "
+                "forms.",
+            ),
+            (
+                "max_forms_per_stem",
+                "Maximum forms per swipe stem",
+                "Maximum number of forms generated from one stem during a "
+                "swipe.",
+                "Higher avoids cutting off the right inflected form, but "
+                "increases latency and candidate count. Lower is faster, "
+                "but may miss forms for rich stems.",
+            ),
+        ),
+    ),
+    (
+        "suggestion_limits",
+        "Suggestion morphology",
+        "Budgets for deriving inflected completions in the suggestion "
+        "strip while typing. These affect typing response time and the "
+        "variety of completions.",
+        (
+            (
+                "max_stems",
+                "Maximum suffix stems per suggestion update",
+                "Maximum number of suffix stems expanded for the current "
+                "typed prefix.",
+                "Higher can suggest completions from more stems, but slows "
+                "key updates. Lower keeps typing responsive, but may omit "
+                "derived completions.",
+            ),
+            (
+                "max_prefix_stems",
+                "Maximum prefix stems per suggestion update",
+                "Maximum number of prefix-rule stems expanded to find "
+                "prefixed completions.",
+                "Higher offers more prefixed suggestions, but costs more "
+                "CPU per keystroke. Lower is faster, but can miss prefixed "
+                "words.",
+            ),
+            (
+                "max_forms_per_stem",
+                "Maximum suggestion forms per stem",
+                "Form budget per stem when deriving suggestion "
+                "completions; extra forms are truncated.",
+                "Higher finds more long or rare completions, but slows "
+                "typing updates. Lower is faster, but fewer forms are "
+                "available.",
+            ),
+            (
+                "max_steps",
+                "Maximum affix steps per suggestion stem",
+                "Maximum number of affix rule evaluations per stem while "
+                "deriving suggestions.",
+                "Higher produces more complete suggestions, but can make "
+                "the UI less responsive. Lower protects responsiveness, "
+                "but may miss completions.",
+            ),
+            (
+                "min_prefix_length",
+                "Minimum prefix length for suffix suggestions",
+                "Minimum typed length before on-demand suffix completions "
+                "are derived.",
+                "Higher avoids work on very short prefixes, but shows only "
+                "base-word suggestions longer. Lower derives completions "
+                "earlier, at the cost of more work per keystroke.",
+            ),
+            (
+                "max_results",
+                "Maximum retained derived suggestions",
+                "Maximum number of derived candidates retained before "
+                "sorting and limiting the suggestion list.",
+                "Higher gives better ordering among candidates, but uses "
+                "more memory and sorting time. Lower is faster, but some "
+                "candidates may never be considered.",
+            ),
+        ),
+    ),
 )
 
 
@@ -136,8 +316,35 @@ class SettingsDialogController(ControllerBase):
     def __init__(self, host):
         super().__init__(host)
         self.settings_dialog = None
+        self.settings_prediction_check = None
         self.settings_gesture_check = None
+        self.settings_gesture_algorithm_combo = None
+        self.settings_gesture_algorithm_label = None
         self.settings_visual_feedback_check = None
+        self.settings_dictionary_language_combo = None
+        self.settings_dictionary_source_combo = None
+        self.settings_dictionary_path_label = None
+        self.settings_dictionary_choose_button = None
+        self.settings_dictionary_status_label = None
+        self.settings_dictionary_generation_combo = None
+        self.settings_dictionary_generation_hint = None
+        self.settings_dictionary_limit_label = None
+        self.settings_dictionary_limit_box = None
+        self.settings_dictionary_limit_unit = None
+        self.settings_dictionary_limit_spin = None
+        self.settings_dictionary_progress_box = None
+        self.settings_dictionary_progress_bar = None
+        self.settings_dictionary_progress_label = None
+        self.settings_dictionary_generate_button = None
+        self.settings_dictionary_progress_cancel_button = None
+        self.settings_dictionary_advanced_limits_button = None
+        self.settings_dictionary_forms_frame = None
+        self.generation_limits_dialog = None
+        self.generation_limits_language = None
+        self.generation_limits_spins = {}
+        self.generation_limits_apply_button = None
+        self.generation_limits_warning_label = None
+        self.settings_dictionary_form_checks = {}
         self.settings_tray_icon_check = None
         self.settings_start_minimized_check = None
         self.settings_auto_visibility_group = None
@@ -216,6 +423,8 @@ class SettingsDialogController(ControllerBase):
         self._syncing_header_controls = False
         self._syncing_header_options = False
         self._syncing_preview_controls = False
+        self._syncing_dictionary_controls = False
+        self._dictionary_progress_source = None
         self._suppress_auto_preview = False
         self._disposing = False
 
@@ -684,6 +893,7 @@ class SettingsDialogController(ControllerBase):
 
         general_page = self.create_settings_page()
         typing_page = self.create_settings_page()
+        prediction_page = self.create_settings_page()
         layout_page = self.create_settings_page()
         appearance_page = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=10
@@ -695,31 +905,6 @@ class SettingsDialogController(ControllerBase):
         header_page.set_border_width(12)
         system_page = self.create_settings_page()
 
-        prediction_check = Gtk.CheckButton(label="Text Prediction")
-        prediction_check.set_active(self.host.suggestions_ui.text_prediction_enabled)
-        prediction_check.connect("toggled", self.on_settings_prediction_toggled)
-        general_page.attach(prediction_check, 0, 0, 2, 1)
-
-        gesture_check = Gtk.CheckButton(label="Touch Typing")
-        gesture_check.set_active(self.host.input.gesture_enabled)
-        gesture_check.connect("toggled", self.on_settings_gesture_toggled)
-        general_page.attach(gesture_check, 0, 1, 2, 1)
-        self.settings_gesture_check = gesture_check
-
-        visual_feedback_check = Gtk.CheckButton(label="Visual Feedback")
-        visual_feedback_check.set_active(self.host.input.gesture_visual_feedback_enabled)
-        visual_feedback_check.set_sensitive(self.host.input.gesture_enabled)
-        visual_feedback_check.set_tooltip_text(
-            VISUAL_FEEDBACK_TOOLTIP
-            if self.host.input.gesture_enabled
-            else VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP
-        )
-        visual_feedback_check.connect(
-            "toggled", self.on_settings_visual_feedback_toggled
-        )
-        general_page.attach(visual_feedback_check, 0, 2, 2, 1)
-        self.settings_visual_feedback_check = visual_feedback_check
-
         tray_icon_check = Gtk.CheckButton(label="Show Tray Icon")
         tray_icon_check.set_active(self.host.tray_icon_enabled)
         tray_icon_check.set_tooltip_text(
@@ -730,7 +915,7 @@ class SettingsDialogController(ControllerBase):
         tray_icon_check.connect(
             "toggled", self.on_settings_tray_icon_toggled
         )
-        general_page.attach(tray_icon_check, 0, 3, 2, 1)
+        general_page.attach(tray_icon_check, 0, 0, 2, 1)
         self.settings_tray_icon_check = tray_icon_check
 
         start_minimized_check = Gtk.CheckButton(label="Start Minimized")
@@ -742,7 +927,7 @@ class SettingsDialogController(ControllerBase):
         start_minimized_check.connect(
             "toggled", self.on_settings_start_minimized_toggled
         )
-        general_page.attach(start_minimized_check, 0, 4, 2, 1)
+        general_page.attach(start_minimized_check, 0, 1, 2, 1)
         self.settings_start_minimized_check = start_minimized_check
 
         auto_visibility_group = Gtk.Frame(label="Automatic visibility")
@@ -790,7 +975,7 @@ class SettingsDialogController(ControllerBase):
         self.settings_auto_hide_check = auto_hide_check
 
         auto_visibility_group.add(auto_visibility_box)
-        general_page.attach(auto_visibility_group, 0, 5, 2, 1)
+        general_page.attach(auto_visibility_group, 0, 2, 2, 1)
         self.update_auto_visibility_sensitivity()
 
         key_repeat_check = Gtk.CheckButton(label="Enable Key Repeat")
@@ -1332,8 +1517,325 @@ class SettingsDialogController(ControllerBase):
         typing_page.attach(modifier_delay_label, 0, 8, 1, 1)
         typing_page.attach(modifier_delay_box, 1, 8, 1, 1)
 
+        prediction_check = Gtk.CheckButton(label="Text Prediction")
+        prediction_check.set_active(
+            self.host.suggestions_ui.text_prediction_enabled
+        )
+        prediction_check.connect(
+            "toggled", self.on_settings_prediction_toggled
+        )
+        prediction_page.attach(prediction_check, 0, 0, 2, 1)
+        self.settings_prediction_check = prediction_check
+
+        gesture_check = Gtk.CheckButton(label="Touch Typing")
+        gesture_check.set_active(self.host.input.gesture_enabled)
+        gesture_check.connect("toggled", self.on_settings_gesture_toggled)
+        prediction_page.attach(gesture_check, 0, 1, 2, 1)
+        self.settings_gesture_check = gesture_check
+
+        visual_feedback_check = Gtk.CheckButton(label="Visual Feedback")
+        visual_feedback_check.set_active(
+            self.host.input.gesture_visual_feedback_enabled
+        )
+        visual_feedback_check.set_sensitive(
+            self.host.input.gesture_enabled
+        )
+        visual_feedback_check.set_tooltip_text(
+            VISUAL_FEEDBACK_TOOLTIP
+            if self.host.input.gesture_enabled
+            else VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP
+        )
+        visual_feedback_check.connect(
+            "toggled", self.on_settings_visual_feedback_toggled
+        )
+        prediction_page.attach(visual_feedback_check, 0, 2, 2, 1)
+        self.settings_visual_feedback_check = visual_feedback_check
+
+        gesture_algorithm_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
+        )
+        gesture_algorithm_label = Gtk.Label(
+            label="Gesture Algorithm", xalign=0
+        )
+        gesture_algorithm_box.pack_start(
+            gesture_algorithm_label, False, False, 0
+        )
+        gesture_algorithm_combo = Gtk.ComboBoxText()
+        for spec in algorithm_specs():
+            gesture_algorithm_combo.append(spec.id, spec.display_name)
+        gesture_algorithm_combo.set_active_id(
+            self.host.input.gesture_algorithm_id
+        )
+        gesture_algorithm_combo.connect(
+            "changed", self.on_settings_gesture_algorithm_changed
+        )
+        gesture_algorithm_box.pack_start(
+            gesture_algorithm_combo, True, True, 0
+        )
+        prediction_page.attach(gesture_algorithm_box, 0, 3, 2, 1)
+        self.settings_gesture_algorithm_label = gesture_algorithm_label
+        self.settings_gesture_algorithm_combo = gesture_algorithm_combo
+        self.update_gesture_algorithm_controls()
+
+        dictionary_header = Gtk.Label(label="Dictionary", xalign=0)
+        dictionary_header.set_margin_top(8)
+        prediction_page.attach(dictionary_header, 0, 4, 2, 1)
+
+        dictionary_language_label = Gtk.Label(
+            label="Language", xalign=0
+        )
+        dictionary_language_combo = Gtk.ComboBoxText()
+        self.populate_dictionary_language_combo(
+            dictionary_language_combo
+        )
+        dictionary_language_combo.connect(
+            "changed",
+            self.on_settings_dictionary_language_changed,
+        )
+        prediction_page.attach(dictionary_language_label, 0, 5, 1, 1)
+        prediction_page.attach(dictionary_language_combo, 1, 5, 1, 1)
+        self.settings_dictionary_language_combo = (
+            dictionary_language_combo
+        )
+
+        dictionary_source_label = Gtk.Label(
+            label="Source", xalign=0
+        )
+        dictionary_source_combo = Gtk.ComboBoxText()
+        dictionary_source_combo.append(
+            DICTIONARY_SOURCE_AUTO, "Automatic (system Hunspell)"
+        )
+        dictionary_source_combo.append(
+            DICTIONARY_SOURCE_CUSTOM, "Custom Hunspell file"
+        )
+        dictionary_source_combo.connect(
+            "changed",
+            self.on_settings_dictionary_source_changed,
+        )
+        prediction_page.attach(dictionary_source_label, 0, 6, 1, 1)
+        prediction_page.attach(dictionary_source_combo, 1, 6, 1, 1)
+        self.settings_dictionary_source_combo = dictionary_source_combo
+
+        dictionary_path_label_title = Gtk.Label(
+            label="Dictionary file", xalign=0
+        )
+        dictionary_path_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6
+        )
+        dictionary_path_label = Gtk.Label(
+            label="", xalign=0, hexpand=True
+        )
+        dictionary_path_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        dictionary_path_label.set_selectable(False)
+        dictionary_choose_button = Gtk.Button(label="Choose…")
+        dictionary_choose_button.connect(
+            "clicked", self.on_settings_dictionary_choose_clicked
+        )
+        dictionary_path_box.pack_start(
+            dictionary_path_label, True, True, 0
+        )
+        dictionary_path_box.pack_start(
+            dictionary_choose_button, False, False, 0
+        )
+        prediction_page.attach(
+            dictionary_path_label_title, 0, 7, 1, 1
+        )
+        prediction_page.attach(dictionary_path_box, 1, 7, 1, 1)
+        self.settings_dictionary_path_label = dictionary_path_label
+        self.settings_dictionary_choose_button = (
+            dictionary_choose_button
+        )
+
+        dictionary_status_label = Gtk.Label(
+            label="", xalign=0, wrap=True
+        )
+        dictionary_status_label.set_max_width_chars(48)
+        prediction_page.attach(
+            dictionary_status_label, 0, 8, 2, 1
+        )
+        self.settings_dictionary_status_label = dictionary_status_label
+
+        dictionary_generation_label = Gtk.Label(
+            label="Inflected forms", xalign=0
+        )
+        dictionary_generation_combo = Gtk.ComboBoxText()
+        dictionary_generation_combo.append(
+            DICTIONARY_GENERATION_NEVER, "Never (base words only)"
+        )
+        dictionary_generation_combo.append(
+            DICTIONARY_GENERATION_ON_DEMAND, "On demand"
+        )
+        dictionary_generation_combo.append(
+            DICTIONARY_GENERATION_PRE_GENERATE, "Pre-generate"
+        )
+        dictionary_generation_combo.connect(
+            "changed",
+            self.on_settings_dictionary_generation_changed,
+        )
+        prediction_page.attach(
+            dictionary_generation_label, 0, 9, 1, 1
+        )
+        prediction_page.attach(
+            dictionary_generation_combo, 1, 9, 1, 1
+        )
+        self.settings_dictionary_generation_combo = (
+            dictionary_generation_combo
+        )
+
+        dictionary_generation_hint = Gtk.Label(
+            label="", xalign=0, wrap=True
+        )
+        dictionary_generation_hint.set_max_width_chars(48)
+        prediction_page.attach(
+            dictionary_generation_hint, 0, 10, 2, 1
+        )
+        self.settings_dictionary_generation_hint = (
+            dictionary_generation_hint
+        )
+
+        dictionary_limit_label = Gtk.Label(
+            label="Pre-generation limit", xalign=0
+        )
+        dictionary_limit_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        dictionary_limit_spin = Gtk.SpinButton.new_with_range(
+            PRE_GENERATE_MIN_LIMIT / 1000.0,
+            float(PRE_GENERATE_SPINBOX_MAX_THOUSANDS),
+            10.0,
+        )
+        dictionary_limit_spin.set_numeric(True)
+        dictionary_limit_spin.set_digits(0)
+        dictionary_limit_spin.set_tooltip_text(
+            "Maximum number of generated words, in thousands. If exceeded, "
+            "Viboard falls back to On demand and does not write a cache. "
+            "Larger limits use more memory and disk space."
+        )
+        dictionary_limit_spin.connect(
+            "value-changed",
+            self.on_settings_dictionary_limit_changed,
+        )
+        dictionary_limit_box.pack_start(
+            dictionary_limit_spin, False, False, 0
+        )
+        dictionary_limit_unit = Gtk.Label(label="×1000 words")
+        dictionary_limit_box.pack_start(
+            dictionary_limit_unit, False, False, 0
+        )
+        dictionary_advanced_limits_button = Gtk.Button(
+            label="Advanced limits…"
+        )
+        dictionary_advanced_limits_button.set_tooltip_text(
+            "View and edit generation limits and their implications for "
+            "the selected language."
+        )
+        dictionary_advanced_limits_button.connect(
+            "clicked",
+            self.on_settings_dictionary_advanced_limits_clicked,
+        )
+        dictionary_limit_box.pack_start(
+            dictionary_advanced_limits_button, False, False, 0
+        )
+        prediction_page.attach(
+            dictionary_limit_label, 0, 11, 1, 1
+        )
+        prediction_page.attach(
+            dictionary_limit_box, 1, 11, 1, 1
+        )
+        self.settings_dictionary_limit_label = dictionary_limit_label
+        self.settings_dictionary_limit_box = dictionary_limit_box
+        self.settings_dictionary_limit_unit = dictionary_limit_unit
+        self.settings_dictionary_limit_spin = dictionary_limit_spin
+        self.settings_dictionary_advanced_limits_button = (
+            dictionary_advanced_limits_button
+        )
+
+        dictionary_forms_frame = Gtk.Frame(label="Generated forms")
+        dictionary_forms_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4
+        )
+        dictionary_forms_box.set_border_width(6)
+        form_check_options = (
+            ("prefixes", "Prefixes (PFX)"),
+            ("suffixes", "Suffixes (SFX)"),
+            (
+                "suffix_chains",
+                "Multiple suffixes (continuation chains)",
+            ),
+            (
+                "cross_product",
+                "Prefix + suffix combinations",
+            ),
+        )
+        for form_key, form_label in form_check_options:
+            form_check = Gtk.CheckButton(label=form_label)
+            form_check.connect(
+                "toggled",
+                self.on_settings_dictionary_form_toggled,
+                form_key,
+            )
+            dictionary_forms_box.pack_start(
+                form_check, False, False, 0
+            )
+            self.settings_dictionary_form_checks[form_key] = form_check
+        dictionary_forms_frame.add(dictionary_forms_box)
+        prediction_page.attach(
+            dictionary_forms_frame, 0, 12, 2, 1
+        )
+        self.settings_dictionary_forms_frame = dictionary_forms_frame
+
+        dictionary_progress_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=2
+        )
+        dictionary_progress_box.set_no_show_all(True)
+        dictionary_progress_bar = Gtk.ProgressBar()
+        dictionary_progress_bar.set_show_text(True)
+        dictionary_progress_bar.set_hexpand(True)
+        dictionary_progress_label = Gtk.Label(
+            label="", xalign=0, wrap=True
+        )
+        dictionary_progress_label.set_max_width_chars(48)
+        dictionary_progress_box.pack_start(
+            dictionary_progress_bar, False, False, 0
+        )
+        dictionary_progress_box.pack_start(
+            dictionary_progress_label, False, False, 0
+        )
+        prediction_page.attach(
+            dictionary_progress_box, 0, 13, 2, 1
+        )
+        self.settings_dictionary_progress_box = (
+            dictionary_progress_box
+        )
+        self.settings_dictionary_progress_bar = (
+            dictionary_progress_bar
+        )
+        self.settings_dictionary_progress_label = (
+            dictionary_progress_label
+        )
+
+        dictionary_generate_button = Gtk.Button(label="Generate")
+        dictionary_generate_button.connect(
+            "clicked",
+            self.on_settings_dictionary_generate_clicked,
+        )
+        prediction_page.attach(
+            dictionary_generate_button, 0, 14, 2, 1
+        )
+        self.settings_dictionary_generate_button = (
+            dictionary_generate_button
+        )
+        # Compatibility alias for the always-visible Generate/Cancel action.
+        self.settings_dictionary_progress_cancel_button = (
+            dictionary_generate_button
+        )
+        self.update_dictionary_controls()
+
         notebook.append_page(general_page, Gtk.Label(label="General"))
         notebook.append_page(typing_page, Gtk.Label(label="Typing"))
+        notebook.append_page(
+            prediction_page, Gtk.Label(label="Prediction")
+        )
         notebook.append_page(layout_page, Gtk.Label(label="Layout"))
         notebook.append_page(
             appearance_page, Gtk.Label(label="Appearance")
@@ -1349,6 +1851,8 @@ class SettingsDialogController(ControllerBase):
         self.sync_modifier_action_controls()
         self.host.header_ui.sync_layout_lock_controls()
         self.sync_display_controls()
+        self.sync_gesture_controls()
+        self.sync_dictionary_controls()
         self.sync_header_controls()
         self.refresh_header_editor()
         self.refresh_row_visibility_controls()
@@ -1395,6 +1899,7 @@ class SettingsDialogController(ControllerBase):
     def dispose(self):
         """Destroy the dialog without restoring a preview during app shutdown."""
         self._disposing = True
+        self._close_generation_limits_dialog()
         self._close_theme_manager()
         dialog = self.settings_dialog
         if dialog is not None:
@@ -1403,9 +1908,35 @@ class SettingsDialogController(ControllerBase):
 
     def on_settings_dialog_destroy(self, dialog):
         disposing = self._disposing
+        if self._dictionary_progress_source is not None:
+            GLib.source_remove(self._dictionary_progress_source)
+            self._dictionary_progress_source = None
         self.settings_dialog = None
+        self.settings_prediction_check = None
         self.settings_gesture_check = None
+        self.settings_gesture_algorithm_combo = None
+        self.settings_gesture_algorithm_label = None
         self.settings_visual_feedback_check = None
+        self.settings_dictionary_language_combo = None
+        self.settings_dictionary_source_combo = None
+        self.settings_dictionary_path_label = None
+        self.settings_dictionary_choose_button = None
+        self.settings_dictionary_status_label = None
+        self.settings_dictionary_generation_combo = None
+        self.settings_dictionary_generation_hint = None
+        self.settings_dictionary_limit_label = None
+        self.settings_dictionary_limit_box = None
+        self.settings_dictionary_limit_unit = None
+        self.settings_dictionary_limit_spin = None
+        self.settings_dictionary_progress_box = None
+        self.settings_dictionary_progress_bar = None
+        self.settings_dictionary_progress_label = None
+        self.settings_dictionary_generate_button = None
+        self.settings_dictionary_progress_cancel_button = None
+        self.settings_dictionary_advanced_limits_button = None
+        self.settings_dictionary_forms_frame = None
+        self._close_generation_limits_dialog()
+        self.settings_dictionary_form_checks = {}
         self.settings_tray_icon_check = None
         self.settings_start_minimized_check = None
         self.settings_auto_visibility_group = None
@@ -1652,6 +2183,7 @@ class SettingsDialogController(ControllerBase):
         self.sync_display_controls()
         self.sync_gesture_controls()
         self.sync_visual_feedback_controls()
+        self.sync_dictionary_controls()
         self.sync_hold_controls()
         self.sync_modifier_action_controls()
         self.sync_appearance_controls()
@@ -1668,21 +2200,826 @@ class SettingsDialogController(ControllerBase):
         self.host.tray.on_settings_tray_icon_toggled(widget)
 
     def on_settings_prediction_toggled(self, widget):
-        self.host.suggestions_ui.set_text_prediction_enabled(widget.get_active())
+        if self._syncing_display_controls:
+            return
+        self.host.suggestions_ui.set_text_prediction_enabled(
+            widget.get_active()
+        )
+        self.sync_gesture_controls()
+        self.sync_visual_feedback_controls()
+
+    def _prediction_enabled(self):
+        return bool(
+            getattr(
+                self.host.suggestions_ui,
+                "text_prediction_enabled",
+                True,
+            )
+        )
 
     def update_visual_feedback_availability(self):
         check = self.settings_visual_feedback_check
-        if check is None:
+        if check is not None:
+            enabled = (
+                self._prediction_enabled()
+                and self.host.input.gesture_enabled
+            )
+            check.set_sensitive(enabled)
+            check.set_tooltip_text(
+                VISUAL_FEEDBACK_TOOLTIP
+                if enabled
+                else VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP
+            )
+        self.update_gesture_algorithm_controls()
+
+    def update_gesture_algorithm_controls(self):
+        combo = self.settings_gesture_algorithm_combo
+        if combo is None:
             return
-        enabled = self.host.input.gesture_enabled
-        check.set_sensitive(enabled)
-        check.set_tooltip_text(
-            VISUAL_FEEDBACK_TOOLTIP
-            if enabled
-            else VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP
+        prediction_enabled = self._prediction_enabled()
+        enabled = prediction_enabled and self.host.input.gesture_enabled
+        combo.set_sensitive(enabled)
+        label = self.settings_gesture_algorithm_label
+        if label is not None:
+            label.set_sensitive(enabled)
+        algorithm_id = combo.get_active_id()
+        if not has_algorithm(algorithm_id):
+            algorithm_id = self.host.input.gesture_algorithm_id
+        if has_algorithm(algorithm_id):
+            description = get_algorithm_spec(algorithm_id).description
+            if not enabled:
+                if not prediction_enabled:
+                    description += (
+                        " Enable Touch Typing (requires Text Prediction) "
+                        "to switch algorithms."
+                    )
+                else:
+                    description += (
+                        " Enable Touch Typing to switch algorithms."
+                    )
+            combo.set_tooltip_text(description)
+
+    def on_settings_gesture_algorithm_changed(self, combo):
+        if self._syncing_display_controls:
+            return
+        algorithm_id = combo.get_active_id()
+        if not algorithm_id:
+            return
+        if not self.host.input.set_gesture_algorithm(algorithm_id):
+            self._syncing_display_controls = True
+            try:
+                combo.set_active_id(self.host.input.gesture_algorithm_id)
+            finally:
+                self._syncing_display_controls = False
+        self.update_gesture_algorithm_controls()
+
+    def populate_dictionary_language_combo(self, combo):
+        language_names = {}
+        metadata_map = getattr(
+            self.host.layouts, "language_metadata", {}
+        ) or {}
+        for language_id, metadata in metadata_map.items():
+            if not isinstance(language_id, str) or not language_id:
+                continue
+            if not isinstance(metadata, dict):
+                metadata = {}
+            language_names[language_id] = (
+                metadata.get("label")
+                or metadata.get("id")
+                or language_id
+            )
+        current_language = getattr(self.host, "language", None)
+        if current_language:
+            metadata = metadata_map.get(current_language, {})
+            language_names.setdefault(
+                current_language,
+                metadata.get("label") or current_language,
+            )
+        for language_id, language_name in sorted(
+            language_names.items(), key=lambda item: str(item[1]).lower()
+        ):
+            combo.append(language_id, str(language_name))
+        if current_language in language_names:
+            combo.set_active_id(current_language)
+        elif language_names:
+            combo.set_active_id(next(iter(language_names)))
+
+    def _selected_dictionary_language(self):
+        combo = self.settings_dictionary_language_combo
+        if combo is not None:
+            language = combo.get_active_id()
+            if language:
+                return language
+        return getattr(self.host, "language", None) or "en"
+
+    def _dictionary_config_for(self, language):
+        settings = getattr(self.host, "dictionary_settings", {})
+        raw = settings.get(language) if isinstance(settings, dict) else None
+        return normalize_dictionary_config(raw)
+
+    def _dictionary_engine_for(self, language, config, create=False):
+        dictionaries = getattr(self.host, "dictionaries", None)
+        current = getattr(
+            self.host.suggestions_ui, "suggestion_engine", None
+        )
+        if current is not None and getattr(current, "language", None) == language:
+            current_config = getattr(current, "dictionary_config", None)
+            if current_config is None or (
+                normalize_dictionary_config(current_config) == config
+            ):
+                return current
+        if dictionaries is not None:
+            peek = getattr(dictionaries, "peek", None)
+            if peek is not None:
+                engine = peek(language, dictionary_config=config)
+                if engine is not None:
+                    return engine
+        if create and dictionaries is not None:
+            metadata_map = getattr(
+                self.host.layouts, "language_metadata", {}
+            ) or {}
+            metadata = metadata_map.get(language, {})
+            if not isinstance(metadata, dict):
+                metadata = {}
+            return dictionaries.get(
+                language,
+                metadata.get("system_codes", ()),
+                dictionary_config=config,
+            )
+        return None
+
+    def _pre_generation_running(self, engine: Any) -> bool:
+        if engine is None:
+            return False
+        running = getattr(engine, "pre_generation_running", None)
+        if isinstance(running, bool):
+            return running
+        if getattr(engine, "_pre_generate_active", False):
+            return True
+        if getattr(engine, "_pre_generate_requested", False):
+            return True
+        if getattr(engine, "pre_generate_status", None) == "running":
+            return True
+        if isinstance(getattr(engine, "pre_generate_progress", None), dict):
+            return True
+        return False
+
+    def _update_dictionary_action_button(self, language, config):
+        button = self.settings_dictionary_generate_button
+        if button is None:
+            return
+        engine = self._dictionary_engine_for(language, config)
+        if self._pre_generation_running(engine):
+            button.set_label("Cancel")
+            button.set_sensitive(True)
+            button.set_tooltip_text(
+                "Stop the running pre-generation worker."
+            )
+            return
+        button.set_label("Generate")
+        if config["generation"] != DICTIONARY_GENERATION_PRE_GENERATE:
+            button.set_sensitive(False)
+            button.set_tooltip_text(
+                "Select Pre-generate mode to build a pre-generated cache."
+            )
+        elif (
+            engine is not None
+            and getattr(engine, "pre_generate_status", None) == "complete"
+        ):
+            button.set_sensitive(False)
+            button.set_tooltip_text(
+                "The pre-generated dictionary cache is already up to date."
+            )
+        elif (
+            engine is not None
+            and getattr(engine, "loaded", False)
+            and not getattr(engine, "affix_available", False)
+        ):
+            button.set_sensitive(False)
+            button.set_tooltip_text(
+                "No Hunspell affix data is available for pre-generation."
+            )
+        else:
+            button.set_sensitive(True)
+            button.set_tooltip_text(
+                "Build the pre-generated dictionary cache now."
+            )
+
+    def _clear_generation_limits_state(self):
+        self.generation_limits_language = None
+        self.generation_limits_spins = {}
+        self.generation_limits_apply_button = None
+        self.generation_limits_warning_label = None
+
+    def _close_generation_limits_dialog(self):
+        dialog = getattr(self, "generation_limits_dialog", None)
+        if dialog is None:
+            self._clear_generation_limits_state()
+            return
+        self.generation_limits_dialog = None
+        try:
+            dialog.destroy()
+        except Exception:
+            pass
+        self._clear_generation_limits_state()
+
+    def on_generation_limits_dialog_destroy(self, dialog):
+        if dialog is self.generation_limits_dialog:
+            self.generation_limits_dialog = None
+            self._clear_generation_limits_state()
+
+    @staticmethod
+    def _limit_spin_step(minimum, maximum):
+        span = maximum - minimum
+        if span <= 100:
+            return 1.0
+        if span <= 10_000:
+            return 10.0
+        if span <= 1_000_000:
+            return 100.0
+        return 1000.0
+
+    def on_settings_dictionary_advanced_limits_clicked(self, widget):
+        self.open_generation_limits_dialog()
+
+    def open_generation_limits_dialog(self):
+        self._close_generation_limits_dialog()
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        dialog = Gtk.Dialog(
+            title=f"Generation limits – {language}",
+            transient_for=self.settings_dialog,
+            modal=False,
+        )
+        dialog.add_button(
+            "_Reset to defaults", GENERATION_LIMITS_RESET_RESPONSE
+        )
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        apply_button = dialog.add_button(
+            "_Apply", Gtk.ResponseType.APPLY
+        )
+        content = dialog.get_content_area()
+        content.set_spacing(8)
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(
+            Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC
+        )
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
+        scrolled.set_size_request(-1, 520)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        outer.set_margin_start(10)
+        outer.set_margin_end(10)
+        outer.set_margin_top(10)
+        outer.set_margin_bottom(10)
+        scrolled.add(outer)
+        content.pack_start(scrolled, True, True, 0)
+
+        warning_label = Gtk.Label(label="", xalign=0, wrap=True)
+        warning_label.set_no_show_all(True)
+        warning_label.set_max_width_chars(70)
+        warning_label.get_style_context().add_class(
+            "warning-banner-detail"
+        )
+        content.pack_start(warning_label, False, False, 6)
+
+        spins = {}
+        ranges_by_group = {
+            "generation_limits": GENERATION_LIMIT_RANGES,
+            "gesture_limits": GESTURE_LIMIT_RANGES,
+            "suggestion_limits": SUGGESTION_LIMIT_RANGES,
+        }
+        for (
+            group_key,
+            section_title,
+            section_description,
+            rows,
+        ) in GENERATION_LIMIT_SECTIONS:
+            frame = Gtk.Frame(label=section_title)
+            box = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=10
+            )
+            box.set_border_width(8)
+            section_label = Gtk.Label(
+                label=section_description, xalign=0, wrap=True
+            )
+            section_label.set_max_width_chars(70)
+            section_label.get_style_context().add_class(
+                "dim-label"
+            )
+            box.pack_start(section_label, False, False, 0)
+            for key, label_text, description, implication in rows:
+                if label_text is None:
+                    continue
+                row_box = Gtk.Box(
+                    orientation=Gtk.Orientation.VERTICAL, spacing=3
+                )
+                top_row = Gtk.Box(
+                    orientation=Gtk.Orientation.HORIZONTAL, spacing=8
+                )
+                name_label = Gtk.Label(xalign=0)
+                name_label.set_markup(f"<b>{label_text}</b>")
+                name_label.set_hexpand(True)
+                default = GENERATION_LIMIT_DEFAULTS[group_key]()[key]
+                minimum, maximum = ranges_by_group[group_key][key]
+                spin = Gtk.SpinButton.new_with_range(
+                    float(minimum),
+                    float(maximum),
+                    self._limit_spin_step(minimum, maximum),
+                )
+                spin.set_numeric(True)
+                spin.set_digits(0)
+                spin.set_value(float(config[group_key][key]))
+                spin.set_tooltip_text(
+                    f"{description}\n\nImplications: {implication}"
+                )
+                top_row.pack_start(name_label, True, True, 0)
+                top_row.pack_start(spin, False, False, 0)
+                meta_label = Gtk.Label(
+                    label=(
+                        f"Default: {default} · Range: {minimum}–{maximum}"
+                    ),
+                    xalign=0,
+                )
+                meta_label.get_style_context().add_class("dim-label")
+                description_label = Gtk.Label(
+                    label=description, xalign=0, wrap=True
+                )
+                description_label.set_max_width_chars(70)
+                implication_label = Gtk.Label(
+                    label=f"Implications: {implication}",
+                    xalign=0,
+                    wrap=True,
+                )
+                implication_label.set_max_width_chars(70)
+                implication_label.get_style_context().add_class(
+                    "dim-label"
+                )
+                row_box.pack_start(top_row, False, False, 0)
+                row_box.pack_start(meta_label, False, False, 0)
+                row_box.pack_start(description_label, False, False, 0)
+                row_box.pack_start(implication_label, False, False, 0)
+                box.pack_start(row_box, False, False, 0)
+                spins[(group_key, key)] = spin
+            frame.add(box)
+            outer.pack_start(frame, False, False, 0)
+
+        engine = self._dictionary_engine_for(language, config)
+        if self._pre_generation_running(engine):
+            apply_button.set_sensitive(False)
+            warning_label.set_text(
+                "Pre-generation is running. Cancel it in the Prediction "
+                "tab before applying new limits."
+            )
+
+        dialog.connect(
+            "response", self.on_generation_limits_dialog_response
+        )
+        dialog.connect(
+            "destroy", self.on_generation_limits_dialog_destroy
+        )
+        dialog.set_default_size(720, 760)
+        self.generation_limits_dialog = dialog
+        self.generation_limits_language = language
+        self.generation_limits_spins = spins
+        self.generation_limits_apply_button = apply_button
+        self.generation_limits_warning_label = warning_label
+        dialog.show_all()
+        if warning_label.get_text():
+            warning_label.show()
+        else:
+            warning_label.hide()
+
+    def on_generation_limits_dialog_response(self, dialog, response):
+        if dialog is not self.generation_limits_dialog:
+            return
+        if response == GENERATION_LIMITS_RESET_RESPONSE:
+            for (group_key, key), spin in self.generation_limits_spins.items():
+                default = GENERATION_LIMIT_DEFAULTS[group_key]()[key]
+                spin.set_value(float(default))
+            dialog.show()
+            return
+        if response != Gtk.ResponseType.APPLY:
+            self._close_generation_limits_dialog()
+            return
+
+        language = self.generation_limits_language
+        config = self._dictionary_config_for(language)
+        engine = self._dictionary_engine_for(language, config)
+        if self._pre_generation_running(engine):
+            apply_button = self.generation_limits_apply_button
+            if apply_button is not None:
+                apply_button.set_sensitive(False)
+            warning = self.generation_limits_warning_label
+            if warning is not None:
+                warning.set_text(
+                    "Pre-generation is running. Cancel it in the Prediction "
+                    "tab before applying new limits."
+                )
+                warning.show()
+            return
+
+        new_config = normalize_dictionary_config(config)
+        for (group_key, key), spin in self.generation_limits_spins.items():
+            new_config[group_key][key] = int(round(spin.get_value()))
+        self._close_generation_limits_dialog()
+        self._apply_dictionary_config(language, new_config)
+
+    def _apply_dictionary_config(self, language, config):
+        normalized = normalize_dictionary_config(config)
+        settings = getattr(self.host, "dictionary_settings", None)
+        if not isinstance(settings, dict):
+            settings = {}
+            self.host.dictionary_settings = settings
+        settings[language] = normalized
+        dictionaries = getattr(self.host, "dictionaries", None)
+        if dictionaries is not None and hasattr(dictionaries, "invalidate"):
+            dictionaries.invalidate(language)
+        if language == getattr(self.host, "language", None):
+            self.host.suggestions_ui.set_language(language, preload=True)
+        self.host.settings_io.save_settings()
+        self.update_dictionary_controls()
+
+    def update_dictionary_controls(self):
+        source_combo = self.settings_dictionary_source_combo
+        generation_combo = self.settings_dictionary_generation_combo
+        if source_combo is None or generation_combo is None:
+            return
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        limit_spin = self.settings_dictionary_limit_spin
+        limit_enabled = (
+            config["generation"] == DICTIONARY_GENERATION_PRE_GENERATE
+        )
+        self._syncing_dictionary_controls = True
+        try:
+            source_combo.set_active_id(config["source"])
+            generation_combo.set_active_id(config["generation"])
+            if limit_spin is not None:
+                limit_spin.set_value(
+                    config["pre_generate_limit"] / 1000.0
+                )
+                limit_spin.set_sensitive(limit_enabled)
+            limit_label = self.settings_dictionary_limit_label
+            if limit_label is not None:
+                limit_label.set_sensitive(limit_enabled)
+            limit_unit = self.settings_dictionary_limit_unit
+            if limit_unit is not None:
+                limit_unit.set_sensitive(limit_enabled)
+        finally:
+            self._syncing_dictionary_controls = False
+
+        path_label = self.settings_dictionary_path_label
+        choose_button = self.settings_dictionary_choose_button
+        if path_label is not None:
+            if config["source"] == DICTIONARY_SOURCE_CUSTOM:
+                display_path = config.get("dic_path") or (
+                    "No custom .dic file selected"
+                )
+                path_label.set_text(os.path.basename(display_path))
+                path_label.set_tooltip_text(display_path)
+            else:
+                path_label.set_text("System search paths")
+                path_label.set_tooltip_text(
+                    "Search the standard Hunspell dictionary locations."
+                )
+        if choose_button is not None:
+            choose_button.set_sensitive(
+                config["source"] == DICTIONARY_SOURCE_CUSTOM
+            )
+
+        generation = config["generation"]
+        if generation == DICTIONARY_GENERATION_NEVER:
+            hint = (
+                "Only base dictionary words are used. No affixed forms are "
+                "generated."
+            )
+        elif generation == DICTIONARY_GENERATION_PRE_GENERATE:
+            hint = (
+                "Affixed forms are generated only when you press Generate. "
+                "The ready cache is loaded on later starts; until then, or "
+                "if generation fails, On demand is used."
+            )
+        else:
+            hint = (
+                "Affixed forms are derived while swiping. Low memory use, "
+                "with some CPU cost per swipe."
+            )
+        hint_label = self.settings_dictionary_generation_hint
+        if hint_label is not None:
+            hint_label.set_text(hint)
+
+        forms_enabled = generation != DICTIONARY_GENERATION_NEVER
+        forms = config["forms"]
+        self._syncing_dictionary_controls = True
+        try:
+            for key, check in self.settings_dictionary_form_checks.items():
+                check.set_active(bool(forms.get(key, True)))
+                check.set_sensitive(forms_enabled)
+            suffix_chains_check = self.settings_dictionary_form_checks.get(
+                "suffix_chains"
+            )
+            if suffix_chains_check is not None:
+                suffix_chains_check.set_sensitive(
+                    forms_enabled and bool(forms.get("suffixes", True))
+                )
+            cross_check = self.settings_dictionary_form_checks.get(
+                "cross_product"
+            )
+            if cross_check is not None:
+                cross_check.set_sensitive(
+                    forms_enabled
+                    and bool(forms.get("prefixes", True))
+                    and bool(forms.get("suffixes", True))
+                )
+            frame = self.settings_dictionary_forms_frame
+            if frame is not None:
+                frame.set_sensitive(forms_enabled)
+        finally:
+            self._syncing_dictionary_controls = False
+
+        status_label = self.settings_dictionary_status_label
+        if status_label is not None:
+            status_text = self._dictionary_status_text(language, config)
+            status_label.set_text(status_text)
+            status_label.set_tooltip_text(status_text)
+        self._update_dictionary_action_button(language, config)
+        self._ensure_dictionary_progress_poll(
+            self._refresh_dictionary_progress(language, config)
         )
 
+    def _refresh_dictionary_progress(self, language=None, config=None):
+        box = self.settings_dictionary_progress_box
+        if box is None:
+            return False
+        if language is None:
+            language = self._selected_dictionary_language()
+        if config is None:
+            config = self._dictionary_config_for(language)
+        engine = self._dictionary_engine_for(language, config)
+        if not (
+            config["generation"]
+            == DICTIONARY_GENERATION_PRE_GENERATE
+            and self._pre_generation_running(engine)
+        ):
+            box.hide()
+            return False
+        progress = getattr(engine, "pre_generate_progress", None)
+        preparing = not isinstance(progress, dict)
+        if preparing:
+            progress = {}
+
+        fraction = progress.get("fraction", 0.0)
+        try:
+            fraction = max(0.0, min(1.0, float(fraction)))
+        except (TypeError, ValueError):
+            fraction = 0.0
+        bar = self.settings_dictionary_progress_bar
+        label = self.settings_dictionary_progress_label
+        if bar is not None:
+            bar.set_fraction(fraction)
+            if preparing:
+                bar.set_text("Preparing…")
+            else:
+                bar.set_text(f"{int(round(fraction * 100))}%")
+            bar.show()
+        if preparing:
+            if label is not None:
+                label.set_text("Preparing pre-generation…")
+                label.show()
+            box.show()
+            return True
+        processed = int(progress.get("processed", 0))
+        total = int(progress.get("total", 0))
+        words = int(progress.get("words", 0))
+        eta = progress.get("eta")
+        if isinstance(eta, (int, float)):
+            if eta < 1:
+                remaining = "almost done"
+            elif eta < 60:
+                remaining = f"about {eta:.0f} s remaining"
+            else:
+                remaining = f"about {eta / 60:.1f} min remaining"
+        else:
+            remaining = "estimating remaining time…"
+        if label is not None:
+            label.set_text(
+                "Generating inflected forms: "
+                f"{processed} / {total} stems, {words} words — {remaining}"
+            )
+            label.show()
+        box.show()
+        return True
+
+    def on_settings_dictionary_generate_clicked(self, widget):
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        engine = self._dictionary_engine_for(language, config, create=True)
+        if engine is None:
+            return
+        if self._pre_generation_running(engine):
+            cancel = getattr(engine, "cancel_pre_generation", None)
+            if cancel is not None and cancel():
+                engine.pre_generate_progress = None
+        else:
+            if config["generation"] != DICTIONARY_GENERATION_PRE_GENERATE:
+                return
+            engine.start_pre_generation()
+        self.update_dictionary_controls()
+
+    def on_settings_dictionary_progress_cancel_clicked(self, widget):
+        self.on_settings_dictionary_generate_clicked(widget)
+
+    def _ensure_dictionary_progress_poll(self, visible):
+        if visible:
+            if self._dictionary_progress_source is None:
+                self._dictionary_progress_source = GLib.timeout_add(
+                    250,
+                    self._on_dictionary_progress_tick,
+                )
+        elif self._dictionary_progress_source is not None:
+            GLib.source_remove(self._dictionary_progress_source)
+            self._dictionary_progress_source = None
+
+    def _on_dictionary_progress_tick(self):
+        self._dictionary_progress_source = None
+        if self.settings_dialog is None:
+            return False
+        self.update_dictionary_controls()
+        return False
+
+    def _dictionary_status_text(self, language, config):
+        engine = self._dictionary_engine_for(language, config)
+        if engine is not None and getattr(engine, "language", None) == language:
+            if not getattr(engine, "loaded", False):
+                return "Loading dictionary…"
+            if not getattr(engine, "dictionary_path", None):
+                if config["source"] == DICTIONARY_SOURCE_CUSTOM:
+                    return "Custom dictionary file not found."
+                return "No Hunspell dictionary found for this language."
+            name = os.path.basename(engine.dictionary_path)
+            words = getattr(engine, "words", [])
+            message = f"{name} — {len(words)} words"
+            pregen_status = getattr(engine, "pre_generate_status", None)
+            if pregen_status == "complete":
+                if getattr(engine, "pre_generate_from_cache", False):
+                    message += " (pre-generated, cached)"
+                else:
+                    message += " (pre-generated)"
+            elif pregen_status == "missing":
+                message += (
+                    " (pre-generated cache missing; using on demand — "
+                    "press Generate)"
+                )
+            elif pregen_status == "running":
+                message += " (generating pre-generated forms…)"
+            elif pregen_status == "limit":
+                message += (
+                    " (pre-generation limit "
+                    f"{config['pre_generate_limit']} words; using on "
+                    "demand, no cache)"
+                )
+            elif pregen_status == "cancelled":
+                message += (
+                    " (pre-generation cancelled; using on demand, no cache)"
+                )
+            elif pregen_status == "failed":
+                detail = getattr(engine, "pre_generate_error", None)
+                if detail:
+                    message += (
+                        f" (pre-generation failed: {detail}; "
+                        "using on demand, no cache)"
+                    )
+                else:
+                    message += (
+                        " (pre-generation failed; using on demand, no cache)"
+                    )
+            elif pregen_status == "no_affix":
+                message += " (no affix generation)"
+            elif config["generation"] == DICTIONARY_GENERATION_NEVER:
+                message += " (affix generation disabled)"
+            elif not getattr(engine, "affix_available", False):
+                message += " (no affix rules)"
+            return message
+        if config["source"] == DICTIONARY_SOURCE_CUSTOM:
+            path = config.get("dic_path")
+            if not path:
+                return "No custom .dic file selected."
+            if not os.path.isfile(path):
+                return f"Custom dictionary not found: {path}"
+            return (
+                f"{os.path.basename(path)} will load when {language} is "
+                "active."
+            )
+        return (
+            "Automatic system dictionary will load when this language is "
+            "active."
+        )
+
+    def sync_dictionary_controls(self):
+        if self.settings_dictionary_language_combo is None:
+            return
+        current = self._selected_dictionary_language()
+        combo = self.settings_dictionary_language_combo
+        if not combo.get_active_id():
+            metadata = getattr(
+                self.host.layouts, "language_metadata", {}
+            ) or {}
+            if current == getattr(self.host, "language", None):
+                self.populate_dictionary_language_combo(combo)
+        self.update_dictionary_controls()
+
+    def on_settings_dictionary_language_changed(self, combo):
+        if self._syncing_dictionary_controls:
+            return
+        self.update_dictionary_controls()
+
+    def on_settings_dictionary_source_changed(self, combo):
+        if self._syncing_dictionary_controls:
+            return
+        source = combo.get_active_id()
+        if not source:
+            return
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        config["source"] = source
+        self._apply_dictionary_config(language, config)
+
+    def choose_dictionary_file(self):
+        dialog = Gtk.FileChooserNative.new(
+            "Choose Hunspell dictionary",
+            self.settings_dialog,
+            Gtk.FileChooserAction.OPEN,
+            "_Open",
+            "_Cancel",
+        )
+        dictionary_filter = Gtk.FileFilter()
+        dictionary_filter.set_name("Hunspell dictionary (*.dic)")
+        dictionary_filter.add_pattern("*.dic")
+        dialog.add_filter(dictionary_filter)
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name("All files")
+        all_filter.add_pattern("*")
+        dialog.add_filter(all_filter)
+        response = dialog.run()
+        path = (
+            dialog.get_filename()
+            if response == Gtk.ResponseType.ACCEPT
+            else None
+        )
+        dialog.destroy()
+        return path
+
+    def on_settings_dictionary_choose_clicked(self, widget):
+        path = self.choose_dictionary_file()
+        if not path:
+            return
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        config["source"] = DICTIONARY_SOURCE_CUSTOM
+        config["dic_path"] = path
+        stem, _extension = os.path.splitext(path)
+        affix_path = stem + ".aff"
+        config["aff_path"] = (
+            affix_path if os.path.isfile(affix_path) else ""
+        )
+        self._apply_dictionary_config(language, config)
+
+    def on_settings_dictionary_generation_changed(self, combo):
+        if self._syncing_dictionary_controls:
+            return
+        generation = combo.get_active_id()
+        if not generation:
+            return
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        config["generation"] = generation
+        self._apply_dictionary_config(language, config)
+
+    def on_settings_dictionary_form_toggled(self, check, form_key):
+        if self._syncing_dictionary_controls:
+            return
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        config["forms"][form_key] = bool(check.get_active())
+        self._apply_dictionary_config(language, config)
+
+    def on_settings_dictionary_limit_changed(self, spin):
+        if self._syncing_dictionary_controls:
+            return
+        language = self._selected_dictionary_language()
+        config = self._dictionary_config_for(language)
+        config["pre_generate_limit"] = clamp_pre_generate_limit(
+            round(spin.get_value() * 1000)
+        )
+        self._apply_dictionary_config(language, config)
+
     def on_settings_gesture_toggled(self, widget):
+        if self._syncing_display_controls:
+            return
+        if widget.get_active() and not self._prediction_enabled():
+            self.sync_gesture_controls()
+            return
         if widget.get_active():
             self.host.input.enable_gesture_typing()
         else:
@@ -3056,11 +4393,38 @@ class SettingsDialogController(ControllerBase):
         self.host.tray.on_tray_quit(widget)
 
     def sync_gesture_controls(self):
+        prediction_enabled = self._prediction_enabled()
+        check = self.settings_gesture_check
+        if check is not None:
+            effective_enabled = (
+                prediction_enabled and self.host.input.gesture_enabled
+            )
+            if check.get_active() != effective_enabled:
+                self._syncing_display_controls = True
+                try:
+                    check.set_active(effective_enabled)
+                finally:
+                    self._syncing_display_controls = False
+            check.set_sensitive(prediction_enabled)
+            if prediction_enabled:
+                check.set_tooltip_text(
+                    "Swipe across the keyboard to type words."
+                )
+            else:
+                check.set_tooltip_text(
+                    "Enable Text Prediction to use Touch Typing."
+                )
+        combo = self.settings_gesture_algorithm_combo
         if (
-            self.settings_gesture_check is not None
-            and self.settings_gesture_check.get_active() != self.host.input.gesture_enabled
+            combo is not None
+            and combo.get_active_id() != self.host.input.gesture_algorithm_id
         ):
-            self.settings_gesture_check.set_active(self.host.input.gesture_enabled)
+            self._syncing_display_controls = True
+            try:
+                combo.set_active_id(self.host.input.gesture_algorithm_id)
+            finally:
+                self._syncing_display_controls = False
+        self.update_gesture_algorithm_controls()
         self.host.tray.sync_tray_items()
 
     def sync_visual_feedback_controls(self):
@@ -3119,9 +4483,30 @@ class SettingsDialogController(ControllerBase):
         finally:
             self._syncing_display_controls = False
 
+    def sync_prediction_controls(self):
+        check = self.settings_prediction_check
+        if check is None:
+            return
+        enabled = self._prediction_enabled()
+        if check.get_active() == enabled:
+            return
+        self._syncing_display_controls = True
+        try:
+            check.set_active(enabled)
+        finally:
+            self._syncing_display_controls = False
+
     def sync_display_controls(self):
         self._syncing_display_controls = True
         try:
+            if self.settings_prediction_check is not None:
+                if (
+                    self.settings_prediction_check.get_active()
+                    != self._prediction_enabled()
+                ):
+                    self.settings_prediction_check.set_active(
+                        self._prediction_enabled()
+                    )
             if self.settings_auto_visibility_check is not None:
                 if (
                     self.settings_auto_visibility_check.get_active()

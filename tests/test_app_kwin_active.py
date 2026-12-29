@@ -1,5 +1,7 @@
 """Tests for focus state handling by the KDE backend and application."""
 
+import pytest
+
 from viboard.app import ViboardApplication
 from viboard.desktop import DesktopCallbacks, DesktopCapabilities
 from viboard.desktop_kde import KdeDesktopBackend
@@ -154,52 +156,17 @@ def test_apply_ignores_startup_deactivation_signal():
     assert calls == []
 
 
-def test_window_map_shows_keyboard_to_backend():
+def test_window_map_and_unmap_track_backend_and_auto_show():
     app = make_app()
-    calls = []
-    app.desktop = type(
-        "FakeDesktop",
-        (),
-        {
-            "capabilities": DesktopCapabilities(focus_reporting=True),
-            "set_keyboard_visible": lambda self, visible: calls.append(
-                visible
-            ),
-        },
-    )()
-
-    app._on_normal_window_mapped(None, None)
-
-    assert calls == [True]
-
-
-def test_window_unmap_hides_keyboard_on_backend():
-    app = make_app()
-    calls = []
-    app.desktop = type(
-        "FakeDesktop",
-        (),
-        {
-            "capabilities": DesktopCapabilities(focus_reporting=True),
-            "set_keyboard_visible": lambda self, visible: calls.append(
-                visible
-            ),
-        },
-    )()
-
-    app._on_normal_window_unmapped(None, None)
-
-    assert calls == [False]
-
-
-def test_window_visibility_tracks_auto_show_watcher():
-    app = make_app()
-    calls = []
+    backend_calls = []
+    auto_show_calls = []
     app.auto_show = type(
         "FakeAutoShow",
         (),
         {
-            "set_window_visible": lambda self, visible: calls.append(visible)
+            "set_window_visible": lambda self, visible: auto_show_calls.append(
+                visible
+            )
         },
     )()
     app.desktop = type(
@@ -207,14 +174,17 @@ def test_window_visibility_tracks_auto_show_watcher():
         (),
         {
             "capabilities": DesktopCapabilities(focus_reporting=True),
-            "set_keyboard_visible": lambda self, visible: None,
+            "set_keyboard_visible": lambda self, visible: backend_calls.append(
+                visible
+            ),
         },
     )()
 
     app._on_normal_window_mapped(None, None)
     app._on_normal_window_unmapped(None, None)
 
-    assert calls == [True, False]
+    assert backend_calls == [True, False]
+    assert auto_show_calls == [True, False]
 
 
 def test_focus_routes_to_lockscreen_overlay_when_locked():
@@ -229,14 +199,23 @@ def test_focus_routes_to_lockscreen_overlay_when_locked():
     assert calls == ["overlay"]
 
 
-def test_window_visibility_handlers_cancel_pending_timers():
+@pytest.mark.parametrize(
+    "applying,expected",
+    [
+        pytest.param(False, ["hide", "show"], id="cancels-pending-timers"),
+        pytest.param(True, [], id="ignores-auto-changes"),
+    ],
+)
+def test_window_visibility_handlers_respect_auto_changes(
+    applying, expected
+):
     app = make_app()
     calls = []
     app.auto_show = type(
         "FakeAutoShow",
         (),
         {
-            "applying": False,
+            "applying": applying,
             "cancel_hide": lambda self: calls.append("hide"),
             "cancel_show": lambda self: calls.append("show"),
         },
@@ -245,26 +224,7 @@ def test_window_visibility_handlers_cancel_pending_timers():
     app._on_normal_window_shown(None)
     app._on_normal_window_hidden(None)
 
-    assert calls == ["hide", "show"]
-
-
-def test_window_visibility_handlers_ignore_auto_changes():
-    app = make_app()
-    calls = []
-    app.auto_show = type(
-        "FakeAutoShow",
-        (),
-        {
-            "applying": True,
-            "cancel_hide": lambda self: calls.append("hide"),
-            "cancel_show": lambda self: calls.append("show"),
-        },
-    )()
-
-    app._on_normal_window_shown(None)
-    app._on_normal_window_hidden(None)
-
-    assert calls == []
+    assert calls == expected
 
 
 def test_apply_ignores_focus_when_master_is_disabled():

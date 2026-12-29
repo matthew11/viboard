@@ -16,6 +16,11 @@ from .appearance import (
     dump_appearance,
     parse_appearance,
 )
+from .dictionaries import normalize_dictionary_config
+from .gesture_algorithms import (
+    DEFAULT_GESTURE_ALGORITHM_ID,
+    normalize_algorithm_id,
+)
 from .key_templates import DEFAULT_ARRANGEMENT, normalize_arrangement
 from .panel import (
     DOCK_HEIGHT_DEFAULT,
@@ -224,7 +229,24 @@ class SettingsIOController(ControllerBase):
         )
         self.host.layout_preferences = self._read_layout_preferences(languages)
         self.host.layout_states = self._read_layout_states(languages)
+        self.host.dictionary_settings = self._read_dictionary_settings(
+            languages
+        )
         self.read_window_local_settings()
+
+    def _read_dictionary_settings(self, languages):
+        settings = {}
+        for language, entry in languages.items():
+            if (
+                not isinstance(language, str)
+                or not language
+                or not isinstance(entry, dict)
+            ):
+                continue
+            raw = entry.get("dictionary")
+            if isinstance(raw, dict):
+                settings[language] = normalize_dictionary_config(raw)
+        return settings
 
     def _read_str(self, settings, key, default):
         value = settings.get(key, default)
@@ -350,11 +372,22 @@ class SettingsIOController(ControllerBase):
             "gesture_visual_feedback_enabled",
             True,
         )
+        self.host.input.gesture_algorithm_id = normalize_algorithm_id(
+            self._read_str(
+                settings,
+                "gesture_algorithm",
+                DEFAULT_GESTURE_ALGORITHM_ID,
+            )
+        )
         self.host.suggestions_ui.text_prediction_enabled = self._read_bool(
             settings,
             "text_prediction_enabled",
             True,
         )
+        if not self.host.suggestions_ui.text_prediction_enabled:
+            # Text Prediction is the master switch for dictionary-based
+            # assistive features, including Touch Typing (swipe typing).
+            self.host.input.gesture_enabled = False
         self.host.width = self._read_int(settings, "width", 0)
         self.host.height = self._read_int(settings, "height", 0)
         self.host.pos_x = self._read_int(settings, "pos_x", 0)
@@ -433,6 +466,7 @@ class SettingsIOController(ControllerBase):
             "gesture_visual_feedback_enabled": (
                 self.host.input.gesture_visual_feedback_enabled
             ),
+            "gesture_algorithm": self.host.input.gesture_algorithm_id,
             "language": self.host.language,
             "auto_layout": self.host.auto_layout,
             "xkb_arrangement": self.host.xkb_arrangement,
@@ -515,6 +549,17 @@ class SettingsIOController(ControllerBase):
                 languages.setdefault(language, {})[
                     "layout_states"
                 ] = clean_states
+
+        dictionary_settings = getattr(
+            self.host, "dictionary_settings", {}
+        )
+        if isinstance(dictionary_settings, dict):
+            for language, config in dictionary_settings.items():
+                if not isinstance(language, str) or not language:
+                    continue
+                languages.setdefault(language, {})["dictionary"] = (
+                    normalize_dictionary_config(config)
+                )
 
         return languages
 

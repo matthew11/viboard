@@ -56,6 +56,56 @@ def ensure_contrast(color, background, minimum_ratio=3.0):
     return mix_rgb(color, target, high)
 
 
+def _minimum_contrast(color, backgrounds):
+    return min(contrast_ratio(color, background) for background in backgrounds)
+
+
+def ensure_contrast_against(color, backgrounds, minimum_ratio=2.5):
+    """Return a colour close to *color* with contrast against all backgrounds."""
+    color = tuple(max(0, min(255, int(value))) for value in color)
+    backgrounds = [
+        tuple(max(0, min(255, int(value))) for value in background)
+        for background in backgrounds
+    ]
+    if not backgrounds:
+        return color
+    if _minimum_contrast(color, backgrounds) >= minimum_ratio:
+        return color
+
+    best_candidate = color
+    best_ratio = _minimum_contrast(color, backgrounds)
+    best_mix = 2.0
+    for target in ((255, 255, 255), (0, 0, 0)):
+        target_ratio = _minimum_contrast(target, backgrounds)
+        if target_ratio < minimum_ratio:
+            continue
+        low, high = 0.0, 1.0
+        for _ in range(24):
+            middle = (low + high) / 2.0
+            candidate = mix_rgb(color, target, middle)
+            if _minimum_contrast(candidate, backgrounds) >= minimum_ratio:
+                high = middle
+            else:
+                low = middle
+        candidate = mix_rgb(color, target, high)
+        if high < best_mix:
+            best_mix = high
+            best_candidate = candidate
+            best_ratio = _minimum_contrast(candidate, backgrounds)
+        elif best_mix > 1.0 and target_ratio > best_ratio:
+            best_candidate = target
+            best_ratio = target_ratio
+    if best_mix > 1.0:
+        # No pure target reaches the requested ratio; pick whichever of the
+        # original/accent direction or plain white/black has the best minimum.
+        for target in ((255, 255, 255), (0, 0, 0)):
+            ratio = _minimum_contrast(target, backgrounds)
+            if ratio > best_ratio:
+                best_candidate = target
+                best_ratio = ratio
+    return best_candidate
+
+
 def readable_text_rgb(background, minimum_ratio=4.5, *additional_backgrounds):
     backgrounds = (background, *additional_backgrounds)
     candidates = ((255, 255, 255), (20, 20, 20), (0, 0, 0))

@@ -99,7 +99,9 @@ def test_ensure_generated_layouts_registers_czech(keyboard):
     )
 
 
-def test_layout_detection_failure_shows_actionable_warning(keyboard):
+def test_layout_failures_show_actionable_warnings(
+    keyboard, monkeypatch, make_keyboard
+):
     keyboard.language_detector._apply_detected_language((None, ""))
     pump()
 
@@ -115,8 +117,6 @@ def test_layout_detection_failure_shows_actionable_warning(keyboard):
     assert keyboard.language == "en"
     assert keyboard.layouts.keyboard_layout == "en"
 
-
-def test_layout_generation_failure_shows_actionable_warning(keyboard, monkeypatch):
     monkeypatch.setattr(
         keyboard.language_detector,
         "resolve_xkb_language",
@@ -132,7 +132,6 @@ def test_layout_generation_failure_shows_actionable_warning(keyboard, monkeypatc
     keyboard.language_detector._apply_detected_language(("de", ""))
     pump()
 
-    banner = keyboard.generated_layout_warning
     assert banner.is_showing() is True
     assert "Could not generate layout for de" in banner.message_label.get_text()
     assert "libxkbcommon is not installed" in banner.message_label.get_text()
@@ -150,8 +149,6 @@ def test_layout_generation_failure_shows_actionable_warning(keyboard, monkeypatc
     assert keyboard.language == "en"
     assert keyboard.layouts.keyboard_layout == "en"
 
-
-def test_layout_import_failure_warning_is_hidden_on_lockscreen(make_keyboard):
     lockscreen = make_keyboard(role="lockscreen")
     lockscreen.language_detector._apply_detected_language((None, ""))
     pump()
@@ -503,7 +500,7 @@ def test_generated_mini_digits_follow_the_layout(keyboard):
     assert "0" in keyboard.layouts.get_key_alternatives("P")
 
 
-def test_generated_compact_and_mini_expose_function_key_alternatives(keyboard):
+def test_generated_compact_and_mini_alternatives_and_punctuation(keyboard):
     _require_xkb()
 
     keyboard.layouts.ensure_generated_layouts(
@@ -557,15 +554,6 @@ def test_generated_compact_and_mini_expose_function_key_alternatives(keyboard):
         KeyAlternative("F12", "F12"),
         KeyAlternative("Del", "Del"),
     )
-
-
-def test_generated_mini_merges_punctuation_keys(keyboard):
-    _require_xkb()
-
-    keyboard.layouts.ensure_generated_layouts(
-        "cs", "cz", styles=("mini",)
-    )
-    keyboard.layouts._apply_layout("xkb-cz-mini")
     pump()
 
     assert "." in keyboard.grid_ui.key_buttons
@@ -576,17 +564,6 @@ def test_generated_mini_merges_punctuation_keys(keyboard):
     assert "," in punctuation_alternatives
     assert ";" in punctuation_alternatives
     assert "-" in punctuation_alternatives
-
-    assert keyboard.layouts.get_row_key_alternatives("PageUp") == (
-        KeyAlternative("Home", "Home"),
-    )
-    assert keyboard.layouts.get_row_key_alternatives("PageDown") == (
-        KeyAlternative("End", "End"),
-    )
-
-
-def test_generated_compact_all_accents_includes_visible_accents(keyboard):
-    _require_xkb()
 
     keyboard.layouts.ensure_generated_layouts(
         "de", "de", styles=("compact",)

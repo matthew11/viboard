@@ -11,7 +11,6 @@ from viboard.appearance import (
     APPEARANCE_FLOATING_LANDSCAPE,
     APPEARANCE_FLOATING_PORTRAIT,
     APPEARANCE_MODES,
-    appearance_profile,
     default_appearance,
     dump_appearance,
     parse_appearance,
@@ -66,21 +65,6 @@ def test_default_layout_reproduces_current_header():
                 "opacity",
                 "menu",
             ]
-
-
-def test_appearance_profile_mapping():
-    assert appearance_profile("floating", "portrait") == (
-        APPEARANCE_FLOATING_PORTRAIT
-    )
-    assert appearance_profile("floating", "landscape") == (
-        APPEARANCE_FLOATING_LANDSCAPE
-    )
-    assert appearance_profile("dock_top", "portrait") == (
-        APPEARANCE_DOCKED_PORTRAIT
-    )
-    assert appearance_profile("dock_bottom", "landscape") == (
-        APPEARANCE_DOCKED_LANDSCAPE
-    )
 
 
 def test_optional_header_items_are_available_but_not_default(keyboard):
@@ -189,7 +173,7 @@ def test_custom_close_widget_calls_window_close(keyboard, monkeypatch):
     assert called == [True]
 
 
-def test_reload_layout_button_reloads_active_layout_from_disk(
+def test_reload_layout_button_reloads_and_optionally_rediscovers(
     keyboard, isolated_home
 ):
     keyboard.layouts.set_keyboard_layout("qq-compact")
@@ -215,11 +199,7 @@ def test_reload_layout_button_reloads_active_layout_from_disk(
     assert keyboard.layouts.get_active_key_labels()["Tab"] == "Reloaded"
     assert keyboard.grid_ui.key_label_cache["Tab"][0] == "Reloaded"
 
-
-def test_reload_layout_button_rediscovers_layouts_only_when_enabled(
-    keyboard, isolated_home
-):
-    keyboard.layouts.set_keyboard_layout("qq-compact")
+    # Rediscovering layouts only happens when the option is enabled.
     layouts_dir = isolated_home / "languages" / "qq" / "layouts"
     (layouts_dir / "extra.json").write_text(
         json.dumps(
@@ -232,9 +212,6 @@ def test_reload_layout_button_rediscovers_layouts_only_when_enabled(
         ),
         encoding="utf-8",
     )
-
-    header_ui = keyboard.header_ui
-    assert header_ui.add_header_item("floating_portrait", "left", "reload_layout")
     button = header_ui.reload_layout_button
     assert button._rediscover_layouts is False
     button.emit("clicked")
@@ -1076,7 +1053,7 @@ def test_floating_background_press_starts_window_move_drag(keyboard, monkeypatch
     assert calls == [(1, 120, 81, 4321)]
 
 
-def test_window_move_drag_is_blocked_on_interactive_widgets(
+def test_window_move_drag_is_blocked_for_non_background_presses(
     keyboard, monkeypatch
 ):
     calls = []
@@ -1097,16 +1074,6 @@ def test_window_move_drag_is_blocked_on_interactive_widgets(
     ) is False
     assert calls == []
 
-
-def test_window_move_drag_ignores_docked_lockscreen_and_other_buttons(
-    keyboard, monkeypatch
-):
-    calls = []
-    monkeypatch.setattr(
-        keyboard,
-        "begin_move_drag",
-        lambda *args: calls.append(args),
-    )
     background = keyboard.get_child()
     monkeypatch.setattr(
         keyboard, "_event_target_widget", lambda event: background

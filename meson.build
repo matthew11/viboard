@@ -45,6 +45,9 @@ install_data(
     'viboard/desktop_gnome.py',
     'viboard/display_server.py',
     'viboard/gesture.py',
+    'viboard/gesture_model.py',
+    'viboard/hunspell_affix.py',
+    'viboard/pre_generation.py',
     'viboard/gnome_bridge.py',
     'viboard/gnome_control.py',
     'viboard/gnome_extension.py',
@@ -85,6 +88,12 @@ install_data(
     'viboard/xkb_layouts.py',
   ),
   install_dir: viboard_python_dir,
+)
+
+install_subdir(
+  'viboard/gesture_algorithms',
+  install_dir: viboard_python_dir,
+  exclude_directories: ['__pycache__'],
 )
 
 install_subdir(

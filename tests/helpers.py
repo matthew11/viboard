@@ -10,6 +10,59 @@ TEST_COMPACT_LAYOUT = "qq-compact"
 TEST_FULL_LAYOUT = "qq-full"
 
 
+class FakeEvent:
+    """Minimal GDK event stand-in shared by input tests."""
+
+    def __init__(
+        self,
+        button=1,
+        x=5,
+        y=5,
+        event_type=None,
+        x_root=None,
+        y_root=None,
+    ):
+        self.button = button
+        self.x = x
+        self.y = y
+        self.type = event_type
+        self.x_root = x if x_root is None else x_root
+        self.y_root = y if y_root is None else y_root
+
+
+class RecordingBackend:
+    """Input backend that records emitted keys."""
+
+    def __init__(self):
+        self.events = []
+        self.key_map = {}
+
+    def set_key_map(self, key_map):
+        self.key_map = key_map
+
+    def emit_key(self, key_event, modifiers=None, **kwargs):
+        self.events.append((key_event, dict(modifiers or {})))
+
+    def press(self, *args, **kwargs):
+        pass
+
+    def release(self, *args, **kwargs):
+        pass
+
+
+def patch_timers(monkeypatch, module):
+    """Capture GLib timeout scheduling for ``module.GLib``."""
+    scheduled = []
+
+    def fake_timeout_add(ms, callback, *args):
+        scheduled.append((ms, callback, args))
+        return len(scheduled)
+
+    monkeypatch.setattr(module.GLib, "timeout_add", fake_timeout_add)
+    monkeypatch.setattr(module.GLib, "source_remove", lambda source: True)
+    return scheduled
+
+
 def write_test_language_package(config_dir):
     """Write a self-contained test language package under ``config_dir``."""
     root = Path(config_dir) / "languages" / TEST_LANGUAGE

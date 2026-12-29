@@ -1,464 +1,457 @@
 # Gesture Typing In Viboard
 
-This document explains how gesture typing currently works in viboard, why it is structured this way, and what its practical limitations are.
+This document describes the gesture typing architecture, the contract between
+the keyboard controller and swipe algorithms, and the two built-in algorithms,
+**Shape Match** and **Contour Match**.
 
-The implementation lives mainly in:
+The implementation lives in:
 
-- [viboard/gesture.py](./viboard/gesture.py) — gesture geometry, decoding, scoring, visual feedback and commit
-- [viboard/keyboard_input.py](./viboard/keyboard_input.py) — press/motion/release handling and text emission
-- [viboard/suggestion_bar.py](./viboard/suggestion_bar.py) — suggestion strip, current-word tracking and alternative selection
-- [viboard/dictionaries.py](./viboard/dictionaries.py) — Hunspell dictionary loading and word lists
-- [viboard/window.py](./viboard/window.py) — gesture start distance thresholds
+- [viboard/gesture.py](./viboard/gesture.py) — input capture, visual feedback,
+  commit, auto-spacing and active algorithm lifecycle
+- [viboard/gesture_model.py](./viboard/gesture_model.py) — immutable request,
+  trace, layout and lexicon data
+- [viboard/gesture_algorithms/__init__.py](./viboard/gesture_algorithms/__init__.py)
+  — metadata-only algorithm registry
+- [viboard/gesture_algorithms/loader.py](./viboard/gesture_algorithms/loader.py)
+  — lazy import, instantiation and module eviction
+- [viboard/gesture_algorithms/shape_match.py](./viboard/gesture_algorithms/shape_match.py)
+  — the original template-matching algorithm, kept unchanged as the default
+- [viboard/gesture_algorithms/contour_match.py](./viboard/gesture_algorithms/contour_match.py)
+  — the newer corner-weighted, subsequence-aware contour matcher
+- [viboard/keyboard_input.py](./viboard/keyboard_input.py) — press/motion/release
+  handling, gesture start threshold and pending trace capture
+- [viboard/suggestion_bar.py](./viboard/suggestion_bar.py) — suggestion strip,
+  dictionary ownership and alternative selection
+- [viboard/dictionaries.py](./viboard/dictionaries.py) — Hunspell dictionary
+  loading and word lists
+- [viboard/window.py](./viboard/window.py) — gesture start distance constants
 
 ## High-Level Idea
 
-Gesture typing, sometimes called swipe typing or glide typing, lets the user drag a finger across the keyboard instead of tapping each letter individually.
+Gesture typing, sometimes called swipe typing or glide typing, lets the user
+drag a finger across the keyboard instead of tapping each letter individually.
+The keyboard then infers the intended word from the traced path and the
+keyboard geometry.
 
-The keyboard then tries to infer the intended word by answering this question:
+The architecture separates three concerns:
 
-> Which dictionary word produces a path across the keyboard that most closely matches the path the user just traced?
+1. **The controller observes.** It records raw pointer samples with optional
+   timestamps, builds a snapshot of the complete keyboard geometry, and shows
+   the visual trail.
+2. **The active algorithm interprets.** Given one immutable request, it
+   decides which keys the swipe crossed, normalises the path, filters
+   dictionary candidates and ranks words.
+3. **The suggestion UI owns the dictionary.** The controller only passes a
+   ready, read-only lexicon view to the algorithm. It never calls
+   `ensure_loaded()` or blocks the GTK main thread waiting for a dictionary.
 
-That is the core idea behind most shape-writing systems. In viboard, we implement a lightweight version of that idea using the existing Hunspell dictionary that already powers word suggestions.
+This makes the controller independent of any particular scoring approach and
+allows algorithms to be added, selected and unloaded without changing input
+handling.
 
-In short, the algorithm does this:
+## Enabling And Lifecycle
 
-1. Track the pointer path while the user drags across letter keys.
-2. Convert the keyboard layout into a geometric model by storing the center point of each gesture-eligible key.
-3. Turn the user path into a normalized sequence of sampled points and an observed key route.
-4. Generate candidate words from the dictionary.
-5. Convert each candidate word into its own ideal keyboard path.
-6. Score how closely each candidate path matches the user path.
-7. Commit the best-scoring word and show the next-best matches in the suggestion bar.
+Gesture typing is controlled by **Settings → Prediction → Touch Typing**.
+Text Prediction is the master switch: when it is disabled, Touch Typing is
+disabled and insensitive as well, and the dictionary is not loaded for
+gesture decoding. Enabling Touch Typing requires Text Prediction to be on and
+lazily imports the gesture controller module and then loads the configured
+algorithm module. Lock-screen windows force both features off, so no algorithm
+module is imported there.
 
-## Why Viboard Uses A Dictionary-Matching Approach
+The active algorithm is stored via `gesture_algorithm` in `settings.json`
+(default `shape-match`). Unknown or malformed values are normalised back to
+the default. Selecting another algorithm from **Settings → Prediction →
+Gesture Algorithm** loads the new implementation first, swaps it in, closes
+the old one and evicts the old module. If loading fails, the old algorithm
+remains active.
 
-The current implementation is intentionally simple and local:
+Each algorithm module defines one algorithm class. Disabling gesture typing
+destroys the controller, calls `close()` on the active algorithm and removes
+its module from `sys.modules` and from the package attributes. Python cannot
+force native extensions to unload; `close()` is therefore the deterministic
+place to release large caches or models. Module eviction is best-effort
+cleanup that also removes module-level state so a later load starts fresh.
 
-- It does not use a machine learning model.
-- It does not use a user language model.
-- It does not depend on a proprietary swipe-decoding library.
-- It reuses the Hunspell dictionary already present for completions.
+## Controller And Algorithm Contract
 
-That makes it easy to ship and easy to understand, while still being useful for common words.
+The controller calls the abstract base class defined in
+`viboard/gesture_algorithms/base.py`; registered algorithm classes inherit from
+it, and the loader rejects classes that do not implement the contract:
 
-The tradeoff is that this decoder is less sophisticated than mature mobile keyboard engines such as Gboard, SwiftKey, or proprietary Android IME decoders. Those systems usually combine geometry, probabilistic language models, personalization, and much more nuanced touch modeling.
+```python
+class GestureAlgorithm(ABC):
+    def decode(self, request: GestureRequest) -> list[str]: ...
+    def reset(self) -> None: ...
+    def close(self) -> None: ...
+```
 
-## Step 1: Which Keys Participate In Gesture Typing
+- `decode(request)` runs synchronously on the main thread when a gesture ends.
+  It must not load dictionaries, wait on background work or perform I/O.
+- `reset()` drops derived caches (for example after a dictionary switch) while
+  keeping the instance usable.
+- `close()` releases every cache and resource. It must be idempotent.
+- Returning `[]` means “no word recognised”; the controller falls back to
+  emitting the initial key.
 
-Not every key is gesture-enabled.
+The controller catches exceptions from these methods, logs a warning and
+treats decoding as unsuccessful. A broken algorithm cannot stall input.
 
-The helper `key_event_to_gesture_char()` in [viboard/gesture.py](./viboard/gesture.py) currently allows:
+### Request Data
 
-- alphabetic keys `a-z`
-- apostrophe `'`
-- hyphen `-`
+`GestureRequest` contains only raw observations and shared dependencies:
 
-Modifier keys, arrows, space, enter, backspace, and other control keys are not part of the gesture graph.
+```text
+GestureRequest
+├─ trace: tuple[TraceSample, ...]
+├─ layout: GestureLayout
+├─ lexicon: GestureLexicon
+├─ start_char: str | None
+└─ limit: int
+```
 
-This matters because gesture decoding only works for words that can be represented using those gesture characters.
+**TraceSample** is `(x, y, t)` in overlay coordinates. `t` is milliseconds
+since the initial press or `None` when unavailable. The current Shape Match
+algorithm ignores timestamps, but they are captured so future algorithms can
+derive speed, pauses or turning cues without changing the controller.
 
-## Step 2: Capturing The Swipe
+**GestureLayout** is an immutable snapshot of every allocated key, not just
+letter keys. Each `LayoutKey` has its `key_event`, optional `gesture_char` and
+rectangle. The snapshot also has a revision, width and height. Algorithms
+derive key centres, adjacency, crossings and their own scale from this
+geometry; the controller does not impose a QWERTY layout or a single
+`key_pitch`. Layout geometry changes only invalidate the snapshot; the next
+gesture rebuilds it once.
 
-Gesture capture begins in [viboard/keyboard_input.py](./viboard/keyboard_input.py) when a left-button press happens on a gesture-capable key:
+`gesture_char` is resolved from the active layout's primary key label, not
+from the raw key event. This is essential for layouts such as Hungarian where
+accented letters live on keys whose physical event names are digits or
+punctuation (for example `0` outputs `ö` and `;` outputs `é`). Both gesture
+eligibility and dictionary matching therefore use the same accented character
+that the key actually types.
+
+**GestureLexicon** is a read-only view of a loaded word list. The word sequence
+is shared by reference, not copied per gesture. The controller checks that the
+dictionary is loaded and non-empty before calling `decode()`. If the user
+swipes while the dictionary is still loading, decoding is skipped rather than
+blocking the UI.
+
+Each language has dictionary settings under **Settings → Prediction**:
+automatic system Hunspell discovery or a custom `.dic`/`.aff` file, and an
+inflected-form generation mode: **Never** (base words only), **On demand**
+(default) or **Pre-generate** (expand in the background with a configurable
+pre-generation limit, default 500 000 words, entered in thousands in the UI
+and without an upper cap, and fall back to on demand if the dictionary is too
+large). Pre-generation is never started automatically: the user must press the
+always-visible **Generate** button in the Prediction tab. While a worker is
+running that button becomes **Cancel** and stops the worker; generation that is
+not started or is cancelled/failed keeps using on-demand inflected forms.
+Pre-generation runs in a separate GUI-free Python subprocess so CPU work cannot
+hold the GTK main thread's GIL; the worker streams generated forms to a
+temporary file instead of keeping the whole word list in memory and emits
+throttled JSON progress updates. The Prediction tab shows a progress bar with
+processed/total stems, generated word count and a weighted ETA estimate while
+the worker runs. The **Advanced limits…** button next to the pre-generation
+limit opens a per-language dialog with three sections (**Affix expansion**,
+**Touch typing / swipe morphology** and **Suggestion morphology**). Each
+constant shows its default, valid range, description and implications; the
+generation limits invalidate the pre-generated cache when changed, while the
+swipe and suggestion budgets only tune runtime search. If **Pre-generate** is
+selected but no valid cache exists for
+the current dictionary, a warning strip appears on the keyboard pointing the
+user to **Settings → Prediction → Generate**; after a failed, cancelled or
+limit-stopped generation it keeps using on-demand forms and shows the reason in
+both the warning strip and the Prediction status text. Successful pre-generated
+word lists are cached under `~/.cache/viboard/pre_generated/<language>.words`
+together with a metadata file keyed to the dictionary/affix files and the
+selected form-generation options; changing any of these invalidates the cache,
+so the user starts generation again, and the cache files may be safely deleted.
+For each language the
+user can also choose which structural affix categories are generated:
+prefixes, suffixes, continuation-based suffix chains and prefix+suffix
+combinations. Compound-word generation is not enabled yet. When a Hunspell `.aff`
+file is present in on-demand mode, the background dictionary loader parses its
+language-independent PFX/SFX rules, flag aliases and continuation classes.
+Instead of materialising every inflected form in memory, gesture decoding asks
+the dictionary for derived forms whose character route is a subsequence of the
+traced swipe and whose endpoints fit the gesture's start and end keys. This
+keeps memory bounded for richly inflected languages while still allowing
+conjugated words to be recognised. If an `.aff` file is missing or uses an
+unsupported feature, loading falls back to the base `.dic` parser. The
+derivation belongs to the shared dictionary layer, so both gesture algorithms
+can use it without algorithm-specific morphology code.
+
+The request contains no precomputed key route, normalised path, velocity
+vector or filtered candidate list. Each algorithm derives only what it needs.
+
+## Capturing A Swipe
+
+Gesture capture begins in [viboard/keyboard_input.py](./viboard/keyboard_input.py):
 
 - `on_key_button_press_event()`
-- `start_press_session()`
 - `on_key_button_motion_event()`
 - `on_key_button_release_event()`
-- `get_gesture_start_distance()`
 
-Instead of emitting the pressed letter immediately, the input controller starts a pending press session. When the pointer moves farther than the gesture start threshold (`get_gesture_start_distance()`, using `GESTURE_START_MIN_DISTANCE` and `GESTURE_START_DISTANCE_FACTOR` from [viboard/window.py](./viboard/window.py)), `on_key_button_motion_event()` switches the session to the swipe state and hands control to the `GestureTypingController` in [viboard/gesture.py](./viboard/gesture.py):
+A gesture-capable key press starts a pending press session. The initial point
+and subsequent motion points below the gesture start threshold are stored in
+`_press_pending_samples`, so the algorithm receives the full path from the
+initial touch rather than only the part after the threshold was crossed.
 
-- `begin_gesture_at()`
-- `record_gesture_motion()` / `record_gesture_point()`
-- `handle_key_motion()`
-- `handle_key_release()`
-- `finish_gesture()`
+The drag becomes a swipe once it moves farther than the threshold computed
+from `GESTURE_START_MIN_DISTANCE` and `GESTURE_START_DISTANCE_FACTOR` in
+[viboard/window.py](./viboard/window.py), using the controller's reference key
+size. The pending samples are handed to
+`GestureTypingController.begin_gesture_with_samples()`.
 
-While tracking the gesture, the controller collects:
+While the swipe is active, every pointer event appends one `TraceSample` with
+its elapsed time. The controller performs no per-event key hit testing, path
+resampling or spatial compression. It only appends samples and updates the
+visual feedback.
 
-- `points`: the geometric pointer path
-- `key_path`: the sequence of keys crossed
-- `total_distance`: total traced distance
+A normal tap emits its key on release. For a gesture, the controller passes the
+captured trace and the layout snapshot from the gesture start to the active
+algorithm.
 
-This allows a normal tap and a swipe to share the same entry point:
+## Algorithm Registry And Loading
 
-- If the path is too short, it is treated as a tap.
-- If the path is long enough and crosses enough distinct keys, it is treated as a gesture.
+The registry in `viboard/gesture_algorithms/__init__.py` contains only
+metadata:
 
-## Step 3: Building The Keyboard Geometry
+```text
+id: "shape-match"
+module: "viboard.gesture_algorithms.shape_match"
+class: "ShapeMatchAlgorithm"
+display_name: "Shape Match"
+description: "..."
+```
 
-To compare a swipe against words, the decoder needs a geometric model of the keyboard.
-
-That is done in `refresh_layout_cache()` in `GestureTypingController` in [viboard/gesture.py](./viboard/gesture.py).
-
-For each gesture-enabled key, viboard stores:
-
-- the center point of the key (`gesture_key_centers`)
-- the rectangular bounds of the key (`gesture_key_rects`)
-- an estimated `gesture_key_pitch`
-
-`gesture_key_pitch` is the average key size and acts as a normalization factor. It is used to make distance thresholds and scores scale with the current keyboard size.
-
-This is important because viboard is resizable. A fixed threshold in pixels would behave badly if the keyboard becomes much larger or smaller.
-
-### Gesture visual feedback
-
-While a swipe is in progress, `GestureTypingController` can draw the traced pointer path over the keyboard grid in a transparent `Gtk.DrawingArea` overlay (`build_overlay()`, `show_gesture_feedback()`, `on_gesture_overlay_draw()`). This is controlled by **Settings → General → Visual Feedback** and stored as `gesture_visual_feedback_enabled` in `settings.json` (enabled by default; disabled on the lock-screen overlay).
-
-The feedback path is redrawn at most every `GESTURE_FEEDBACK_FRAME_DELAY_MS` and simplified with `GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR`. After the gesture finishes, the drawn line is cleared after `GESTURE_FEEDBACK_CLEAR_DELAY_MS`.
-
-## Step 4: Sampling The User Path
-
-Raw pointer motion is noisy. The user may produce many very tiny movements, and GTK may emit many motion events. The algorithm therefore compresses and normalizes the path before scoring.
-
-This happens on `GestureDecoder` in [viboard/gesture.py](./viboard/gesture.py), mainly through:
-
-- `normalize_path_points()`
-- `resample_path()`
-
-### 4.1 Remove Tiny Movements
-
-`normalize_path_points()` removes points that are too close to the previous stored point.
-
-The threshold is based on:
-
-- `GESTURE_POINT_SAMPLE_STEP_FACTOR`
-- `gesture_key_pitch`
-
-This keeps the path shape while reducing jitter.
-
-### 4.2 Resample To A Fixed Number Of Points
-
-`resample_path()` interpolates the path to a fixed number of evenly spaced samples:
-
-- `GESTURE_SAMPLE_POINTS`
-
-This means every gesture is compared in a normalized form with the same number of points, even if one swipe generated 20 GTK motion events and another generated 200.
-
-Without this step, shape comparisons would be unstable and depend too heavily on input sampling rate.
-
-## Step 5: Converting The Swipe Into An Observed Key Route
-
-In addition to geometric points, viboard also records which keys the pointer appears to cross.
-
-There are two related representations:
-
-- `key_path` collected during motion in `GestureTypingController.record_gesture_point()` in [viboard/gesture.py](./viboard/gesture.py)
-- `observed_route` passed to `GestureDecoder.get_suggestions()` in [viboard/gesture.py](./viboard/gesture.py)
-
-If no recorded `key_path` is available, the decoder converts the sampled path into a route using nearby key centers (`points_to_route()`). Repeated consecutive keys are collapsed. For example:
-
-- `hello` becomes roughly `h-e-l-o`
-- `good` becomes roughly `g-o-d`
-
-This is deliberate. Gesture typing generally models the path of distinct key transitions, not repeated taps on the same key.
-
-Repeated letters are hard to observe geometrically because the finger usually does not make a visible loop for them. Collapsing repeated letters avoids penalizing the user for that.
-
-## Step 6: Restricting The Candidate Set
-
-The dictionary may contain many thousands of words, so scoring every word for every gesture would be wasteful.
-
-Viboard narrows candidates using the likely start and end keys of the swipe:
-
-- `ensure_index()` — builds the start/end-letter index of the dictionary words
-- `get_nearest_keys()`
-- `collect_gesture_candidates()`
-- `collect_relaxed_gesture_candidates()`
-
-All of these are methods of `GestureDecoder` in [viboard/gesture.py](./viboard/gesture.py).
-
-The decoder first finds a few nearest keys to:
-
-- the first sampled point
-- the last sampled point
-
-Then it prefers words whose:
-
-- first letter matches one of those likely start keys
-- last letter matches one of those likely end keys
-
-This is a very useful filter because the first and last letters of a swipe are often among the strongest signals.
-
-If that strict filter yields nothing, viboard relaxes it by allowing candidates that match only the start or only the end.
-
-If that still yields nothing, it falls back to the whole dictionary.
-
-## Step 7: Turning Each Candidate Word Into A Template Path
-
-Each candidate word is converted into an idealized keyboard route using `GestureDecoder` methods in [viboard/gesture.py](./viboard/gesture.py):
-
-- `word_to_gesture_route()`
-- `build_template_points()`
-
-For each word:
-
-1. Normalize it to a route of distinct consecutive letters.
-2. Map those letters to key centers.
-3. Resample the resulting polyline so it has the same number of points as the user path.
-
-This gives us a template path for that dictionary word that can be compared directly against the user’s traced path.
-
-Example:
-
-- word: `there`
-- route: `t-h-e-r-e`
-- template: line segments joining the centers of `t`, `h`, `e`, `r`, and `e`
-
-## Step 8: Scoring A Candidate Word
-
-The main scoring logic is in `GestureDecoder.get_suggestions()` in [viboard/gesture.py](./viboard/gesture.py).
-
-Each candidate is assigned a score built from several parts.
-
-Lower scores are better.
-
-### 8.1 Shape Score
-
-The decoder computes the average Euclidean distance between:
-
-- the sampled user path
-- the sampled template path of the candidate word
-
-This is the most direct measure of geometric similarity.
-
-If the finger trace follows the same overall shape as the candidate word’s center-to-center path, the shape score will be low.
-
-### 8.2 Route Score
-
-The decoder also compares:
-
-- the observed key route from the swipe
-- the candidate word’s distinct-letter route
-
-This is done with `route_edit_distance()`, a standard Levenshtein-style edit distance.
-
-This helps distinguish words with similar geometry but different key transition sequences.
-
-For example, two words can have somewhat similar shapes while still differing in the order of crossed letters. Route distance helps separate them.
-
-### 8.3 Endpoint Score
-
-The decoder measures how close the swipe endpoints are to:
-
-- the first key center of the candidate
-- the last key center of the candidate
-
-This gives extra weight to start and end accuracy, which is often a strong signal in gesture typing.
-
-### 8.4 Length Penalty
-
-A small penalty is applied when the candidate word length differs too much from the observed route length.
-
-This is only a soft bias, not a hard rule.
-
-It nudges the ranking toward words whose structural complexity looks closer to the swipe.
-
-### 8.5 Final Combined Score
-
-The final score is a weighted combination of:
-
-- shape similarity
-- route similarity
-- endpoint accuracy
-- length mismatch penalty
-
-The current implementation uses hand-tuned weights. They are intended to be practical defaults rather than mathematically optimal values.
-
-## Step 9: Deciding Whether The Gesture Is Real
-
-Not every drag should become a word. Users also tap keys normally.
-
-Viboard uses `should_commit_gesture_from_state()` in `GestureTypingController` in [viboard/gesture.py](./viboard/gesture.py) to decide whether the collected movement is gesture-like enough.
-
-The gesture must satisfy both of these conditions:
-
-- it crosses at least `GESTURE_MIN_PATH_KEYS` distinct keys
-- it travels at least `GESTURE_MIN_PATH_DISTANCE_FACTOR * gesture_key_pitch`
-
-Both constants live at the top of [viboard/gesture.py](./viboard/gesture.py).
-
-If the movement is too short or only stays on one or two keys, viboard falls back to the normal tap behavior and emits the original key instead.
-
-This is what allows taps and swipes to coexist.
-
-## Step 10: Committing The Word
-
-If decoding succeeds, `finish_gesture()` in `GestureTypingController` in [viboard/gesture.py](./viboard/gesture.py):
-
-1. takes the best-ranked candidate
-2. applies the Shift capitalization rule via `apply_word_case()`
-3. emits the full word character by character through the existing input backend (`emit_text()`); if the previous successful gesture has not been followed by a normal key press, a leading space is emitted first (see below)
-4. stores that committed word in `current_word`, sets `gesture_committed_text`, and shows the top gesture candidates in the suggestion bar (`suggestion_override`)
-
-The suggestion bar is reused instead of building a separate gesture-candidate UI. The suggestion UI logic lives in [viboard/suggestion_bar.py](./viboard/suggestion_bar.py).
-
-If the user taps one of the alternative gesture suggestions, `replace_committed_word()` backspaces the committed word and inserts the selected alternative. It also updates `current_word`, `gesture_committed_text` and the top of `suggestion_override`.
-
-### Automatic spacing between gestures
-
-`GestureTypingController` keeps an internal boolean flag, `auto_space_pending`, to separate consecutive swipe-typed words automatically:
-
-- It starts as `False`.
-- After a successful gesture commit it becomes `True`.
-- On the next successful gesture, if the flag is `True`, the emitted text is prefixed with one space, and the flag stays `True`.
-- Any normal key emission clears it through `note_non_gesture_key()`. This includes `emit_key()`, `emit_character()`, configured header keys, CapsLock toggling and direct modifier emission. A failed/short gesture that falls back to a normal key also clears it this way.
-
-Replacing the committed word from the suggestion bar (`replace_committed_word()`) and clearing the committed text (`clear_committed_text()`) do not change `auto_space_pending`; the flag is only cleared by a non-gesture key press. The flag is internal state, not a user-facing setting.
-
-## How Shift Interacts With Gesture Typing
-
-If shift is active when the gesture is committed, `apply_word_case()` in [viboard/gesture.py](./viboard/gesture.py) capitalizes the first letter of the chosen candidate.
-
-This is intentionally conservative:
-
-- It supports a capitalized first word such as `Hello`.
-- It does not currently attempt full uppercase gesture entry.
-
-That keeps the behavior predictable and avoids overcomplicating the first implementation.
-
-## Relation To Existing Word Suggestions
-
-Gesture typing is built on top of the same Hunspell dictionary that already powers prefix suggestions.
-
-That gives several nice properties:
-
-- no second dictionary is needed
-- gesture candidates and typed suggestions share the same vocabulary
-- systems with an installed Hunspell dictionary gain gesture typing automatically
-
-But it also means gesture typing depends on dictionary availability. If Hunspell data is missing, gesture decoding will not have a useful candidate list.
-
-## Why Repeated Letters Are Not Explicitly Traced
-
-This is worth calling out because it is a common source of confusion.
-
-If the intended word is:
-
-- `letter`
-
-The finger usually does not produce:
-
-- `l-e-t-t-e-r`
-
-as distinct spatial stops.
-
-Instead, the geometric path is closer to:
-
-- `l-e-t-e-r`
-
-with the double `t` implied by the language model and candidate vocabulary.
-
-That is why viboard collapses consecutive repeated letters when constructing gesture routes. This matches how swipe typing is generally modeled in practice.
-
-## Current Limitations
-
-This decoder is intentionally lightweight, so it has some limitations.
-
-### No Statistical Language Model
-
-The ranking is based only on dictionary membership and geometric matching. It does not yet use:
-
-- word frequency
-- user history
-- previous-word context
-- sentence-level prediction
-
-This means two geometrically similar words may rank less naturally than they would in a mature phone keyboard.
-
-### No Personalization
-
-The system does not currently learn:
-
-- names
-- slang
-- custom abbreviations
-- words the user frequently selects after correction
-
-### Limited Character Set
-
-Only alphabetic keys plus apostrophe and hyphen are gesture-enabled right now.
-
-### No Cross-Word Swiping
-
-Some commercial keyboards let the user keep swiping through the space bar to enter multiple words in one continuous stroke.
-
-Viboard does not do that yet. Each gesture corresponds to one word.
-
-### Geometry Is Center-Based
-
-The template path for a word is just the polyline through key centers. More advanced decoders usually use richer touch models, such as:
-
-- probabilistic key hit regions
-- anisotropic touch error models
-- curvature and speed features
-- directional features
-- language-model rescoring
+Listing or validating algorithms does not import any algorithm module. The
+loader imports the selected module, instantiates the class and verifies that
+`decode`, `reset` and `close` are callable. Failed imports are removed again
+from `sys.modules`.
+
+One algorithm lives in one module so that eviction is unambiguous. New
+algorithms should keep caches on the instance, avoid registrations that hold
+class references globally, and release all derived data in `reset()` and
+`close()`.
+
+## The Built-In Algorithm: Shape Match
+
+Shape Match is the original Viboard decoder, moved behind the algorithm
+interface with unchanged scoring behaviour. It is a lightweight, fully local
+template matcher using the existing Hunspell dictionary.
+
+### 1. Layout Geometry
+
+`prepare_layout()` derives the gesture-key centres, rectangles and a
+normalisation pitch from the layout snapshot. Only keys with a gesture
+character participate. The snapshot and derived geometry are cached until a
+new snapshot arrives.
+
+### 2. Dictionary Index
+
+`ensure_index()` builds the start/end-character index of dictionary words and
+clears the route cache when the word list changes. The index is keyed by the
+word sequence's identity, so adjacent gestures reuse it.
+
+### 3. Observed Route
+
+`trace_to_route()` maps the raw trace samples to the keys whose rectangles or
+centres they hit, collapsing consecutive repeats. A missing first hit falls
+back to `start_char`. Shape Match also checks its own minimum route length and
+travel distance here (controlled by `GESTURE_MIN_PATH_KEYS` and
+`GESTURE_MIN_PATH_DISTANCE_FACTOR`); the controller does not decide whether a
+drag is word-like enough.
+
+### 4. Path Normalisation
+
+The algorithm compacts tiny movements, removes jitter and resamples the trace
+to a fixed number of evenly spaced points (`GESTURE_SAMPLE_POINTS`). The
+template paths of candidate words are resampled to the same count so geometric
+comparison is independent of pointer sampling rate.
+
+### 5. Candidate Filtering
+
+Candidate words are narrowed using the nearest keys to the start and end of the
+swipe (`GESTURE_NEAREST_KEY_COUNT`). If the strict start/end index finds
+nothing, Shape Match relaxes it to match only the start or only the end, and
+finally falls back to the whole dictionary.
+
+### 6. Candidate Scoring
+
+Each candidate is converted into a route of distinct consecutive letters and
+resampled into an ideal path through key centres. Lower scores are better. The
+final score combines:
+
+- average point distance between the user path and the template path,
+- Levenshtein-style route edit distance,
+- start/end point accuracy,
+- a small word-length penalty.
+
+The weights are hand-tuned defaults; scoring is intentionally lightweight and
+does not yet use language statistics, frequency or personalisation.
+
+### 7. Commit
+
+`finish_gesture()` takes the top candidate, applies the Shift capitalisation
+rule, emits it through the input backend and shows the ranked candidates in the
+suggestion bar. Selecting an alternative rewrites the committed word using
+backspaces.
+
+If the swipe is released outside the keyboard grid bounds, the gesture is
+discarded completely: no decode is attempted, no fallback key is emitted and
+the current suggestion list is cleared. This lets the user cancel an accidental
+swipe by dragging off the keyboard.
+
+While gesture suggestions are shown, an **Undo swipe** button appears next to
+the suggestion list. Clicking it removes the entire committed gesture,
+including an automatically inserted leading space, clears the suggestion list
+and restores the previous auto-spacing state.
+
+Editing a committed gesture with Backspace does not discard the gesture
+context immediately. Backspace shrinks the tracked committed prefix while
+keeping the gesture alternatives and undo action available; if a non-empty
+prefix remains, the next gesture continues to receive automatic spacing.
+
+If no candidate is produced for a swipe released inside the keyboard, the
+controller emits the initial key as a fallback.
+
+## The Built-In Algorithm: Contour Match
+
+Contour Match is an independent copy of the Shape Match pipeline that adds the
+improvements from the gesture findings without changing the original algorithm.
+
+- **Intermediate keys are allowed.** A candidate's distinct-letter route is
+  compared as a subsequence of the observed crossed-key route using a longest
+  common subsequence calculation. Extra keys visited between intended letters
+  are not penalised; the score is the ratio of candidate route characters that
+  do not appear in order.
+- **Corner-weighted position score.** Local turning angles on the resampled
+  user path raise sample weights at sharp direction changes. The first and last
+  samples always receive the highest weight. The position score is the
+  weighted average point distance to the candidate template path.
+- **Normalised shape score.** Both the user path and candidate template are
+  translated to their centroid and scaled to unit mean radius before their
+  average point distance is measured. This tolerates slightly shifted or
+  differently sized arcs.
+- **Path-length prefilter.** Before scoring a candidate, the ratio between the
+  user trace length and the ideal route length through key centres must lie
+  between `GESTURE_PATH_LENGTH_MIN_RATIO` and
+  `GESTURE_PATH_LENGTH_MAX_RATIO`.
+- **Four-channel score.** The final score is the weighted sum of the
+  corner-weighted location score, normalised shape score, endpoint score and
+  subsequence miss ratio.
+- **Shorter gestures.** Contour Match accepts two-key routes and a lower
+  minimum travel distance than Shape Match.
+
+Contour Match does not change the controller or the request data model. It
+ignores trace timestamps just like Shape Match and keeps its own layout and
+lexicon caches, released by `reset()` and `close()`.
+
+## Repeated Letters
+
+Swipe typing does not require the finger to trace each repeated letter
+distinctly. Like the previous implementation, Shape Match collapses consecutive
+repeated letters when building word routes, so `letter` is compared using the
+route `l-e-t-e-r`.
+
+## Gesture Visual Feedback
+
+While a swipe is in progress, `GestureTypingController` draws the traced path
+over the keyboard grid in a transparent `Gtk.DrawingArea` overlay. This is
+controlled by **Settings → Prediction → Visual Feedback** and stored as
+`gesture_visual_feedback_enabled` in `settings.json` (enabled by default and
+disabled on the lock-screen overlay).
+
+Display simplification is separate from the trace given to algorithms. The
+feedback path is redrawn at most every `GESTURE_FEEDBACK_FRAME_DELAY_MS`,
+simplified for display with `GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR`, and
+cleared after `GESTURE_FEEDBACK_CLEAR_DELAY_MS`.
+
+## Automatic Spacing And Capitalisation
+
+`GestureTypingController.auto_space_pending` inserts a space before the next
+successful gesture after a previous gesture commit. Any normal key emission
+clears it via `note_non_gesture_key()`. Replacing a committed alternative does
+not change it.
+
+If Shift is active when committing, `apply_word_case()` capitalises the first
+letter. Full uppercase gesture entry is not supported.
+
+## Memory And CPU Characteristics
+
+- Pointer motion does `O(1)` work per event: append a sample and schedule visual
+  feedback.
+- Layout snapshots are built only after geometry invalidation, once per next
+  need.
+- Decoding runs once per completed swipe with only the active algorithm; no
+  feature extraction is performed for unused algorithms.
+- Shape Match resamples to a fixed point count, so decoding cost does not grow
+  directly with raw motion-event count.
+- Reset and close clear indexes, route caches and layout caches. Dictionary
+  caching remains owned by the shared dictionary service.
 
 ## Tuning Knobs
 
-The main gesture decoding constants live at the top of [viboard/gesture.py](./viboard/gesture.py):
+Controller and overlay constants live at the top of
+[viboard/gesture.py](./viboard/gesture.py):
+
+- `GESTURE_FEEDBACK_CLEAR_DELAY_MS`
+- `GESTURE_FEEDBACK_FRAME_DELAY_MS`
+- `GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR`
+
+Shape Match constants live at the top of
+[viboard/gesture_algorithms/shape_match.py](./viboard/gesture_algorithms/shape_match.py):
 
 - `GESTURE_NEAREST_KEY_COUNT`
 - `GESTURE_SAMPLE_POINTS`
 - `GESTURE_MIN_PATH_KEYS`
 - `GESTURE_MIN_PATH_DISTANCE_FACTOR`
 - `GESTURE_POINT_SAMPLE_STEP_FACTOR`
-- `GESTURE_FEEDBACK_CLEAR_DELAY_MS`
-- `GESTURE_FEEDBACK_FRAME_DELAY_MS`
-- `GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR`
 
-What they do:
+Contour Match constants live at the top of
+[viboard/gesture_algorithms/contour_match.py](./viboard/gesture_algorithms/contour_match.py):
 
-- `GESTURE_NEAREST_KEY_COUNT`: how many possible start/end keys are considered
-- `GESTURE_SAMPLE_POINTS`: how many evenly spaced points are used for comparison
-- `GESTURE_MIN_PATH_KEYS`: minimum distinct crossed keys before a drag counts as a gesture
-- `GESTURE_MIN_PATH_DISTANCE_FACTOR`: minimum travel distance relative to key size
-- `GESTURE_POINT_SAMPLE_STEP_FACTOR`: how aggressively tiny pointer movements are collapsed (used both while recording the gesture and when normalizing the path)
-- `GESTURE_FEEDBACK_CLEAR_DELAY_MS`: how long the drawn gesture path stays visible after a gesture ends
-- `GESTURE_FEEDBACK_FRAME_DELAY_MS`: minimum delay between visual feedback redraws
-- `GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR`: how aggressively the displayed feedback path is simplified
+- `GESTURE_NEAREST_KEY_COUNT`
+- `GESTURE_SAMPLE_POINTS`
+- `GESTURE_MIN_PATH_KEYS`
+- `GESTURE_MIN_PATH_DISTANCE_FACTOR`
+- `GESTURE_POINT_SAMPLE_STEP_FACTOR`
+- `GESTURE_PATH_LENGTH_MIN_RATIO`
+- `GESTURE_PATH_LENGTH_MAX_RATIO`
+- `GESTURE_LOCATION_WEIGHT`
+- `GESTURE_SHAPE_WEIGHT`
+- `GESTURE_ENDPOINT_WEIGHT`
+- `GESTURE_SUBSEQUENCE_WEIGHT`
+- `GESTURE_ENDPOINT_SAMPLE_WEIGHT`
+- `GESTURE_CORNER_SAMPLE_WEIGHT`
 
-The threshold that decides when a press turns into a gesture is controlled separately by `GESTURE_START_MIN_DISTANCE` and `GESTURE_START_DISTANCE_FACTOR` on `VirtualKeyboard` in [viboard/window.py](./viboard/window.py), and applied by `get_gesture_start_distance()` in [viboard/keyboard_input.py](./viboard/keyboard_input.py).
+The controller-level gesture start threshold comes from
+`GESTURE_START_MIN_DISTANCE` and `GESTURE_START_DISTANCE_FACTOR` in
+[viboard/window.py](./viboard/window.py).
 
-These are all practical tuning levers if gesture typing feels too eager, too strict, too noisy, or too insensitive.
+## Adding A New Algorithm
 
-## Why This Is A Good First Version
+1. Create one module under `viboard/gesture_algorithms/` containing one class
+   implementing `decode`, `reset` and `close`.
+2. Add a `GestureAlgorithmSpec` entry to the metadata tuple in
+   `viboard/gesture_algorithms/__init__.py`.
+3. Derive everything algorithm-specific from `GestureRequest`: raw trace,
+   layout geometry and lexicon. Do not call dictionary loading methods.
+4. Keep expensive derived data in instance caches keyed by layout/lexicon
+   identity, and release it in `reset()`/`close()`.
+5. Test with synthetic layouts and word lists in addition to the default
+   keyboard.
 
-Even though this is simpler than a production mobile IME decoder, it has several strong properties:
+No controller changes are needed to add the implementation.
 
-- It is fully local.
-- It is understandable.
-- It reuses the existing dictionary infrastructure.
-- It scales with keyboard size.
-- It keeps normal tapping behavior intact.
-- It exposes clear tuning points for future improvement.
+## Current Limitations
 
-That makes it a good foundation for iterative improvement.
-
-## Possible Future Improvements
-
-Some natural next steps would be:
-
-- rank candidates using dictionary frequency or word usage frequency
-- add user-learned custom words
-- improve repeated-letter handling with language-aware rescoring
-- add better capitalization behavior
-- support multi-word swiping via the space bar
-- incorporate directional and curvature features into scoring
-- cache more candidate templates for speed
-- extend the visual feedback into a debug overlay that also shows candidate template paths
-
-## Summary
-
-Viboard’s gesture typing algorithm is a shape-matching decoder:
-
-1. capture a swipe
-2. normalize the path
-3. infer the crossed-key route
-4. build idealized paths for dictionary words
-5. score each candidate by geometric and structural similarity
-6. commit the best match
-
-That makes the feature simple, transparent, and practical, while leaving plenty of room for smarter ranking in future versions.
+- Both built-in algorithms still use geometric template matching without word
+  frequency, context or personalisation.
+- Timestamps are captured but neither Shape Match nor Contour Match uses
+  velocity yet.
+- Only alphabetic keys (including accented letters from the active layout)
+  plus apostrophe and hyphen can start a gesture.
+- One gesture produces one word; cross-word swiping is not supported.
+- Dictionary coverage depends on installed Hunspell dictionaries.

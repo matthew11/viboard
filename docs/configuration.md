@@ -4,10 +4,11 @@ This page is part of the Viboard documentation. See the [README](../README.md) f
 
 ## Settings
 
-The Settings dialog is organized into six tabs:
+The Settings dialog is organized into seven tabs:
 
-- **General** – text prediction, touch typing, visual feedback, tray icon, start minimized and automatic visibility
+- **General** – tray icon, start minimized and automatic visibility
 - **Typing** – key repeat, hold priority, repeat interval, character alternatives, modifier gestures and their long-press delay
+- **Prediction** – text prediction, touch typing, visual feedback, gesture algorithm and per-language dictionary settings (source, custom `.dic`/`.aff` file, inflected-form generation mode with an always-visible manual Generate/Cancel control, live subprocess progress/ETA, configurable pre-generation limit, an **Advanced limits…** dialog for per-language affix-expansion, swipe-morphology and suggestion-morphology budgets with descriptions and implications, and selectable prefix/suffix/chain/cross-product categories). **Text Prediction** is the master switch: disabling it also disables **Touch Typing** and stops dictionary loading for the keyboard.
 - **Layout** – language, detected language, orientation layouts, Lock Layout and row visibility
 - **Appearance** – per-profile theme, opacity, Alt Gr values, shifted values and keyboard font, with six window-mode/orientation pages; custom themes and the theme selector list are managed from **Manage themes…**
 - **Header** – per-profile minimum height and the header item editor for each window-mode/orientation combination
@@ -209,6 +210,8 @@ The available styles are `onboard` (fixed palette, no parameters) and `enhanced`
 The system presets include four ready-made glass themes: **Glass Dark**, **Glass Slate** and **Glass Lavender**. They enable `backdrop_blur` and use reduced background/key/header opacities; the profile global opacity still has to be `1.00` for the blur to be active.
 
 **Component opacities** are theme parameters of the `enhanced` style. `background_opacity` controls the keyboard window background, `key_opacity` controls key and modifier surfaces, and `header_opacity` controls the header bar background and header button hover/pressed surfaces. Text labels and icons stay opaque in all three cases. The profile's global **Opacity** remains the master multiplier for every group; component opacities default to `1.0`. Use global opacity `1.00` together with a lower `background_opacity` (and optionally lower key/header opacity) for a glass-style blurred keyboard.
+
+Gesture typing visual feedback is also theme-aware: the `onboard` style keeps the default cyan swipe trail, while the `enhanced` style derives its trail colour from the theme accent, adjusts it for contrast against the key surfaces and draws a subtle contrasting halo so it stays visible over light, dark and glass backgrounds. Theme-editor previews update this colour live as well.
 
 **Settings → Appearance** has six pages, including **Lock screen ↕** and **Lock screen ↔** (the compact tab labels use ▯ for portrait and ▭ for landscape with full-name tooltips; dropdowns and confirmation dialogs keep the full names). The page matching the active window/profile opens first. Each page contains the theme combo, a **Manage themes…** button, opacity slider, Show Alt Gr values checkbox, Shifted values combo and Keyboard font control for that profile. The theme combo and header theme menu list the entries in the user's selector order; the active theme remains visible even if it is removed from the selector. Changes to the active profile apply immediately to the live keyboard; changes to another profile are saved and take effect when that window mode/orientation becomes active. The lock-screen overlay has its own configurable appearance, including a configurable opacity. Text prediction and swipe typing remain disabled there.
 

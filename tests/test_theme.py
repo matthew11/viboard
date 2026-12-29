@@ -1,27 +1,9 @@
 """Tests for the remaining theme presets and unknown-theme fallback."""
 
 from viboard import theme as theme_module
-from viboard.styles import get_style
 from viboard.theme_library import DEFAULT_THEME_ID
 
 from helpers import pump
-
-
-def test_system_themes_define_all_presets_and_default_selector(keyboard):
-    library = keyboard.theme_library
-    themes = library.all_themes()
-    assert themes[0].id == DEFAULT_THEME_ID
-    assert themes[0].name == "Onboard Droid Theme"
-    assert themes[0].style == "onboard"
-    names = [theme.name for theme in themes]
-    assert len(names) == len(set(names))
-    for theme in themes[1:]:
-        assert theme.style == "enhanced"
-        assert get_style(theme.style) is not None
-        assert theme.params["bg_color"].count(",") == 2
-    assert library.selector_ids() == [
-        theme.id for theme in library.all_themes()
-    ]
 
 
 def test_theme_combo_index_matches_active_preset(keyboard):

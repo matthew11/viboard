@@ -512,10 +512,20 @@ class PanelModeController(ControllerBase):
         if self.panel_backend is not None:
             self.panel_backend.set_height(self.host, target_height)
         self.host.queue_resize()
+        # A docked height change can race the size-allocate signal on layer
+        # shell surfaces; refresh the compositor blur region again after the
+        # new allocation has settled.
+        GLib.idle_add(self._refresh_backdrop_after_layout)
         self._sync_settings_dock_height()
         if persist:
             self.host.settings_io.save_settings()
         return True
+
+    def _refresh_backdrop_after_layout(self):
+        backdrop = getattr(self.host, "backdrop_ui", None)
+        if backdrop is not None:
+            backdrop.refresh()
+        return False
 
     def release_dock(self):
         """Detach the panel before rebuilding or leaving docked mode."""

@@ -2,6 +2,8 @@
 
 import configparser
 
+import pytest
+
 from viboard import desktop, desktop_kde
 
 
@@ -292,48 +294,47 @@ def make_gnome_detector(**values):
     return backend
 
 
-def test_gnome_layout_falls_back_to_sources_when_mru_is_empty():
-    backend = make_gnome_detector(
-        **{
-            "mru-sources": [],
-            "sources": [("xkb", "hu")],
-            "current": 0,
-        }
-    )
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        pytest.param(
+            {
+                "mru-sources": [],
+                "sources": [("xkb", "hu")],
+                "current": 0,
+            },
+            ("hu", ""),
+            id="falls-back-to-sources-when-mru-empty",
+        ),
+        pytest.param(
+            {
+                "mru-sources": [("xkb", "us")],
+                "sources": [("xkb", "hu"), ("xkb", "us")],
+                "current": 1,
+            },
+            ("us", ""),
+            id="prefers-mru-source",
+        ),
+        pytest.param(
+            {
+                "mru-sources": [("ibus", "mozc")],
+                "sources": [("xkb", "hu"), ("xkb", "us+intl")],
+                "current": 1,
+            },
+            ("us", "intl"),
+            id="uses-current-index-when-mru-unusable",
+        ),
+        pytest.param(
+            {"mru-sources": [], "sources": [], "current": 0},
+            None,
+            id="returns-none-without-xkb-sources",
+        ),
+    ],
+)
+def test_gnome_layout_detection(settings, expected):
+    backend = make_gnome_detector(**settings)
 
-    assert backend.detect_layout() == ("hu", "")
-
-
-def test_gnome_layout_prefers_the_mru_source():
-    backend = make_gnome_detector(
-        **{
-            "mru-sources": [("xkb", "us")],
-            "sources": [("xkb", "hu"), ("xkb", "us")],
-            "current": 1,
-        }
-    )
-
-    assert backend.detect_layout() == ("us", "")
-
-
-def test_gnome_layout_uses_current_index_when_mru_is_unusable():
-    backend = make_gnome_detector(
-        **{
-            "mru-sources": [("ibus", "mozc")],
-            "sources": [("xkb", "hu"), ("xkb", "us+intl")],
-            "current": 1,
-        }
-    )
-
-    assert backend.detect_layout() == ("us", "intl")
-
-
-def test_gnome_layout_returns_none_without_xkb_sources():
-    backend = make_gnome_detector(
-        **{"mru-sources": [], "sources": [], "current": 0}
-    )
-
-    assert backend.detect_layout() is None
+    assert backend.detect_layout() == expected
 
 
 def test_gnome_backend_listens_to_all_input_source_changes(monkeypatch):

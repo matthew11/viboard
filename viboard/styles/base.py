@@ -5,6 +5,24 @@ from typing import Callable
 
 
 @dataclass(frozen=True)
+class FeedbackStyle:
+    """Theme-derived colours for Cairo-drawn gesture feedback."""
+
+    stroke_rgb: tuple = (117, 235, 255)
+    stroke_alpha: float = 0.72
+    halo_rgb: tuple | None = None
+    halo_alpha: float = 0.32
+    halo_width_scale: float = 1.8
+
+
+DEFAULT_FEEDBACK_STYLE = FeedbackStyle()
+
+
+def default_feedback_style(_params):
+    return DEFAULT_FEEDBACK_STYLE
+
+
+@dataclass(frozen=True)
 class ParamSpec:
     """Description of one editable style parameter."""
 
@@ -35,6 +53,9 @@ class StyleSpec:
     )
     resolve_effects: Callable[[dict], dict] = field(
         default=lambda params: {}
+    )
+    resolve_feedback: Callable[[dict], FeedbackStyle] = field(
+        default=default_feedback_style
     )
 
     @property

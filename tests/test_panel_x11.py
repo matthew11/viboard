@@ -2,9 +2,12 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from viboard import panel_x11
 from viboard.display_server import X11DisplayServerBackend
 from viboard.gtk import Gdk
+from viboard.panel_layer_shell import LayerShellResizeGuide
 
 
 class FakeGeometry:
@@ -331,7 +334,12 @@ def test_x11_output_provider_resolves_policies_and_tracks_active_monitor(monkeyp
     assert connection.refreshed == 1
 
 
-def test_x11_resize_guide_is_input_passthrough():
+@pytest.mark.parametrize(
+    "guide_class",
+    [panel_x11.X11ResizeGuide, LayerShellResizeGuide],
+    ids=["x11", "layer-shell"],
+)
+def test_resize_guide_is_input_passthrough(guide_class):
     class FakeGdkWindow:
         def __init__(self):
             self.pass_through = False
@@ -351,7 +359,7 @@ def test_x11_resize_guide_is_input_passthrough():
             return self.gdk_window
 
     widget = FakeWidget()
-    panel_x11.X11ResizeGuide.on_realize(None, widget)
+    guide_class.on_realize(None, widget)
     assert widget.gdk_window.pass_through is True
     assert widget.gdk_window.input_region is not None
 

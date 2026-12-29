@@ -1,5 +1,7 @@
 """Tests for X11 composited-window transparency setup."""
 
+import pytest
+
 from viboard.window import VirtualKeyboard
 
 
@@ -49,28 +51,16 @@ def test_composited_x11_window_uses_rgba_visual():
     assert window.app_paintable is None
 
 
-def test_non_composited_x11_window_keeps_default_visual():
-    window = FakeWindow("X11Display", composited=False, visual=object())
-
-    VirtualKeyboard.setup_composited_transparency(window)
-
-    assert window.visual is None
-    assert window.app_paintable is None
-    assert window.composited_x11_transparency is False
-
-
-def test_x11_window_without_rgba_visual_keeps_defaults():
-    window = FakeWindow("X11Display", composited=True, visual=None)
-
-    VirtualKeyboard.setup_composited_transparency(window)
-
-    assert window.visual is None
-    assert window.app_paintable is None
-    assert window.composited_x11_transparency is False
-
-
-def test_wayland_window_does_not_override_visual():
-    window = FakeWindow("WaylandDisplay", composited=True, visual=object())
+@pytest.mark.parametrize(
+    "display_name,composited,visual",
+    [
+        pytest.param("X11Display", False, object(), id="non-composited-x11"),
+        pytest.param("X11Display", True, None, id="x11-no-rgba-visual"),
+        pytest.param("WaylandDisplay", True, object(), id="wayland"),
+    ],
+)
+def test_window_keeps_default_visual(display_name, composited, visual):
+    window = FakeWindow(display_name, composited=composited, visual=visual)
 
     VirtualKeyboard.setup_composited_transparency(window)
 

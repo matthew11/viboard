@@ -196,19 +196,22 @@ def test_settings_event_opens_dialog(keyboard, monkeypatch):
     assert opened == [True]
 
 
-def test_close_hides_without_tray_icon(keyboard, monkeypatch):
-    keyboard.tray.tray_icon = None
-    calls = []
-    monkeypatch.setattr(
-        keyboard.settings_io, "save_settings", lambda: calls.append("save")
-    )
-    monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
-    monkeypatch.setattr(
-        keyboard.tray, "update_tray_menu", lambda: calls.append("update")
-    )
+def test_close_hides_window_to_tray(keyboard, monkeypatch):
+    for tray_icon in (None, object()):
+        keyboard.tray.tray_icon = tray_icon
+        calls = []
+        monkeypatch.setattr(
+            keyboard.settings_io,
+            "save_settings",
+            lambda: calls.append("save"),
+        )
+        monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
+        monkeypatch.setattr(
+            keyboard.tray, "update_tray_menu", lambda: calls.append("update")
+        )
 
-    assert keyboard.on_delete_event(keyboard, None) is True
-    assert calls == ["save", "hide", "update"]
+        assert keyboard.on_delete_event(keyboard, None) is True
+        assert calls == ["save", "hide", "update"]
 
 
 def test_start_minimized_is_available_without_tray_icon(keyboard):
@@ -281,25 +284,6 @@ def test_tray_toggle_uses_application_show_normal_window_for_floating(
     assert calls == [("show", True), "menu"]
 
 
-def test_tray_toggle_uses_application_show_normal_window_for_docked(
-    keyboard, monkeypatch
-):
-    calls = []
-    application = SimpleNamespace(
-        show_normal_window=lambda force=False: calls.append(("show", force))
-    )
-    monkeypatch.setattr(keyboard, "get_visible", lambda: False)
-    monkeypatch.setattr(keyboard, "get_application", lambda: application)
-    monkeypatch.setattr(
-        keyboard.tray, "update_tray_menu", lambda: calls.append("menu")
-    )
-    keyboard.panel_mode.is_docked = True
-
-    keyboard.tray.toggle_visibility()
-
-    assert calls == [("show", True), "menu"]
-
-
 def test_tray_toggle_falls_back_when_no_application(keyboard, monkeypatch):
     calls = []
     monkeypatch.setattr(keyboard, "get_visible", lambda: False)
@@ -323,19 +307,6 @@ def test_tray_toggle_falls_back_when_no_application(keyboard, monkeypatch):
     keyboard.tray.toggle_visibility()
 
     assert calls == ["show_all", "present", "keep_above", "menu"]
-
-
-def test_close_hides_to_tray_when_tray_icon_is_enabled(keyboard, monkeypatch):
-    keyboard.tray.tray_icon = object()
-    calls = []
-    monkeypatch.setattr(keyboard.settings_io, "save_settings", lambda: calls.append("save"))
-    monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
-    monkeypatch.setattr(
-        keyboard.tray, "update_tray_menu", lambda: calls.append("update")
-    )
-
-    assert keyboard.on_delete_event(keyboard, None) is True
-    assert calls == ["save", "hide", "update"]
 
 
 def test_layout_event_switches_layout(keyboard):

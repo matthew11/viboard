@@ -21,6 +21,17 @@ def test_system_themes_and_default_selector_are_shipped():
     library = ThemeLibrary(user_path=None)
     assert library.user_status == "missing"
     assert library.warnings == []
+    themes = library.all_themes()
+    assert themes[0].id == DEFAULT_THEME_ID
+    assert themes[0].name == "Onboard Droid Theme"
+    assert themes[0].style == "onboard"
+    names = [theme.name for theme in themes]
+    assert len(names) == len(set(names))
+    for theme in themes[1:]:
+        assert theme.style == "enhanced"
+        assert get_style(theme.style) is not None
+        assert theme.params["bg_color"].count(",") == 2
+    assert library.selector_ids() == [theme.id for theme in themes]
     assert library.get("onboard").name == "Onboard Droid Theme"
     assert library.get("pink").params["bg_color"] == "255,105,183"
     assert library.selector_ids()[:3] == ["onboard", "black", "red"]

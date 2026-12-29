@@ -113,7 +113,7 @@ A contact sheet of all four styles is available as [`screenshots/viboard-generat
 | General | Typing |
 |:---:|:---:|
 | <img src="screenshots/viboard-settings-general.png" width="420"> | <img src="screenshots/viboard-settings-typing.png" width="420"> |
-| Prediction, touch typing, tray icon and automatic visibility | Key repeat, hold priority, alternatives and modifier gestures |
+| Tray icon, start minimized and automatic visibility | Key repeat, hold priority, alternatives and modifier gestures |
 
 | Layout | Header |
 |:---:|:---:|
@@ -138,7 +138,7 @@ This table summarizes the current support status. Detailed behavior for each are
 | **GNOME X11** | Partial | Core keyboard, automatic layout detection, XKB configuration and EWMH docked panel work. The GNOME Shell extension can provide focus/window integration when enabled, but GNOME X11 keeps the EWMH docking fallback and has no lock-screen overlay. |
 | **Other Linux desktops** | Best-effort | The keyboard, optional tray icon, automatic XKB layout detection and EWMH docked panel work on generic X11 sessions. Generic desktops are not planned integration targets; desktop-specific focus-driven show/hide and window rules are not implemented. |
 | **Flatpak / Snap sandbox** | Groundwork | Viboard detects Flatpak/Snap sandboxes and disables automatic desktop support installation; export the KWin rule or GNOME extension bundle from **Settings → System → Desktop support** and install it manually. The Flatpak manifest exists but has not yet been built in a real sandbox; `/dev/uinput` access requires `--device=all`. |
-| **Gesture typing** | Experimental | Shape-matching decoder using the Hunspell dictionary; limitations are documented in [GESTURE_TYPING.md](GESTURE_TYPING.md). |
+| **Gesture typing** | Experimental | Pluggable gesture decoding with the built-in **Shape Match** and **Contour Match** algorithms plus language-independent Hunspell affix derivation; architecture, limitations and the algorithm contract are documented in [GESTURE_TYPING.md](GESTURE_TYPING.md). |
 | **Word suggestions** | Optional | Requires an installed Hunspell dictionary for the selected language. |
 | **Automatic XKB import** | Optional | Requires system XKB data and `python-uinput`; characters that need an input method are not generated. |
 
@@ -265,7 +265,7 @@ Optional for word suggestions:
 sudo pacman -S hunspell-en_us     # or the dictionary of your language, e.g. hunspell-hu
 ```
 
-Word suggestions use the Hunspell dictionary of the selected keyboard language. The dictionary is chosen from the language metadata codes (for example `hu_HU`), so install the dictionary package for every language you type with. Viboard keeps the current and the previous language's word list in memory, so switching back and forth between two languages is instant. The dictionary is loaded after the keyboard window is on screen, with a spinner in the suggestion strip while it loads.
+Word suggestions use the Hunspell dictionary of the selected keyboard language. By default the dictionary is chosen from the language metadata codes (for example `hu_HU`), so install the dictionary package for every language you type with; **Settings → Prediction** also allows selecting a custom `.dic`/`.aff` file per language and choosing whether affixed forms are never generated, generated on demand, or pre-generated. Pre-generation is always started manually with the Prediction tab's Generate/Cancel button; a warning strip on the keyboard points there when pre-generated mode has no valid cache, and failed generation falls back to on-demand forms with the reason shown. Viboard keeps the current and the previous language's word list in memory, so switching back and forth between two languages is instant. The dictionary is loaded after the keyboard window is on screen, with a spinner in the suggestion strip while it loads.
 
 If a language has no installed dictionary, Viboard hides the suggestion strip and shows a warning banner with an install hint; swipe typing cannot decode words for that language either. The warning can be dismissed for the current run. After installing the package, reselect the language (which retries the load) or restart Viboard.
 
@@ -373,7 +373,7 @@ Keyboard and tray controls:
 
 ## Settings
 
-The Settings dialog is organized into six tabs: **General**, **Typing**, **Layout**, **Appearance**, **Header** and **System**. It covers text prediction, touch typing, automatic visibility, key repeat, modifier gestures, language and orientation layouts, per-profile appearance and header editing (floating/docked/lock screen × portrait/landscape) with automatic live profile preview, window placement and desktop integration (including KDE window rules and lock-screen controls where available).
+The Settings dialog is organized into seven tabs: **General**, **Typing**, **Prediction**, **Layout**, **Appearance**, **Header** and **System**. It covers text prediction, touch typing, per-language dictionary sources and inflected-form generation, automatic visibility, key repeat, modifier gestures, language and orientation layouts, per-profile appearance and header editing (floating/docked/lock screen × portrait/landscape) with automatic live profile preview, window placement and desktop integration (including KDE window rules and lock-screen controls where available). Text Prediction is the master switch for dictionary-backed input: turning it off also turns off Touch Typing and releases the dictionary requirement.
 
 See [docs/configuration.md](docs/configuration.md) for the complete reference: settings tabs, application lifecycle, `settings.json`, docked panel mode, appearance, header layout, key repeat, modifier keys and automatic layout detection.
 

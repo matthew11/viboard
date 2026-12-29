@@ -12,27 +12,7 @@ from viboard.header_layout import (
 from viboard.layouts import KeyAlternative
 from viboard.settings_dialog import header_key_completion_match
 
-from helpers import pump
-
-
-class FakeEvent:
-    def __init__(self, button=1, x=5, y=5):
-        self.button = button
-        self.x = x
-        self.y = y
-        self.type = None
-
-
-def patch_timers(monkeypatch):
-    scheduled = []
-
-    def fake_timeout_add(ms, callback, *args):
-        scheduled.append((ms, callback, args))
-        return len(scheduled)
-
-    monkeypatch.setattr(window_module.GLib, "timeout_add", fake_timeout_add)
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
-    return scheduled
+from helpers import FakeEvent, patch_timers, pump
 
 
 def add_header_key(
@@ -184,7 +164,7 @@ def test_header_key_label_falls_back_to_layout_and_refreshes(keyboard):
 def test_header_key_long_press_shows_configured_alternatives(
     keyboard, monkeypatch
 ):
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     add_header_key(
         keyboard,
         options={
@@ -220,7 +200,7 @@ def test_header_key_long_press_shows_configured_alternatives(
 def test_header_key_release_without_alternative_emits_primary(
     keyboard, monkeypatch
 ):
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     add_header_key(
         keyboard,
         options={
@@ -385,34 +365,29 @@ def test_non_modifier_header_key_is_not_a_toggle(keyboard):
     assert not any(style.has_class(name) for name in state_classes)
 
 
-def test_lockscreen_modifier_header_key_toggles_without_tooltip(
-    make_keyboard,
-):
-    keyboard = make_keyboard(role="lockscreen")
-    header_ui = keyboard.header_ui
-    button = header_ui.create_header_key_button(
-        {"id": "key", "options": {"key": "Ctrl_L"}}
-    )
-    header_ui.header.pack_start(button)
-    button.show_all()
-    pump()
-    assert button.get_tooltip_text() is None
-
-    keyboard.input.set_modifier_state(
-        "Ctrl_L", window_module.MODIFIER_LOCKED
-    )
-    assert button.get_style_context().has_class("modifier-locked")
-    assert button.get_tooltip_text() is None
-
-
-def test_header_key_works_in_lockscreen_without_tooltips(
+def test_lockscreen_header_keys_work_without_tooltips(
     make_keyboard, monkeypatch
 ):
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     keyboard = make_keyboard(role="lockscreen")
     header_ui = keyboard.header_ui
     assert header_ui.header is not None
     assert header_ui.header.get_parent() is keyboard.get_child()
+
+    modifier_button = header_ui.create_header_key_button(
+        {"id": "key", "options": {"key": "Ctrl_L"}}
+    )
+    header_ui.header.pack_start(modifier_button)
+    modifier_button.show_all()
+    pump()
+    assert modifier_button.get_tooltip_text() is None
+
+    keyboard.input.set_modifier_state(
+        "Ctrl_L", window_module.MODIFIER_LOCKED
+    )
+    assert modifier_button.get_style_context().has_class("modifier-locked")
+    assert modifier_button.get_tooltip_text() is None
+    keyboard.input.set_modifier_state("Ctrl_L", window_module.MODIFIER_OFF)
 
     button = header_ui.create_header_key_button(
         {
@@ -427,7 +402,11 @@ def test_header_key_works_in_lockscreen_without_tooltips(
     button.show_all()
     pump()
 
-    entry = header_ui.header_key_buttons[0]
+    entry = next(
+        entry
+        for entry in header_ui.header_key_buttons
+        if entry["key"] == "Tab"
+    )
     assert button.get_tooltip_text() is None
     keyboard.input.backend.events.clear()
 
@@ -580,27 +559,8 @@ def test_header_key_completion_filters_and_inserts_value(keyboard):
     assert options["key"] == "PageUp"
     assert header_ui.header_key_buttons[-1]["label"].get_text() == "PgUp"
 
-    settings_ui.settings_dialog.destroy()
-    pump()
-
-
-def test_header_key_completion_refreshes_for_layout_changes(keyboard):
-    settings_ui = keyboard.settings_ui
-    add_header_key(keyboard)
-    settings_ui.open_settings_dialog()
-    pump()
-    items = keyboard.header_ui.get_header_items("floating_portrait", "left")
-    index = [entry["id"] for entry in items].index("key")
-    settings_ui.show_header_options("floating_portrait", "left", index)
-    pump()
-
-    key_entry = settings_ui.settings_header_option_controls[
-        ("floating_portrait", "key")
-    ]
-    completion = key_entry.get_completion()
-    model = completion.get_model()
+    # The completion model refreshes when the layout changes.
     assert find_completion_row(model, "Ő") is None
-
     keyboard.layouts.set_keyboard_layout("qq-compact")
     pump()
     settings_ui.on_header_key_entry_focus_in(key_entry, None)

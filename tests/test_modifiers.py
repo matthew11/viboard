@@ -4,27 +4,12 @@ from viboard import window as window_module
 from viboard.gtk import Gdk, Gtk
 from viboard.modifier_options import ModifierOptionsPanel
 
-from helpers import pump
-
-
-class FakeEvent:
-    def __init__(self, button=1, x=5, y=5, event_type=None):
-        self.button = button
-        self.x = x
-        self.y = y
-        self.type = event_type
-
-
-class RecordingBackend:
-    def __init__(self):
-        self.events = []
-        self.key_map = {}
-
-    def set_key_map(self, key_map):
-        self.key_map = key_map
-
-    def emit_key(self, key_event, modifiers):
-        self.events.append((key_event, dict(modifiers)))
+from helpers import (
+    FakeEvent,
+    RecordingBackend,
+    patch_timers,
+    pump,
+)
 
 
 class FakeGestureController:
@@ -33,13 +18,16 @@ class FakeGestureController:
     def can_start_gesture(self, key_event):
         return True
 
-    def begin_gesture_at(self, widget, key_event, start_point):
+    def get_reference_key_pitch(self):
+        return self.gesture_key_pitch
+
+    def begin_gesture_with_samples(self, widget, key_event, samples):
         pass
 
-    def handle_key_motion(self, widget, event):
+    def handle_key_motion(self, widget, event, elapsed_ms=None):
         return True
 
-    def handle_key_release(self, widget, event, key_event):
+    def handle_key_release(self, widget, event, key_event, elapsed_ms=None):
         return True
 
     def note_non_gesture_key(self):
@@ -56,18 +44,6 @@ class FakeGestureController:
 
     def queue_overlay_draw(self):
         pass
-
-
-def patch_timers(monkeypatch):
-    scheduled = []
-
-    def fake_timeout_add(ms, callback, *args):
-        scheduled.append((ms, callback, args))
-        return len(scheduled)
-
-    monkeypatch.setattr(window_module.GLib, "timeout_add", fake_timeout_add)
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
-    return scheduled
 
 
 def press_modifier(keyboard, key_event="Shift_L", event=None):
@@ -234,7 +210,7 @@ def test_single_click_can_open_the_panel(keyboard):
 
 
 def test_modifier_long_press_uses_the_configured_delay(keyboard, monkeypatch):
-    scheduled = patch_timers(monkeypatch)
+    scheduled = patch_timers(monkeypatch, window_module)
     keyboard.input.set_modifier_long_press_delay(750)
 
     widget = press_modifier(keyboard)
@@ -245,7 +221,7 @@ def test_modifier_long_press_uses_the_configured_delay(keyboard, monkeypatch):
 
 
 def test_long_press_defaults_to_lock_and_toggles_off(keyboard, monkeypatch):
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     reset_modifier(keyboard)
 
     widget = long_press(keyboard)
@@ -262,7 +238,7 @@ def test_long_press_defaults_to_lock_and_toggles_off(keyboard, monkeypatch):
 
 def test_long_press_can_open_the_panel_before_release(keyboard, monkeypatch):
     keyboard.input.set_modifier_action("long", window_module.MODIFIER_ACTION_PANEL)
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     pump()
 
     widget = long_press(keyboard)
@@ -538,7 +514,7 @@ def test_repeat_keeps_a_oneshot_modifier_until_release(
 ):
     backend = RecordingBackend()
     keyboard.input.backend = backend
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     keyboard.input.update_modifier("Shift_L", True)
 
     widget = keyboard.grid_ui.key_buttons["A"]
@@ -559,7 +535,7 @@ def test_repeat_keeps_a_oneshot_modifier_until_release(
 def test_repeat_keeps_a_locked_modifier_after_release(keyboard, monkeypatch):
     backend = RecordingBackend()
     keyboard.input.backend = backend
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_LOCKED)
 
     widget = keyboard.grid_ui.key_buttons["A"]
@@ -577,7 +553,7 @@ def test_quick_tap_consumes_a_oneshot_modifier_on_release(
 ):
     backend = RecordingBackend()
     keyboard.input.backend = backend
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     keyboard.input.update_modifier("Shift_L", True)
 
     widget = keyboard.grid_ui.key_buttons["A"]
@@ -593,8 +569,9 @@ def test_deferred_repeat_emission_keeps_a_oneshot_modifier(
 ):
     backend = RecordingBackend()
     keyboard.input.backend = backend
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
     keyboard.input.gesture_controller = FakeGestureController()
+    keyboard.suggestions_ui.text_prediction_enabled = True
     keyboard.input.update_modifier("Shift_L", True)
 
     widget = keyboard.grid_ui.key_buttons["A"]

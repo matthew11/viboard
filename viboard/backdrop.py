@@ -1,11 +1,41 @@
 """Compositor backdrop effects requested by the active theme style."""
 
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 import math
+from typing import Any
 
 from .gtk import GLib
+from .styles.base import StyleSpec
 
 
-def rounded_region_rects(width, height, radius=0):
+BackdropRect = tuple[int, int, int, int]
+
+
+class BackdropBackend(ABC):
+    """Contract for compositor blur backends."""
+
+    @abstractmethod
+    def set_region(self, rects: Sequence[BackdropRect]) -> bool:
+        """Apply blur behind the given window-local rectangles."""
+
+    @abstractmethod
+    def clear(self) -> bool:
+        """Remove the blur region from the window."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Release compositor resources."""
+
+    def suspend(self) -> None:
+        """Optional hook called before the window surface is unmapped."""
+
+
+def rounded_region_rects(
+    width: int, height: int, radius: int = 0
+) -> list[BackdropRect]:
     """Return window-local rectangles approximating a rounded rectangle."""
     width = int(width)
     height = int(height)
@@ -32,24 +62,25 @@ def rounded_region_rects(width, height, radius=0):
 class BackdropController:
     """Apply or clear the active theme's backdrop effect on the window."""
 
-    def __init__(self, host):
+    def __init__(self, host: Any) -> None:
         self.host = host
-        self._style = None
-        self._params = {}
-        self._opacity = 0.9
-        self._backend = None
-        self._backend_failed = False
-        self._last_region = None
-        self._warned = False
-        self._retry_pending = False
-        self._retry_attempts = 0
+        self._style: StyleSpec | None = None
+        self._params: dict[str, Any] = {}
+        self._opacity: float = 0.9
+        self._backend: BackdropBackend | None = None
+        self._backend_failed: bool = False
+        self._last_region: list[BackdropRect] | None = None
+        self._warned: bool = False
+        self._retry_pending: bool = False
+        self._retry_attempts: int = 0
+        self._reapply_source: int | None = None
         self._connecting()
         try:
             host.connect("destroy", self._on_destroy)
         except (AttributeError, TypeError):
             pass
 
-    def _connecting(self):
+    def _connecting(self) -> None:
         try:
             self.host.connect("size-allocate", self._on_size_allocate)
             self.host.connect("map-event", self._on_map_event)
@@ -58,58 +89,86 @@ class BackdropController:
         except (AttributeError, TypeError):
             pass
 
-    def _on_size_allocate(self, _widget, _allocation):
-        if self._should_apply():
-            self._apply_region()
+    def _cancel_reapply(self) -> None:
+        if self._reapply_source is None:
+            return
+        try:
+            GLib.source_remove(self._reapply_source)
+        except Exception:
+            pass
+        self._reapply_source = None
+
+    def _schedule_region_reapply(self) -> None:
+        self._cancel_reapply()
+        self._reapply_source = GLib.timeout_add(
+            80, self._delayed_reapply_region
+        )
+
+    def _delayed_reapply_region(self) -> bool:
+        self._reapply_source = None
+        if not self._should_apply():
+            return False
+        # Re-send the same geometry after GTK has committed the resized
+        # buffer; some compositors retain the blur shape from the previous
+        # frame if the blur region was updated during size-allocate.
+        self._last_region = None
+        self._apply_region()
         return False
 
-    def _on_map_event(self, _widget, _event):
+    def _on_size_allocate(self, _widget: Any, allocation: Any = None) -> bool:
+        if self._should_apply():
+            width = getattr(allocation, "width", None)
+            height = getattr(allocation, "height", None)
+            self._apply_region(width, height)
+            self._schedule_region_reapply()
+        return False
+
+    def _on_map_event(self, _widget: Any, _event: Any) -> bool:
         self._refresh()
         return False
 
-    def _schedule_retry(self):
+    def _schedule_retry(self) -> None:
         if self._retry_pending or self._retry_attempts >= 3:
             return
         self._retry_attempts += 1
         self._retry_pending = True
         GLib.idle_add(self._retry_apply_region)
 
-    def _retry_apply_region(self):
+    def _retry_apply_region(self) -> bool:
         self._retry_pending = False
         if self._should_apply() and self._last_region is None:
             self._apply_region()
         return False
 
-    def _suspend_backend(self):
+    def _suspend_backend(self) -> None:
         """Forget the compositor region without touching an unmapping surface."""
+        self._cancel_reapply()
         self._last_region = None
         self._retry_attempts = 0
         backend = self._backend
         if backend is None:
             return
-        suspend = getattr(backend, "suspend", None)
-        if suspend is None:
-            return
         try:
-            suspend()
+            backend.suspend()
         except Exception:
             pass
 
-    def _on_unmap_event(self, _widget, _event):
+    def _on_unmap_event(self, _widget: Any, _event: Any) -> bool:
         self._suspend_backend()
         return False
 
-    def _on_visible_changed(self, _widget, _pspec):
+    def _on_visible_changed(self, _widget: Any, _pspec: Any) -> bool:
         if self._should_apply():
             self._refresh()
         else:
             self._suspend_backend()
         return False
 
-    def _on_destroy(self, _widget):
+    def _on_destroy(self, _widget: Any) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
+        self._cancel_reapply()
         backend = self._backend
         self._backend = None
         self._last_region = None
@@ -123,8 +182,18 @@ class BackdropController:
             except Exception:
                 pass
 
-    def update(self, style, params, opacity=0.9):
+    def refresh(self) -> None:
+        """Re-apply the current effect using the latest window geometry."""
+        self._refresh()
+
+    def update(
+        self,
+        style: StyleSpec,
+        params: Mapping[str, Any] | None,
+        opacity: float = 0.9,
+    ) -> None:
         """Remember the active style and apply its backdrop effects."""
+        self._cancel_reapply()
         self._style = style
         self._params = dict(params or {})
         try:
@@ -134,22 +203,21 @@ class BackdropController:
         self._retry_attempts = 0
         self._refresh()
 
-    def _effects(self):
+    def _effects(self) -> dict[str, Any]:
         style = self._style
-        resolver = getattr(style, "resolve_effects", None)
-        if resolver is None:
+        if style is None:
             return {}
         try:
-            effects = resolver(self._params)
+            effects = style.resolve_effects(self._params)
         except Exception as exc:
             print(f"Theme effect error: {exc}")
             return {}
         return effects if isinstance(effects, dict) else {}
 
-    def _requested_blur(self):
+    def _requested_blur(self) -> bool:
         return bool(self._effects().get("backdrop_blur", False))
 
-    def _is_visible(self):
+    def _is_visible(self) -> bool:
         try:
             if self.host.get_mapped():
                 return True
@@ -163,7 +231,7 @@ class BackdropController:
         except (AttributeError, TypeError):
             return False
 
-    def _should_apply(self):
+    def _should_apply(self) -> bool:
         if getattr(self.host, "lockscreen_mode", False):
             return False
         # Global opacity below 1 temporarily suspends blur; it is restored
@@ -174,7 +242,7 @@ class BackdropController:
             return False
         return self._is_visible()
 
-    def _warn_unavailable(self, detail):
+    def _warn_unavailable(self, detail: str) -> None:
         if self._warned:
             return
         self._warned = True
@@ -186,14 +254,12 @@ class BackdropController:
                 dismissible=True,
             )
 
-    def _refresh(self):
+    def _refresh(self) -> None:
         if not self._should_apply():
             self._clear()
             return
-        capabilities = getattr(
-            getattr(self.host, "desktop", None), "capabilities", None
-        )
-        if not getattr(capabilities, "backdrop_blur", False):
+        desktop = self.host.desktop
+        if not desktop.capabilities.backdrop_blur:
             self._clear()
             self._warn_unavailable(
                 "The active theme requests a blurred background, but the "
@@ -204,17 +270,20 @@ class BackdropController:
         if self._backend is None:
             if self._backend_failed:
                 return
-            creator = getattr(
-                getattr(self.host, "desktop", None),
-                "create_backdrop_blur",
-                None,
-            )
             backend = None
-            if creator is not None:
-                try:
-                    backend = creator(self.host)
-                except Exception as exc:
-                    print(f"Backdrop backend error: {exc}")
+            try:
+                backend = desktop.create_backdrop_blur(self.host)
+            except Exception as exc:
+                print(f"Backdrop backend error: {exc}")
+            if backend is not None and not isinstance(
+                backend, BackdropBackend
+            ):
+                print(
+                    "Backdrop backend error: create_backdrop_blur() "
+                    "returned an object that does not implement "
+                    "BackdropBackend."
+                )
+                backend = None
             if backend is None:
                 self._backend_failed = True
                 self._warn_unavailable(
@@ -225,12 +294,18 @@ class BackdropController:
             self._backend = backend
         self._apply_region()
 
-    def _apply_region(self):
+    def _apply_region(
+        self, width: int | None = None, height: int | None = None
+    ) -> None:
         if self._backend is None:
             return
         try:
-            width = int(self.host.get_allocated_width())
-            height = int(self.host.get_allocated_height())
+            if width is None:
+                width = self.host.get_allocated_width()
+            if height is None:
+                height = self.host.get_allocated_height()
+            width = int(width)
+            height = int(height)
         except (AttributeError, TypeError, ValueError):
             return
         if width <= 0 or height <= 0:
@@ -257,7 +332,8 @@ class BackdropController:
         self._last_region = region
         self._retry_attempts = 0
 
-    def _clear(self):
+    def _clear(self) -> None:
+        self._cancel_reapply()
         self._last_region = None
         backend = self._backend
         if backend is not None:

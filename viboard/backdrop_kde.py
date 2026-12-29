@@ -1,8 +1,13 @@
 """KWin backdrop blur backends (X11 property and Wayland protocol)."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 import ctypes
 import ctypes.util
+from typing import Any
 
+from .backdrop import BackdropBackend
 from .panel_x11 import X11DisplayConnection
 
 
@@ -27,15 +32,15 @@ def _gobject_pointer(obj):
         return None
 
 
-class X11BackdropBlur:
+class X11BackdropBlur(BackdropBackend):
     """Set the KWin blur-behind region property on an X11 window."""
 
-    def __init__(self, host):
+    def __init__(self, host: Any) -> None:
         self.host = host
-        self._connection = None
-        self._xid = None
+        self._connection: X11DisplayConnection | None = None
+        self._xid: int | None = None
 
-    def _ensure(self):
+    def _ensure(self) -> bool:
         if self._xid is not None and self._connection is not None:
             return True
         gdk_window = self.host.get_window()
@@ -57,7 +62,9 @@ class X11BackdropBlur:
         self._xid = xid
         return True
 
-    def set_region(self, rects):
+    def set_region(
+        self, rects: Sequence[tuple[int, int, int, int]]
+    ) -> bool:
         if not self._ensure():
             return False
         try:
@@ -82,14 +89,14 @@ class X11BackdropBlur:
             self._xid, BLUR_REGION_PROPERTY, values
         )
 
-    def clear(self):
+    def clear(self) -> bool:
         if self._connection is None or self._xid is None:
             return True
         return self._connection.delete_window_property(
             self._xid, BLUR_REGION_PROPERTY
         )
 
-    def close(self):
+    def close(self) -> None:
         if self._connection is not None:
             try:
                 self.clear()
@@ -308,12 +315,12 @@ def _gdk_library():
     return _GDK
 
 
-class WaylandBackdropBlur:
+class WaylandBackdropBlur(BackdropBackend):
     """Request KWin blur behind a native Wayland surface."""
 
-    def __init__(self, host):
+    def __init__(self, host: Any) -> None:
         self.host = host
-        self._abi = None
+        self._abi: _WaylandABI | None = None
         self._gdk = None
         self._display = None
         self._queue = None
@@ -322,11 +329,12 @@ class WaylandBackdropBlur:
         self._compositor_version = 1
         self._surface = None
         self._blur = None
+        self._region_rects = None
         self._failed = False
         self._listener = None
         self._listener_callbacks = None
 
-    def _get_pointers(self):
+    def _get_pointers(self) -> tuple[Any, Any]:
         gdk_display = self.host.get_display()
         gdk_window = self.host.get_window()
         if gdk_display is None or gdk_window is None:
@@ -342,7 +350,7 @@ class WaylandBackdropBlur:
             return None, None
         return int(display), int(surface)
 
-    def _init(self):
+    def _init(self) -> bool:
         if self._manager is not None:
             return True
         if self._failed:
@@ -468,7 +476,7 @@ class WaylandBackdropBlur:
         self._compositor_version = min(4, compositor_global[1])
         return True
 
-    def _current_surface(self):
+    def _current_surface(self) -> Any:
         try:
             if not self.host.get_visible():
                 return None
@@ -477,15 +485,22 @@ class WaylandBackdropBlur:
         except Exception:
             return None
 
-    def _surface_commit(self, surface):
+    def _queue_redraw(self) -> None:
+        try:
+            self.host.queue_draw()
+        except Exception:
+            pass
+
+    def _surface_commit(self, surface: Any) -> None:
         abi = self._abi
         version = abi.lib.wl_proxy_get_version(surface)
         abi.marshal(surface, 6, None, version, 0, [])
 
-    def _release_blur(self):
+    def _release_blur(self) -> None:
         blur = self._blur
         self._blur = None
         self._surface = None
+        self._region_rects = None
         if blur is None or self._abi is None:
             return
         try:
@@ -500,7 +515,7 @@ class WaylandBackdropBlur:
         except Exception:
             pass
 
-    def _clear_blur(self, commit=True):
+    def _clear_blur(self, commit: bool = True) -> None:
         if self._blur is None:
             return
         abi = self._abi
@@ -527,23 +542,48 @@ class WaylandBackdropBlur:
             and current_surface == surface
         ):
             self._surface_commit(surface)
+            self._queue_redraw()
 
-    def suspend(self):
+    def suspend(self) -> None:
         """Drop local blur resources while the surface is being unmapped."""
         self._release_blur()
         if self._display is not None and self._abi is not None:
             self._abi.flush(self._display)
 
-    def set_region(self, rects):
+    def set_region(
+        self, rects: Sequence[tuple[int, int, int, int]]
+    ) -> bool:
         if not self._init():
             return False
         display, surface = self._get_pointers()
         if not display or not surface:
             return False
-        if self._surface and self._surface != surface:
-            self._clear_blur(commit=False)
-        self._surface = surface
+        normalized = tuple(
+            (int(x), int(y), int(width), int(height))
+            for x, y, width, height in rects
+            if int(width) > 0 and int(height) > 0
+        )
         abi = self._abi
+        if self._blur is not None:
+            if self._surface == surface and self._region_rects == normalized:
+                return True
+            # KWin's blur effect only re-reads the cached blur region when the
+            # surface's blur association changes (manager.unset/create +
+            # surface commit). Recreate the blur object when the region grows
+            # or shrinks instead of merely updating the existing object.
+            if self._manager and self._surface:
+                abi.marshal(
+                    self._manager,
+                    1,  # unset
+                    None,
+                    1,
+                    0,
+                    [self._surface],
+                )
+            self._release_blur()
+            self._surface = surface
+        else:
+            self._surface = surface
         if self._blur is None:
             blur = abi.marshal(
                 self._manager,
@@ -601,9 +641,11 @@ class WaylandBackdropBlur:
         abi.marshal(self._blur, 0, None, 1, 0, [])  # commit
         self._surface_commit(self._surface)
         abi.flush(display)
+        self._region_rects = normalized
+        self._queue_redraw()
         return True
 
-    def clear(self):
+    def clear(self) -> bool:
         if self._abi is None:
             return True
         self._clear_blur(commit=True)
@@ -611,7 +653,7 @@ class WaylandBackdropBlur:
             self._abi.flush(self._display)
         return True
 
-    def close(self):
+    def close(self) -> None:
         if self._abi is None:
             return
         try:
@@ -645,7 +687,7 @@ class WaylandBackdropBlur:
         self._listener_callbacks = None
 
 
-def create_kde_backdrop_blur(window):
+def create_kde_backdrop_blur(window: Any) -> BackdropBackend | None:
     """Create the backend matching the current GDK display type."""
     display = window.get_display() if hasattr(window, "get_display") else None
     name = display.__class__.__name__ if display is not None else ""

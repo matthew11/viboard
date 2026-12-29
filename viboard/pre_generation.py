@@ -1,0 +1,344 @@
+"""Pre-generation cache helpers and subprocess worker.
+
+The worker is deliberately GUI-free so it can run in a child process without
+sharing GTK state or the GIL.  Progress is emitted as JSON lines on stdout.
+"""
+
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import unicodedata
+
+from .constants import SUPPORTED_WORD_CHARS
+
+
+PRE_GENERATED_CACHE_VERSION = 1
+_CANCEL_CHECK_INTERVAL = 4096
+
+
+def normalize_dictionary_word(word):
+    if not word:
+        return None
+
+    normalized = unicodedata.normalize("NFC", word).strip().lower()
+    if len(normalized) < 2:
+        return None
+    if any(
+        not (char.isalpha() or char in SUPPORTED_WORD_CHARS)
+        for char in normalized
+    ):
+        return None
+    if not any(char.isalpha() for char in normalized):
+        return None
+    return normalized
+
+
+def cache_dir_for(cache_dir=None):
+    if cache_dir:
+        return cache_dir
+    return os.path.join(
+        os.path.expanduser("~"),
+        ".cache",
+        "viboard",
+        "pre_generated",
+    )
+
+
+def cache_paths(cache_dir, language):
+    directory = cache_dir_for(cache_dir)
+    safe_language = re.sub(
+        r"[^A-Za-z0-9_.-]",
+        "_",
+        (language or "default").strip(),
+    ) or "default"
+    return (
+        directory,
+        os.path.join(directory, f"{safe_language}.words"),
+        os.path.join(directory, f"{safe_language}.meta.json"),
+    )
+
+
+def read_cache_with_status(
+    cache_dir,
+    language,
+    signature,
+    max_words,
+    cancelled=None,
+):
+    """Read a pre-generated cache and report why it was rejected.
+
+    Returns ``(words, status)`` where ``status`` is ``"complete"``,
+    ``"missing"`` (no cache, invalid/corrupt cache) or ``"limit"`` (a
+    matching cache exists but holds more words than allowed).
+    """
+    _directory, words_path, metadata_path = cache_paths(
+        cache_dir, language
+    )
+    try:
+        with open(metadata_path, "r", encoding="utf-8") as handle:
+            metadata = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None, "missing"
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("version") != PRE_GENERATED_CACHE_VERSION
+        or metadata.get("signature") != signature
+    ):
+        return None, "missing"
+    expected_count = metadata.get("word_count")
+    if isinstance(expected_count, int) and expected_count > max_words:
+        return None, "limit"
+    words = set()
+    try:
+        with open(words_path, "r", encoding="utf-8") as handle:
+            for index, line in enumerate(handle):
+                if (
+                    index % _CANCEL_CHECK_INTERVAL == 0
+                    and cancelled is not None
+                    and cancelled()
+                ):
+                    return None, "missing"
+                word = line.strip()
+                if not word:
+                    continue
+                words.add(word)
+                if len(words) > max_words:
+                    return None, "limit"
+    except OSError:
+        return None, "missing"
+    if not words:
+        return None, "missing"
+    if isinstance(expected_count, int) and expected_count != len(words):
+        return None, "missing"
+    return words, "complete"
+
+
+def read_cache(
+    cache_dir,
+    language,
+    signature,
+    max_words,
+    cancelled=None,
+):
+    words, _status = read_cache_with_status(
+        cache_dir,
+        language,
+        signature,
+        max_words,
+        cancelled,
+    )
+    return words
+
+
+
+def write_cache(
+    cache_dir,
+    language,
+    signature,
+    words,
+    cancelled=None,
+):
+    directory, words_path, metadata_path = cache_paths(
+        cache_dir, language
+    )
+    temporary_words = None
+    try:
+        os.makedirs(directory, exist_ok=True)
+        descriptor, temporary_words = tempfile.mkstemp(
+            prefix=".words-",
+            dir=directory,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            for index, word in enumerate(sorted(words)):
+                if (
+                    index % _CANCEL_CHECK_INTERVAL == 0
+                    and cancelled is not None
+                    and cancelled()
+                ):
+                    return False
+                handle.write(f"{word}\n")
+            handle.flush()
+        if cancelled is not None and cancelled():
+            return False
+        os.replace(temporary_words, words_path)
+        temporary_words = None
+
+        metadata = {
+            "version": PRE_GENERATED_CACHE_VERSION,
+            "signature": signature,
+            "word_count": len(words),
+        }
+        descriptor, temporary_metadata = tempfile.mkstemp(
+            prefix=".meta-",
+            dir=directory,
+        )
+        try:
+            with os.fdopen(
+                descriptor,
+                "w",
+                encoding="utf-8",
+            ) as handle:
+                json.dump(metadata, handle, sort_keys=True)
+            if cancelled is not None and cancelled():
+                return False
+            os.replace(temporary_metadata, metadata_path)
+            temporary_metadata = None
+        finally:
+            if temporary_metadata is not None:
+                try:
+                    os.unlink(temporary_metadata)
+                except OSError:
+                    pass
+    except OSError:
+        return False
+    finally:
+        if temporary_words is not None:
+            try:
+                os.unlink(temporary_words)
+            except OSError:
+                pass
+    return True
+
+
+def _emit(payload):
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+WORKER_USAGE = (
+    "Usage: python -m viboard.pre_generation [--help]\n\n"
+    "The pre-generation worker reads a JSON job description from stdin\n"
+    "and writes progress JSON lines to stdout. It is normally started by\n"
+    "Viboard itself.\n"
+)
+
+
+def worker_main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv in (["--help"], ["-h"]):
+        sys.stdout.write(WORKER_USAGE)
+        return 0
+    if argv:
+        sys.stderr.write(WORKER_USAGE)
+        return 2
+
+    from .hunspell_affix import (
+        DEFAULT_MAX_DEPTH,
+        DEFAULT_MAX_FORMS_PER_STEM,
+        DEFAULT_MAX_WORD_LENGTH,
+        AffixLimitExceeded,
+        HunspellAffix,
+        UnsupportedAffixError,
+    )
+
+    payload = json.load(sys.stdin)
+    started_at = time.monotonic()
+    last_emit = [0.0]
+
+    def progress(info):
+        now = time.monotonic()
+        is_final = info["processed"] >= info["total"]
+        if not is_final and now - last_emit[0] < 0.2:
+            return
+        last_emit[0] = now
+        weight = info.get("processed_weight", 0.0)
+        total_weight = info.get("total_weight", 0.0)
+        if total_weight > 0:
+            fraction = min(1.0, weight / total_weight)
+        elif info.get("total"):
+            fraction = min(1.0, info["processed"] / info["total"])
+        else:
+            fraction = 0.0
+        elapsed = now - started_at
+        eta = None
+        if fraction > 0.0:
+            eta = max(0.0, elapsed * (1.0 - fraction) / fraction)
+        _emit(
+            {
+                "type": "progress",
+                "phase": info.get("phase", "generate"),
+                "processed": info.get("processed", 0),
+                "total": info.get("total", 0),
+                "fraction": round(fraction, 4),
+                "words": info.get("words", 0),
+                "elapsed": round(elapsed, 3),
+                "eta": None if eta is None else round(eta, 3),
+            }
+        )
+
+    try:
+        affix = HunspellAffix(payload["affix_path"])
+        with open(
+            payload["stream_path"],
+            "w",
+            encoding="utf-8",
+        ) as stream:
+            expanded_count = affix.stream_dictionary(
+                payload["dictionary_path"],
+                normalize_dictionary_word,
+                lambda word: stream.write(f"{word}\n"),
+                max_total_words=payload["max_words"],
+                max_forms_per_stem=payload.get(
+                    "max_forms_per_stem", DEFAULT_MAX_FORMS_PER_STEM
+                ),
+                max_depth=payload.get("max_depth", DEFAULT_MAX_DEPTH),
+                max_word_length=payload.get(
+                    "max_word_length", DEFAULT_MAX_WORD_LENGTH
+                ),
+                form_options=payload.get("forms"),
+                progress_callback=progress,
+            )
+    except AffixLimitExceeded as exc:
+        _emit(
+            {
+                "type": "done",
+                "status": "limit",
+                "reason": str(exc),
+            }
+        )
+        return 0
+    except (OSError, UnsupportedAffixError, ValueError, KeyError) as exc:
+        _emit(
+            {
+                "type": "done",
+                "status": "failed",
+                "reason": str(exc),
+            }
+        )
+        return 0
+    except Exception as exc:
+        _emit(
+            {
+                "type": "done",
+                "status": "failed",
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
+        )
+        return 0
+
+    if expanded_count is None:
+        _emit(
+            {
+                "type": "done",
+                "status": "failed",
+                "reason": "expansion cancelled",
+            }
+        )
+        return 0
+    _emit(
+        {
+            "type": "done",
+            "status": "complete",
+            "word_count": expanded_count,
+            "reason": "",
+        }
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(worker_main())

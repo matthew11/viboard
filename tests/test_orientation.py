@@ -2,16 +2,9 @@
 
 import pytest
 
-from helpers import write_test_language_package
+from helpers import FakeEvent, write_test_language_package
 from viboard.language_detection import LanguageDetectionController
 from viboard.layout_controller import LayoutController
-
-
-class FakeEvent:
-    def __init__(self, button=1, x=5, y=5):
-        self.button = button
-        self.x = x
-        self.y = y
 
 
 class LayoutHost:

@@ -41,6 +41,7 @@ class SettingsHost:
         self.input = SimpleNamespace(
             gesture_enabled=True,
             gesture_visual_feedback_enabled=True,
+            gesture_algorithm_id="shape-match",
             clamp_modifier_long_press_delay=(
                 self.clamp_modifier_long_press_delay
             ),
@@ -61,6 +62,7 @@ class SettingsHost:
         )
         self.layout_preferences = {}
         self.layout_states = {}
+        self.dictionary_settings = {}
         self.width = 0
         self.height = 0
         self.pos_x = 0
@@ -202,9 +204,174 @@ def test_malformed_boolean_does_not_crash():
     assert isinstance(host.input.gesture_enabled, bool)
 
 
+def test_dictionary_settings_are_read_and_normalized_per_language():
+    host = read_settings(
+        languages={
+            "hu": {
+                "dictionary": {
+                    "source": "custom",
+                    "dic_path": "/tmp/hu.dic",
+                    "aff_path": "/tmp/hu.aff",
+                    "generation": "pre_generate",
+                }
+            },
+            "en": {
+                "dictionary": {
+                    "source": "invalid",
+                    "generation": "invalid",
+                }
+            },
+            "de": {"layout_preferences": {"portrait": "de"}},
+        }
+    )
+
+    assert host.dictionary_settings["hu"] == {
+        "source": "custom",
+        "dic_path": "/tmp/hu.dic",
+        "aff_path": "/tmp/hu.aff",
+        "generation": "pre_generate",
+        "pre_generate_limit": 500000,
+        "forms": {
+            "prefixes": True,
+            "suffixes": True,
+            "suffix_chains": True,
+            "cross_product": True,
+        },
+        "generation_limits": {
+            "max_depth": 6,
+            "max_forms_per_stem": 2048,
+            "max_word_length": 64,
+        },
+        "gesture_limits": {
+            "max_words": 4000,
+            "max_stems": 32,
+            "max_prefix_stems": 16,
+            "max_forms_per_stem": 64,
+        },
+        "suggestion_limits": {
+            "max_stems": 4,
+            "max_prefix_stems": 6,
+            "max_forms_per_stem": 2048,
+            "max_steps": 1500,
+            "min_prefix_length": 2,
+            "max_results": 64,
+        },
+    }
+    assert host.dictionary_settings["en"] == {
+        "source": "auto",
+        "dic_path": "",
+        "aff_path": "",
+        "generation": "on_demand",
+        "pre_generate_limit": 500000,
+        "forms": {
+            "prefixes": True,
+            "suffixes": True,
+            "suffix_chains": True,
+            "cross_product": True,
+        },
+        "generation_limits": {
+            "max_depth": 6,
+            "max_forms_per_stem": 2048,
+            "max_word_length": 64,
+        },
+        "gesture_limits": {
+            "max_words": 4000,
+            "max_stems": 32,
+            "max_prefix_stems": 16,
+            "max_forms_per_stem": 64,
+        },
+        "suggestion_limits": {
+            "max_stems": 4,
+            "max_prefix_stems": 6,
+            "max_forms_per_stem": 2048,
+            "max_steps": 1500,
+            "min_prefix_length": 2,
+            "max_results": 64,
+        },
+    }
+    assert "de" not in host.dictionary_settings
+
+
+def test_dictionary_settings_round_trip(make_keyboard, isolated_home):
+    keyboard = make_keyboard()
+    keyboard.dictionary_settings["hu"] = {
+        "source": "custom",
+        "dic_path": "/tmp/hu.dic",
+        "aff_path": "",
+        "generation": "never",
+    }
+    keyboard.settings_io.save_settings()
+
+    with open(keyboard.CONFIG_FILE, encoding="utf-8") as config_file:
+        saved = json.load(config_file)
+    assert saved["languages"]["hu"]["dictionary"] == {
+        "source": "custom",
+        "dic_path": "/tmp/hu.dic",
+        "aff_path": "",
+        "generation": "never",
+        "pre_generate_limit": 500000,
+        "forms": {
+            "prefixes": True,
+            "suffixes": True,
+            "suffix_chains": True,
+            "cross_product": True,
+        },
+        "generation_limits": {
+            "max_depth": 6,
+            "max_forms_per_stem": 2048,
+            "max_word_length": 64,
+        },
+        "gesture_limits": {
+            "max_words": 4000,
+            "max_stems": 32,
+            "max_prefix_stems": 16,
+            "max_forms_per_stem": 64,
+        },
+        "suggestion_limits": {
+            "max_stems": 4,
+            "max_prefix_stems": 6,
+            "max_forms_per_stem": 2048,
+            "max_steps": 1500,
+            "min_prefix_length": 2,
+            "max_results": 64,
+        },
+    }
+
+
+def test_gesture_algorithm_setting_defaults_and_normalizes():
+    assert read_settings().input.gesture_algorithm_id == "shape-match"
+    assert (
+        read_settings({"gesture_algorithm": "unknown"}).input.gesture_algorithm_id
+        == "shape-match"
+    )
+    assert (
+        read_settings({"gesture_algorithm": " Shape_Match "})
+        .input.gesture_algorithm_id
+        == "shape-match"
+    )
+
+
 def test_malformed_auto_hide_enabled_falls_back_to_enabled():
     host = read_settings({"auto_hide_enabled": "sometimes"})
     assert host.auto_hide_enabled is True
+
+
+def test_window_does_not_enable_touch_typing_without_prediction(
+    make_keyboard,
+):
+    keyboard = make_keyboard(
+        {
+            "version": 1,
+            "settings": {
+                "text_prediction_enabled": False,
+                "gesture_enabled": True,
+            },
+            "languages": {},
+        }
+    )
+    assert keyboard.suggestions_ui.text_prediction_enabled is False
+    assert keyboard.input.gesture_enabled is False
+    assert keyboard.input.gesture_controller is None
 
 
 def test_save_settings_round_trip(make_keyboard, isolated_home):
@@ -546,44 +713,6 @@ def test_lockscreen_refreshes_layout_after_shared_language_change(make_keyboard)
 
     assert lockscreen.language == "qq"
     assert lockscreen.layouts.keyboard_layout == normal.layouts.keyboard_layout
-
-
-def test_legacy_two_mode_appearance_is_migrated_to_all_profiles():
-    host = read_settings(
-        {
-            "appearance": {
-                "floating": {
-                    "style_variant": "enhanced",
-                    "bg_color": "10,20,30",
-                    "opacity": "0.65",
-                    "header": {"height": 80},
-                },
-                "docked": {
-                    "opacity": "0.85",
-                    "header": {"height": 120},
-                },
-            }
-        }
-    )
-    custom = host.theme_library.find_matching(
-        "enhanced", {"bg_color": "10,20,30"}
-    )
-    assert custom is not None
-    assert custom.name == "Custom 10,20,30"
-    for profile in (
-        "floating_portrait",
-        "floating_landscape",
-    ):
-        assert host.appearance[profile]["theme"] == custom.id
-        assert host.appearance[profile]["opacity"] == "0.65"
-        assert host.appearance[profile]["header"]["height"] == 80
-    for profile in (
-        "docked_portrait",
-        "docked_landscape",
-    ):
-        assert host.appearance[profile]["theme"] == DEFAULT_THEME_ID
-        assert host.appearance[profile]["opacity"] == "0.85"
-        assert host.appearance[profile]["header"]["height"] == 120
 
 
 def test_lockscreen_save_delegates_to_the_normal_window(make_keyboard):

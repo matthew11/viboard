@@ -14,6 +14,7 @@ class FakeDictionary:
         self.loaded = loaded
         self.load_error = load_error
         self.listeners = []
+        self.pre_generated_listeners = []
 
     def start_loading(self):
         self.started += 1
@@ -46,6 +47,17 @@ class FakeDictionary:
         for callback in listeners:
             callback(self)
 
+    def add_pre_generated_listener(self, callback):
+        self.pre_generated_listeners.append(callback)
+
+    def finish_pre_generation(self, status, error=None, words=None):
+        if words is not None:
+            self.words = list(words)
+        self.pre_generate_status = status
+        self.pre_generate_error = error
+        for callback in list(self.pre_generated_listeners):
+            callback(self)
+
 
 class FakeDictionaryService:
     def __init__(self):
@@ -54,9 +66,15 @@ class FakeDictionaryService:
         self.dismissed = set()
         self.disposed = False
 
-    def get(self, language, system_codes=()):
+    def get(self, language, system_codes=(), dictionary_config=None):
         self.requested.append((language, tuple(system_codes)))
         return self.engines.setdefault(language, FakeDictionary(language))
+
+    def invalidate(self, language=None):
+        if language is None:
+            self.engines.clear()
+        else:
+            self.engines.pop(language, None)
 
     def dispose(self):
         self.disposed = True
@@ -73,17 +91,12 @@ class FakeDictionaryService:
         }
 
 
-class FakeDecoder:
-    def __init__(self):
-        self.suggestion_engine = None
-
-    def set_suggestion_engine(self, engine):
-        self.suggestion_engine = engine
-
-
 class FakeGestureController:
     def __init__(self):
-        self.decoder = FakeDecoder()
+        self.lexicon = None
+
+    def set_lexicon(self, engine):
+        self.lexicon = engine
 
     def has_committed_text(self):
         return False
@@ -138,17 +151,17 @@ def test_setting_the_same_language_again_keeps_the_current_word(keyboard):
     assert keyboard.suggestions_ui.current_word == "al"
 
 
-def test_language_change_updates_the_gesture_decoder(keyboard):
+def test_language_change_updates_the_gesture_lexicon(keyboard):
     service = install_fake_service(keyboard)
     gesture = FakeGestureController()
     keyboard.input.gesture_controller = gesture
 
     keyboard.suggestions_ui.set_language("hu")
 
-    assert gesture.decoder.suggestion_engine is service.engines["hu"]
+    assert gesture.lexicon is service.engines["hu"]
 
 
-def test_preload_depends_on_prediction_and_gesture(keyboard, monkeypatch):
+def test_preload_requires_text_prediction(keyboard, monkeypatch):
     install_fake_service(keyboard)
     calls = []
     monkeypatch.setattr(
@@ -160,12 +173,12 @@ def test_preload_depends_on_prediction_and_gesture(keyboard, monkeypatch):
 
     keyboard.input.gesture_enabled = True
     keyboard.suggestions_ui.set_language("hu")
-    assert calls == ["preload"]
+    assert calls == []
 
-    calls.clear()
+    keyboard.suggestions_ui.text_prediction_enabled = True
     keyboard.input.gesture_enabled = False
     keyboard.suggestions_ui.set_language("hu")
-    assert calls == []
+    assert calls == ["preload"]
 
 
 def test_layout_language_change_switches_the_dictionary(keyboard):
@@ -396,3 +409,57 @@ def test_dictionary_warning_is_a_separate_banner(keyboard):
     assert keyboard.warning_banner.is_showing() is True
     assert keyboard.dictionary_warning.is_showing() is True
     assert keyboard.warning_banner is not keyboard.dictionary_warning
+
+def test_pre_generated_dictionary_warnings_lifecycle(keyboard):
+    service = install_fake_service(keyboard)
+    keyboard.suggestions_ui.text_prediction_enabled = True
+    engine = install_engine(service, "hu", loaded=True, words=["alma"])
+    engine.generation_mode = "pre_generate"
+    engine.pre_generate_status = "missing"
+
+    keyboard.suggestions_ui.set_language("hu")
+    assert keyboard.dictionary_warning.is_showing() is True
+    assert "not built yet" in keyboard.dictionary_warning.message_label.get_text()
+    detail = keyboard.dictionary_warning.detail_label.get_text()
+    assert "Settings → Prediction" in detail
+    assert "Generate" in detail
+    assert keyboard.suggestions_ui._suggestions_unavailable is False
+
+    engine.finish_pre_generation(
+        "failed",
+        error="worker cannot start",
+        words=["alma", "almak"],
+    )
+    pump()
+
+    assert keyboard.dictionary_warning.is_showing() is True
+    message = keyboard.dictionary_warning.message_label.get_text()
+    assert "Pre-generation failed" in message
+    detail = keyboard.dictionary_warning.detail_label.get_text()
+    assert "worker cannot start" in detail
+    assert "On demand" in detail
+    assert keyboard.suggestions_ui._suggestions_unavailable is False
+
+    engine.finish_pre_generation(
+        "complete",
+        words=["alma", "almak", "almakban"],
+    )
+    pump()
+
+    assert keyboard.dictionary_warning.is_showing() is False
+
+def test_disabling_text_prediction_disables_touch_typing(keyboard):
+    service = install_fake_service(keyboard)
+    keyboard.suggestions_ui.text_prediction_enabled = True
+    keyboard.input.gesture_enabled = True
+    install_engine(service, "hu", loaded=True, words=["alma"])
+    keyboard.suggestions_ui.set_language("hu")
+
+    keyboard.suggestions_ui.set_text_prediction_enabled(False)
+
+    assert keyboard.input.gesture_enabled is False
+    assert keyboard.suggestions_ui._needs_dictionary() is False
+    assert (
+        keyboard.suggestions_ui.suggestion_revealer.get_reveal_child()
+        is False
+    )

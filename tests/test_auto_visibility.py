@@ -1,14 +1,6 @@
 """Tests for the automatic visibility kill switch."""
 
-from helpers import pump
-
-
-class FakeEvent:
-    def __init__(self, button=1):
-        self.button = button
-        self.x = 5
-        self.y = 5
-        self.type = None
+from helpers import FakeEvent, pump
 
 
 class FakeAutoShow:

@@ -3,45 +3,7 @@
 from viboard import window as window_module
 from viboard.layouts import KeyAlternative
 
-from helpers import pump
-
-
-class FakeEvent:
-    def __init__(self, button=1, x=5, y=5):
-        self.button = button
-        self.x = x
-        self.y = y
-        self.type = None
-
-
-class RecordingBackend:
-    def __init__(self):
-        self.events = []
-        self.key_map = {}
-
-    def set_key_map(self, key_map):
-        self.key_map = key_map
-
-    def emit_key(self, key_event, modifiers=None):
-        self.events.append((key_event, dict(modifiers or {})))
-
-    def press(self, *args, **kwargs):
-        pass
-
-    def release(self, *args, **kwargs):
-        pass
-
-
-def patch_timers(monkeypatch):
-    scheduled = []
-
-    def fake_timeout_add(ms, callback, *args):
-        scheduled.append((ms, callback, args))
-        return len(scheduled)
-
-    monkeypatch.setattr(window_module.GLib, "timeout_add", fake_timeout_add)
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
-    return scheduled
+from helpers import FakeEvent, RecordingBackend, patch_timers, pump
 
 
 def press(keyboard, key_event, x=5, y=5):
@@ -247,7 +209,7 @@ def test_takeover_alternative_emits_the_hidden_key(keyboard, monkeypatch):
 
     backend = RecordingBackend()
     keyboard.input.backend = backend
-    patch_timers(monkeypatch)
+    patch_timers(monkeypatch, window_module)
 
     widget = press(keyboard, "g")
     assert keyboard.input.show_alternatives_for_press("g") is False

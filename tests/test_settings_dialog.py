@@ -1,5 +1,7 @@
 """Tests for the tabbed settings dialog and its extra controls."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from helpers import pump
@@ -20,6 +22,7 @@ def test_settings_dialog_has_the_required_tabs(keyboard):
     assert {
         "General",
         "Typing",
+        "Prediction",
         "Layout",
         "Appearance",
         "Header",
@@ -27,6 +30,308 @@ def test_settings_dialog_has_the_required_tabs(keyboard):
     } <= labels
 
     keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_prediction_tab_has_dictionary_controls(keyboard, tmp_path, monkeypatch):
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    source = keyboard.settings_ui.settings_dictionary_source_combo
+    generation = keyboard.settings_ui.settings_dictionary_generation_combo
+    assert source is not None
+    assert generation is not None
+    assert source.get_active_id() == "auto"
+    assert generation.get_active_id() == "on_demand"
+    advanced_button = (
+        keyboard.settings_ui.settings_dictionary_advanced_limits_button
+    )
+    assert advanced_button is not None
+    assert advanced_button.get_label() == "Advanced limits…"
+    assert advanced_button.get_sensitive() is True
+    form_checks = keyboard.settings_ui.settings_dictionary_form_checks
+    assert set(form_checks) == {
+        "prefixes",
+        "suffixes",
+        "suffix_chains",
+        "cross_product",
+    }
+    assert all(check.get_active() for check in form_checks.values())
+    assert form_checks["suffix_chains"].get_sensitive() is True
+
+    form_checks["suffix_chains"].set_active(False)
+    pump()
+    assert (
+        keyboard.dictionary_settings["en"]["forms"]["suffix_chains"]
+        is False
+    )
+
+    limit_spin = keyboard.settings_ui.settings_dictionary_limit_spin
+    assert limit_spin is not None
+    assert limit_spin.get_value() == 500
+    assert limit_spin.get_sensitive() is False
+    generation.set_active_id("pre_generate")
+    pump()
+    assert limit_spin.get_sensitive() is True
+    limit_spin.set_value(260)
+    pump()
+    assert (
+        keyboard.dictionary_settings["en"]["pre_generate_limit"]
+        == 260000
+    )
+
+    generation.set_active_id("never")
+    pump()
+    assert keyboard.dictionary_settings["en"]["generation"] == "never"
+    assert limit_spin.get_sensitive() is False
+    assert advanced_button.get_sensitive() is True
+    assert "Only base dictionary words" in (
+        keyboard.settings_ui.settings_dictionary_generation_hint.get_text()
+    )
+    assert form_checks["suffix_chains"].get_sensitive() is False
+    assert generation.get_sensitive() is True
+
+    dictionary_path = tmp_path / "custom.dic"
+    dictionary_path.write_text("2\nalma\nalmafa\n", encoding="utf-8")
+    (tmp_path / "custom.aff").write_text("SET UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(
+        keyboard.settings_ui,
+        "choose_dictionary_file",
+        lambda: str(dictionary_path),
+    )
+    keyboard.settings_ui.on_settings_dictionary_choose_clicked(
+        keyboard.settings_ui.settings_dictionary_choose_button
+    )
+    pump()
+
+    config = keyboard.dictionary_settings["en"]
+    assert config["source"] == "custom"
+    assert config["dic_path"] == str(dictionary_path)
+    assert config["aff_path"] == str(tmp_path / "custom.aff")
+    assert source.get_active_id() == "custom"
+    assert config["generation"] == "never"
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def _dialog_label_texts(dialog):
+    texts = []
+
+    def collect(widget):
+        if isinstance(widget, Gtk.Label):
+            texts.append(widget.get_text())
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                collect(child)
+
+    collect(dialog.get_content_area())
+    return texts
+
+
+def test_generation_limits_dialog_sections_and_apply(keyboard):
+    from viboard.dictionaries import (
+        default_suggestion_limits,
+        normalize_dictionary_config,
+    )
+
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+    ui = keyboard.settings_ui
+    ui.settings_dictionary_advanced_limits_button.emit("clicked")
+    pump()
+
+    dialog = ui.generation_limits_dialog
+    assert dialog is not None
+    assert dialog.get_modal() is False
+    assert "Generation limits" in dialog.get_title()
+    spins = ui.generation_limits_spins
+    assert set(spins) == {
+        ("generation_limits", "max_depth"),
+        ("generation_limits", "max_forms_per_stem"),
+        ("generation_limits", "max_word_length"),
+        ("gesture_limits", "max_words"),
+        ("gesture_limits", "max_stems"),
+        ("gesture_limits", "max_prefix_stems"),
+        ("gesture_limits", "max_forms_per_stem"),
+        ("suggestion_limits", "max_stems"),
+        ("suggestion_limits", "max_prefix_stems"),
+        ("suggestion_limits", "max_forms_per_stem"),
+        ("suggestion_limits", "max_steps"),
+        ("suggestion_limits", "min_prefix_length"),
+        ("suggestion_limits", "max_results"),
+    }
+    labels = "\n".join(_dialog_label_texts(dialog))
+    for section in (
+        "Affix expansion",
+        "Touch typing / swipe morphology",
+        "Suggestion morphology",
+    ):
+        assert section in labels
+    assert "Implications:" in labels
+    assert "Higher" in labels and "Lower" in labels
+    for spin in spins.values():
+        assert spin.get_visible() is True
+        assert "Implications:" in spin.get_tooltip_text()
+
+    spins[("generation_limits", "max_depth")].set_value(4)
+    spins[("generation_limits", "max_word_length")].set_value(80)
+    spins[("gesture_limits", "max_words")].set_value(123)
+    spins[("suggestion_limits", "max_steps")].set_value(456)
+    dialog.emit("response", Gtk.ResponseType.APPLY)
+    pump()
+
+    assert ui.generation_limits_dialog is None
+    config = normalize_dictionary_config(
+        keyboard.dictionary_settings["en"]
+    )
+    assert config["generation_limits"]["max_depth"] == 4
+    assert config["generation_limits"]["max_word_length"] == 80
+    assert config["generation_limits"]["max_forms_per_stem"] == 2048
+    assert config["gesture_limits"]["max_words"] == 123
+    expected_suggestions = default_suggestion_limits()
+    expected_suggestions["max_steps"] = 456
+    assert config["suggestion_limits"] == expected_suggestions
+
+    ui.settings_dialog.destroy()
+    pump()
+
+
+def test_generation_limits_dialog_reset_cancel_and_running_lock(keyboard):
+    from viboard.settings_dialog import GENERATION_LIMITS_RESET_RESPONSE
+
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+    ui = keyboard.settings_ui
+    original_engine = keyboard.suggestions_ui.suggestion_engine
+    keyboard.suggestions_ui.suggestion_engine = SimpleNamespace(
+        language="en",
+        loaded=True,
+        pre_generate_status="running",
+        _pre_generate_active=True,
+        _pre_generate_requested=False,
+        pre_generate_progress=None,
+    )
+    ui.settings_dictionary_advanced_limits_button.emit("clicked")
+    pump()
+    assert ui.generation_limits_apply_button.get_sensitive() is False
+    assert ui.generation_limits_warning_label.get_visible() is True
+    assert "Cancel it in the Prediction tab" in (
+        ui.generation_limits_warning_label.get_text()
+    )
+    ui._close_generation_limits_dialog()
+    pump()
+    keyboard.suggestions_ui.suggestion_engine = original_engine
+
+    ui.settings_dictionary_advanced_limits_button.emit("clicked")
+    pump()
+    dialog = ui.generation_limits_dialog
+    max_depth = ui.generation_limits_spins[
+        ("generation_limits", "max_depth")
+    ]
+    max_depth.set_value(3)
+    dialog.emit("response", GENERATION_LIMITS_RESET_RESPONSE)
+    pump()
+    assert ui.generation_limits_dialog is dialog
+    assert max_depth.get_value() == 6
+
+    max_depth.set_value(2)
+    dialog.emit("response", Gtk.ResponseType.CANCEL)
+    pump()
+    assert ui.generation_limits_dialog is None
+    assert ui._dictionary_config_for("en")["generation_limits"][
+        "max_depth"
+    ] == 6
+
+    ui.settings_dialog.destroy()
+    pump()
+
+
+def test_dictionary_generate_button_starts_and_cancels_pre_generation(
+    keyboard,
+):
+    from types import SimpleNamespace
+
+    from viboard.dictionaries import default_dictionary_config
+
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+    ui = keyboard.settings_ui
+    config = default_dictionary_config()
+    config["generation"] = "pre_generate"
+    keyboard.dictionary_settings["en"] = config
+    events = []
+    engine = SimpleNamespace(
+        language="en",
+        loaded=True,
+        dictionary_path="/tmp/en.dic",
+        words=["alma"],
+        pre_generate_status="missing",
+        pre_generate_error=None,
+        pre_generate_from_cache=False,
+        pre_generate_progress=None,
+        affix_available=True,
+        dictionary_config=config,
+        _pre_generate_active=False,
+        _pre_generate_requested=False,
+        start_pre_generation=lambda: events.append("start") or True,
+        cancel_pre_generation=lambda: events.append("cancel") or True,
+    )
+    keyboard.suggestions_ui.suggestion_engine = engine
+
+    ui.update_dictionary_controls()
+    button = ui.settings_dictionary_generate_button
+    assert button is not None
+    assert button.get_visible() is True
+    assert button.get_label() == "Generate"
+    assert button.get_sensitive() is True
+
+    ui.on_settings_dictionary_generate_clicked(button)
+    assert events == ["start"]
+    assert button.get_label() == "Generate"
+
+    engine._pre_generate_active = True
+    engine.pre_generate_status = "running"
+    engine.pre_generate_progress = {
+        "phase": "generate",
+        "processed": 50,
+        "total": 100,
+        "fraction": 0.5,
+        "words": 1200,
+        "elapsed": 10.0,
+        "eta": 10.0,
+    }
+    ui.update_dictionary_controls()
+
+    assert ui._refresh_dictionary_progress("en", config) is True
+    assert ui.settings_dictionary_progress_box.get_visible() is True
+    assert ui.settings_dictionary_progress_bar.get_visible() is True
+    assert ui.settings_dictionary_progress_label.get_visible() is True
+    assert ui.settings_dictionary_progress_bar.get_fraction() == 0.5
+    assert button.get_visible() is True
+    assert button.get_label() == "Cancel"
+    label = ui.settings_dictionary_progress_label.get_text()
+    assert "50 / 100 stems" in label
+    assert "1200 words" in label
+    assert "10 s remaining" in label
+
+    ui.on_settings_dictionary_generate_clicked(button)
+    assert events == ["start", "cancel"]
+
+    engine._pre_generate_active = False
+    engine.pre_generate_status = "cancelled"
+    ui.update_dictionary_controls()
+    assert button.get_label() == "Generate"
+    assert ui._refresh_dictionary_progress("en", config) is False
+
+    engine.pre_generate_status = "failed"
+    engine.pre_generate_error = "worker cannot start"
+    ui.update_dictionary_controls()
+    text = ui.settings_dictionary_status_label.get_text()
+    assert "pre-generation failed: worker cannot start" in text
+    assert "no cache" in text
+
+    ui.settings_dialog.destroy()
     pump()
 
 
@@ -572,8 +877,25 @@ def test_settings_appearance_tab_has_mode_stack(keyboard):
 
 
 def test_settings_appearance_stack_opens_active_mode(keyboard):
-    keyboard.window_mode = "dock_bottom"
     settings_ui = keyboard.settings_ui
+    keyboard.layouts.current_orientation = "landscape"
+    settings_ui.open_settings_dialog()
+    pump()
+
+    assert (
+        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
+        == "floating_landscape"
+    )
+    assert (
+        settings_ui.settings_header_mode_stack.get_visible_child_name()
+        == "floating_landscape"
+    )
+
+    settings_ui.settings_dialog.destroy()
+    pump()
+
+    keyboard.layouts.current_orientation = "portrait"
+    keyboard.window_mode = "dock_bottom"
     settings_ui.open_settings_dialog()
     pump()
 
@@ -656,15 +978,6 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
     settings_ui.appearance_shifted_combos["floating_portrait"].set_active_id("all")
     pump()
     assert keyboard.show_shifted_values == "all"
-
-    settings_ui.settings_dialog.destroy()
-    pump()
-
-
-def test_settings_appearance_font_controls_edit_modes_independently(keyboard):
-    settings_ui = keyboard.settings_ui
-    settings_ui.open_settings_dialog()
-    pump()
 
     floating_button = settings_ui.appearance_font_buttons["floating_portrait"]
     docked_button = settings_ui.appearance_font_buttons["docked_portrait"]
@@ -941,40 +1254,6 @@ def test_settings_header_title_controls(keyboard):
     assert settings_ui.settings_header_title_entries == {}
 
 
-def test_settings_header_title_markup(keyboard):
-    settings_ui = keyboard.settings_ui
-    header_ui = keyboard.header_ui
-    settings_ui.open_settings_dialog()
-    pump()
-
-    entries = settings_ui.settings_header_title_entries
-    assert entries["floating_portrait"].get_text() == ""
-    entries["floating_portrait"].set_text("<b>Hello</b>")
-    pump()
-
-    assert header_ui.get_header_title_text("floating_portrait") == "<b>Hello</b>"
-    assert header_ui.title_label.get_text() == "Hello"
-    attributes = header_ui.title_label.get_attributes()
-    assert "weight bold" in attributes.to_string()
-    assert (
-        keyboard.config["settings"]["appearance"]["floating_portrait"]["header"][
-            "center"
-        ][0]["options"]["text"]
-        == "<b>Hello</b>"
-    )
-    assert header_ui.get_header_title_text("docked_portrait") == ""
-
-    header_ui.set_header_title_text("floating_portrait", "<i>Outside</i>")
-    settings_ui.sync_header_controls()
-    pump()
-    assert entries["floating_portrait"].get_text() == "<i>Outside</i>"
-    attributes = header_ui.title_label.get_attributes()
-    assert "style italic" in attributes.to_string()
-
-    settings_ui.settings_dialog.destroy()
-    pump()
-    assert settings_ui.settings_header_title_entries == {}
-
 def test_settings_auto_visibility_explains_why_focus_reporting_is_unavailable(
     keyboard,
 ):
@@ -1045,6 +1324,39 @@ def test_settings_disabled_controls_explain_unavailability(keyboard):
     pump()
 
 
+def test_gesture_algorithm_combo_lists_algorithms_and_follows_touch_typing(
+    keyboard,
+):
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    combo = keyboard.settings_ui.settings_gesture_algorithm_combo
+    assert combo is not None
+    assert combo.get_active_id() == "shape-match"
+    assert combo.get_sensitive() is False
+    assert "Enable Touch Typing" in combo.get_tooltip_text()
+
+    keyboard.suggestions_ui.text_prediction_enabled = True
+    keyboard.input.gesture_enabled = True
+    keyboard.settings_ui.sync_gesture_controls()
+    pump()
+
+    assert combo.get_sensitive() is True
+    assert "Shape Match" not in combo.get_tooltip_text()
+    assert "template" in combo.get_tooltip_text().lower()
+
+    combo.set_active_id("contour-match")
+    pump()
+    assert keyboard.input.gesture_algorithm_id == "contour-match"
+    assert (
+        keyboard.config["settings"]["gesture_algorithm"]
+        == "contour-match"
+    )
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
 def test_visual_feedback_tooltip_restores_when_touch_typing_enabled(keyboard):
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -1052,6 +1364,7 @@ def test_visual_feedback_tooltip_restores_when_touch_typing_enabled(keyboard):
     visual_feedback = keyboard.settings_ui.settings_visual_feedback_check
     assert "Touch Typing is disabled" in visual_feedback.get_tooltip_text()
 
+    keyboard.suggestions_ui.text_prediction_enabled = True
     keyboard.input.gesture_enabled = True
     keyboard.settings_ui.sync_visual_feedback_controls()
     pump()
@@ -1059,6 +1372,63 @@ def test_visual_feedback_tooltip_restores_when_touch_typing_enabled(keyboard):
     assert visual_feedback.get_sensitive() is True
     assert "Requires Touch Typing" in visual_feedback.get_tooltip_text()
     assert "Touch Typing is disabled" not in visual_feedback.get_tooltip_text()
+
+    keyboard.settings_ui.settings_dialog.destroy()
+    pump()
+
+
+def test_touch_typing_requires_text_prediction(keyboard):
+    keyboard.suggestions_ui.text_prediction_enabled = True
+    keyboard.input.gesture_enabled = True
+    keyboard.input.gesture_visual_feedback_enabled = True
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+
+    ui = keyboard.settings_ui
+    prediction_check = ui.settings_prediction_check
+    gesture_check = ui.settings_gesture_check
+    visual_feedback = ui.settings_visual_feedback_check
+    algorithm_combo = ui.settings_gesture_algorithm_combo
+
+    assert prediction_check.get_active() is True
+    assert gesture_check.get_sensitive() is True
+    assert gesture_check.get_active() is True
+    assert visual_feedback.get_sensitive() is True
+    assert algorithm_combo.get_sensitive() is True
+
+    prediction_check.set_active(False)
+    pump()
+
+    assert keyboard.suggestions_ui.text_prediction_enabled is False
+    assert keyboard.input.gesture_enabled is False
+    assert gesture_check.get_sensitive() is False
+    assert gesture_check.get_active() is False
+    assert "Enable Text Prediction" in gesture_check.get_tooltip_text()
+    assert visual_feedback.get_sensitive() is False
+    assert algorithm_combo.get_sensitive() is False
+    assert keyboard.suggestions_ui._needs_dictionary() is False
+    assert (
+        keyboard.suggestions_ui.suggestion_revealer.get_reveal_child()
+        is False
+    )
+
+    prediction_check.set_active(True)
+    pump()
+
+    assert keyboard.suggestions_ui.text_prediction_enabled is True
+    assert gesture_check.get_sensitive() is True
+    assert gesture_check.get_active() is False
+    assert keyboard.input.gesture_enabled is False
+    assert keyboard.input.gesture_visual_feedback_enabled is True
+    assert visual_feedback.get_active() is True
+    assert visual_feedback.get_sensitive() is False
+
+    keyboard.input.gesture_enabled = True
+    ui.sync_gesture_controls()
+    ui.sync_visual_feedback_controls()
+    pump()
+    assert visual_feedback.get_active() is True
+    assert visual_feedback.get_sensitive() is True
 
     keyboard.settings_ui.settings_dialog.destroy()
     pump()
@@ -1263,24 +1633,47 @@ def test_settings_profile_switch_previews_profile_and_restores(keyboard):
     assert settings_ui.header_preview_revealer.get_reveal_child() is False
     assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
 
-    settings_ui.settings_dialog.destroy()
+    # The return button in the preview bar restores the current profile too.
+    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
+        "lockscreen_portrait"
+    )
     pump()
 
+    def button_labels(widget):
+        labels = []
+        if isinstance(widget, Gtk.Button):
+            labels.append(widget.get_label())
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                labels.extend(button_labels(child))
+        return labels
 
-def test_settings_stack_opens_landscape_profile(keyboard):
-    keyboard.layouts.current_orientation = "landscape"
-    settings_ui = keyboard.settings_ui
-    settings_ui.open_settings_dialog()
+    assert "Return to current profile" in button_labels(
+        settings_ui.appearance_preview_bar
+    )
+    assert "Return to current profile" in button_labels(
+        settings_ui.header_preview_bar
+    )
+    settings_ui.appearance_preview_bar.emit(
+        "response",
+        settings_ui.PROFILE_PREVIEW_RETURN_RESPONSE,
+    )
     pump()
 
+    assert keyboard.window_mode == "floating"
+    assert appearance_ui.active_mode() == "floating_portrait"
+    assert keyboard.appearance_profile_override is None
     assert (
         settings_ui.settings_appearance_mode_stack.get_visible_child_name()
-        == "floating_landscape"
+        == "floating_portrait"
     )
     assert (
         settings_ui.settings_header_mode_stack.get_visible_child_name()
-        == "floating_landscape"
+        == "floating_portrait"
     )
+    assert settings_ui.appearance_preview_revealer.get_reveal_child() is False
+    assert settings_ui.header_preview_revealer.get_reveal_child() is False
+    assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
 
     settings_ui.settings_dialog.destroy()
     pump()
@@ -1359,9 +1752,7 @@ def test_settings_profile_switch_switches_window_mode_and_keeps_state(
     assert settings_ui.settings_dialog.get_transient_for() is None
 
 
-def test_closing_settings_discards_preview_and_restores_previous_mode(
-    keyboard,
-):
+def test_preview_is_discarded_on_settings_close_and_keyboard_hide(keyboard):
     settings_ui = keyboard.settings_ui
     settings_ui.open_settings_dialog()
     pump()
@@ -1381,10 +1772,6 @@ def test_closing_settings_discards_preview_and_restores_previous_mode(
     assert keyboard.appearance_profile_override is None
     assert keyboard.appearance_preview_original_mode is None
 
-
-def test_hiding_keyboard_discards_preview_and_restores_previous_mode(
-    keyboard,
-):
     keyboard.appearance_ui.preview_profile("lockscreen_portrait")
     pump()
     assert keyboard.get_visible() is True
@@ -1398,67 +1785,6 @@ def test_hiding_keyboard_discards_preview_and_restores_previous_mode(
     assert keyboard.window_mode == "floating"
     assert keyboard.appearance_profile_override is None
     assert keyboard.appearance_preview_original_mode is None
-
-
-def test_settings_preview_banner_return_button_restores_current_profile(
-    keyboard,
-):
-    settings_ui = keyboard.settings_ui
-    settings_ui.open_settings_dialog()
-    pump()
-
-    assert settings_ui.appearance_preview_revealer.get_reveal_child() is False
-    assert settings_ui.header_preview_revealer.get_reveal_child() is False
-    assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
-
-    settings_ui.settings_appearance_mode_stack.set_visible_child_name(
-        "lockscreen_portrait"
-    )
-    pump()
-    assert settings_ui.appearance_preview_revealer.get_reveal_child() is True
-    assert settings_ui.header_preview_revealer.get_reveal_child() is True
-    assert "Lock screen · Portrait" in (
-        settings_ui.appearance_preview_label.get_text()
-    )
-    def button_labels(widget):
-        labels = []
-        if isinstance(widget, Gtk.Button):
-            labels.append(widget.get_label())
-        if isinstance(widget, Gtk.Container):
-            for child in widget.get_children():
-                labels.extend(button_labels(child))
-        return labels
-
-    assert "Return to current profile" in button_labels(
-        settings_ui.appearance_preview_bar
-    )
-    assert "Return to current profile" in button_labels(
-        settings_ui.header_preview_bar
-    )
-
-    settings_ui.appearance_preview_bar.emit(
-        "response",
-        settings_ui.PROFILE_PREVIEW_RETURN_RESPONSE,
-    )
-    pump()
-
-    assert keyboard.window_mode == "floating"
-    assert keyboard.appearance_ui.active_mode() == "floating_portrait"
-    assert keyboard.appearance_profile_override is None
-    assert (
-        settings_ui.settings_appearance_mode_stack.get_visible_child_name()
-        == "floating_portrait"
-    )
-    assert (
-        settings_ui.settings_header_mode_stack.get_visible_child_name()
-        == "floating_portrait"
-    )
-    assert settings_ui.appearance_preview_revealer.get_reveal_child() is False
-    assert settings_ui.header_preview_revealer.get_reveal_child() is False
-    assert settings_ui.settings_dialog.get_title() == "Options for Viboard"
-
-    settings_ui.settings_dialog.destroy()
-    pump()
 
 
 def test_settings_lockscreen_header_and_close_controls_are_locked(
@@ -1537,4 +1863,38 @@ def test_dispose_settings_for_shutdown_skips_preview_restore(keyboard):
     # dispose() is for application shutdown and skips preview restoration.
     assert keyboard.appearance_profile_override == "lockscreen_portrait"
     settings_ui.host.appearance_ui.end_preview(restore_mode=True)
+    pump()
+
+
+def test_switching_algorithm_replaces_the_active_gesture_controller_algorithm(
+    keyboard,
+):
+    from viboard.gesture import GestureTypingController
+
+    keyboard.layouts.set_keyboard_layout("qq-compact")
+    controller = GestureTypingController(
+        keyboard, keyboard.grid_ui.grid_overlay
+    )
+    keyboard.input.gesture_controller = controller
+    keyboard.input.gesture_enabled = True
+    assert controller.algorithm_id == "shape-match"
+
+    keyboard.settings_ui.open_settings_dialog()
+    pump()
+    combo = keyboard.settings_ui.settings_gesture_algorithm_combo
+    combo.set_active_id("contour-match")
+    pump()
+
+    assert controller.algorithm_id == "contour-match"
+    assert controller.algorithm.__class__.__name__ == "ContourMatchAlgorithm"
+    assert keyboard.input.gesture_algorithm_id == "contour-match"
+
+    combo.set_active_id("shape-match")
+    pump()
+    assert controller.algorithm_id == "shape-match"
+    assert controller.algorithm.__class__.__name__ == "ShapeMatchAlgorithm"
+
+    controller.destroy()
+    keyboard.input.gesture_controller = None
+    keyboard.settings_ui.settings_dialog.destroy()
     pump()

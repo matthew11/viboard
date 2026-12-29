@@ -1,8 +1,14 @@
 """Keyboard theme controller: resolve active theme and render it."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
 from .gtk import GLib
 from .renderers import CssRenderer
 from .styles import DEFAULT_STYLE_ID, get_style
+from .styles.base import DEFAULT_FEEDBACK_STYLE, FeedbackStyle, StyleSpec
 from .styles.colors import (
     MODIFIER_HATCH_ALPHA,
     accent_color_rgb,
@@ -14,17 +20,17 @@ from .styles.colors import (
     readable_text_rgb,
     relative_luminance,
 )
-from .theme_library import DEFAULT_THEME_ID, ThemeLibrary
+from .theme_library import DEFAULT_THEME_ID, Theme, ThemeLibrary
 
 
 class ThemeController:
     """Own the theme library, active theme resolution and CSS lifecycle."""
 
-    def __init__(self, host):
+    def __init__(self, host: Any) -> None:
         self.host = host
-        self.opacity = "0.90"
-        self._opacity_css_pending = False
-        self._preview = None
+        self.opacity: str = "0.90"
+        self._opacity_css_pending: bool = False
+        self._preview: tuple[StyleSpec, dict[str, Any]] | None = None
         keyboard_settings = getattr(host, "keyboard_settings", None)
         shared_library = getattr(
             keyboard_settings, "theme_library", None
@@ -42,10 +48,10 @@ class ThemeController:
         self.renderer = CssRenderer(host)
         self.css_provider = self.renderer.css_provider
 
-    def remove_css_provider(self):
+    def remove_css_provider(self) -> None:
         self.renderer.remove()
 
-    def active_theme(self):
+    def active_theme(self) -> Theme | None:
         theme_id = getattr(self.host, "theme_id", DEFAULT_THEME_ID)
         theme = self.library.get(theme_id)
         if theme is not None:
@@ -56,7 +62,27 @@ class ThemeController:
             fallback = themes[0] if themes else None
         return fallback
 
-    def _fallback_theme(self, exclude_id=None):
+    def get_feedback_style(self) -> FeedbackStyle:
+        """Return theme-derived Cairo feedback colours for the current theme."""
+        if self._preview is not None:
+            style, params = self._preview
+        else:
+            theme = self.active_theme()
+            if theme is None:
+                return DEFAULT_FEEDBACK_STYLE
+            style = get_style(theme.style) or get_style(DEFAULT_STYLE_ID)
+            params = theme.params
+        if style is None:
+            return DEFAULT_FEEDBACK_STYLE
+        try:
+            feedback = style.resolve_feedback(params)
+        except Exception:
+            return DEFAULT_FEEDBACK_STYLE
+        if isinstance(feedback, FeedbackStyle):
+            return feedback
+        return DEFAULT_FEEDBACK_STYLE
+
+    def _fallback_theme(self, exclude_id: str | None = None) -> Theme | None:
         theme = self.library.get(DEFAULT_THEME_ID)
         if theme is not None and theme.id != exclude_id:
             return theme
@@ -65,19 +91,21 @@ class ThemeController:
                 return candidate
         return None
 
-    def preview_theme(self, style_id, params):
+    def preview_theme(
+        self, style_id: str, params: Mapping[str, Any]
+    ) -> bool:
         """Render unsaved theme parameters without changing the library."""
         style = get_style(style_id)
         if style is None:
             return False
         try:
-            normalized = style.normalize_params(params)
+            normalized = style.normalize_params(dict(params))
         except Exception:
             return False
         self._preview = (style, normalized)
         return self.apply_css()
 
-    def clear_preview(self):
+    def clear_preview(self) -> bool:
         """Drop an unsaved theme-editor preview and restore the active theme."""
         if self._preview is None:
             return False
@@ -85,7 +113,7 @@ class ThemeController:
         self.apply_css()
         return True
 
-    def apply_css(self):
+    def apply_css(self) -> bool:
         try:
             opacity = float(self.opacity)
         except (TypeError, ValueError):
@@ -129,12 +157,14 @@ class ThemeController:
             )
         return rendered
 
-    def _notify_backdrop(self, style, params, opacity):
+    def _notify_backdrop(
+        self, style: StyleSpec, params: Mapping[str, Any], opacity: float
+    ) -> None:
         backdrop = getattr(self.host, "backdrop_ui", None)
         if backdrop is not None:
             backdrop.update(style, params, opacity)
 
-    def set_opacity(self, value):
+    def set_opacity(self, value: Any) -> None:
         try:
             opacity = max(0.0, min(1.0, float(value)))
         except (TypeError, ValueError):
@@ -145,14 +175,14 @@ class ThemeController:
         self._opacity_css_pending = True
         GLib.idle_add(self.apply_opacity_css)
 
-    def apply_opacity_css(self):
+    def apply_opacity_css(self) -> bool:
         self._opacity_css_pending = False
         self.apply_css()
         return False
 
     # -- Legacy palette inspection helpers ------------------------------
 
-    def get_modifier_state_palette(self):
+    def get_modifier_state_palette(self) -> dict[str, tuple[int, int, int]]:
         """Return contrast-checked colors for the modifier button states."""
         theme = self.active_theme()
         style_id = theme.style if theme is not None else DEFAULT_STYLE_ID
@@ -184,7 +214,9 @@ class ThemeController:
             ),
         }
 
-    def get_color_label_for(self, style_variant, bg_color):
+    def get_color_label_for(
+        self, style_variant: str, bg_color: str
+    ) -> str | None:
         if style_variant == "onboard":
             theme = self.library.get(DEFAULT_THEME_ID)
             return theme.name if theme is not None else "Onboard Droid Theme"
@@ -195,7 +227,9 @@ class ThemeController:
             return theme.name if theme is not None else None
         return None
 
-    def get_color_index_for(self, style_variant, bg_color):
+    def get_color_index_for(
+        self, style_variant: str, bg_color: str
+    ) -> int:
         if style_variant == "onboard":
             theme_id = DEFAULT_THEME_ID
         elif style_variant == "enhanced":
@@ -212,11 +246,13 @@ class ThemeController:
         except ValueError:
             return -1
 
-    def get_active_theme_name(self):
+    def get_active_theme_name(self) -> str | None:
         theme = self.active_theme()
         return theme.name if theme is not None else None
 
-    def get_active_theme_short_label(self, name=None):
+    def get_active_theme_short_label(
+        self, name: str | None = None
+    ) -> str:
         if name is None:
             name = self.get_active_theme_name()
         if name is None:
@@ -226,13 +262,13 @@ class ThemeController:
         return name
 
     # Backward-compatible aliases for callers using the old color wording.
-    def get_color_active_label(self):
+    def get_color_active_label(self) -> str | None:
         return self.get_active_theme_name()
 
-    def get_color_short_label(self, label=None):
+    def get_color_short_label(self, label: str | None = None) -> str:
         return self.get_active_theme_short_label(label)
 
-    def get_color_active_index(self):
+    def get_color_active_index(self) -> int:
         theme_id = getattr(self.host, "theme_id", DEFAULT_THEME_ID)
         try:
             return self.library.selector_ids().index(theme_id)

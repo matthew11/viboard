@@ -127,6 +127,7 @@ class VirtualKeyboard(Gtk.Window):
     xkb_arrangement = shared_setting("xkb_arrangement")
     layout_preferences = shared_setting("layout_preferences")
     layout_states = shared_setting("layout_states")
+    dictionary_settings = shared_setting("dictionary_settings")
     auto_show_on_focus = shared_setting("auto_show_on_focus")
     auto_hide_enabled = shared_setting("auto_hide_enabled")
     auto_visibility_enabled = shared_setting("auto_visibility_enabled")
@@ -351,6 +352,8 @@ class VirtualKeyboard(Gtk.Window):
             Gtk.RevealerTransitionType.SLIDE_DOWN
         )
         self.suggestions_ui.suggestion_revealer.set_no_show_all(True)
+        self.suggestions_ui.suggestion_revealer.set_hexpand(True)
+        self.suggestions_ui.suggestion_revealer.set_halign(Gtk.Align.FILL)
         self.suggestions_ui.suggestion_revealer.set_reveal_child(
             self.suggestions_ui.text_prediction_enabled
         )
@@ -359,8 +362,9 @@ class VirtualKeyboard(Gtk.Window):
             orientation=Gtk.Orientation.HORIZONTAL, spacing=4
         )
         self.suggestions_ui.suggestion_bar.set_name("suggestion-bar")
+        self.suggestions_ui.suggestion_bar.set_hexpand(True)
         self.suggestions_ui.suggestion_bar.set_margin_start(3)
-        self.suggestions_ui.suggestion_bar.set_margin_end(3)
+        self.suggestions_ui.suggestion_bar.set_margin_end(0)
         self.suggestions_ui.suggestion_bar.set_margin_top(3)
         self.suggestions_ui.suggestion_bar.set_margin_bottom(1)
         self.suggestions_ui.suggestion_revealer.add(
@@ -371,7 +375,7 @@ class VirtualKeyboard(Gtk.Window):
         grid_overlay = Gtk.Overlay()
         self.grid_ui.grid_overlay = grid_overlay
         content.pack_start(
-            self.suggestions_ui.suggestion_revealer, False, False, 0
+            self.suggestions_ui.suggestion_revealer, False, True, 0
         )
         self.suggestions_ui.update_suggestion_bar_visibility()
         content.pack_start(grid_overlay, True, True, 0)
@@ -424,7 +428,10 @@ class VirtualKeyboard(Gtk.Window):
 
         self.grid_ui.rebuild_keyboard_grid()
 
-        if self.input.gesture_enabled:
+        if (
+            self.input.gesture_enabled
+            and self.suggestions_ui.text_prediction_enabled
+        ):
             self.input.enable_gesture_typing(sync_controls=False, save=False)
 
         self.input.sync_caps_lock_from_system(connect=True)

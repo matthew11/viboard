@@ -1,7 +1,6 @@
 """Key press handling, modifiers and input emission."""
 
 import importlib
-import sys
 import time
 
 from .constants import (
@@ -25,6 +24,11 @@ from .constants import (
     MODIFIER_STATE_CLASSES,
     MODIFIER_STATES,
 )
+from .gesture_algorithms import (
+    DEFAULT_GESTURE_ALGORITHM_ID,
+    normalize_algorithm_id,
+)
+from .gesture_model import TraceSample
 from .gtk import Gdk, GLib, Gtk
 from .layouts import KeyAlternative
 from .modifier_options import ModifierOptionsPanel
@@ -47,6 +51,7 @@ class KeyboardInputController(ControllerBase):
         self.gesture_controller = None
         self.gesture_enabled = True
         self.gesture_visual_feedback_enabled = True
+        self.gesture_algorithm_id = DEFAULT_GESTURE_ALGORITHM_ID
         self.alternatives_popup = None
         self.modifier_options_popover = None
         self._modifier_options_panel = None
@@ -54,6 +59,8 @@ class KeyboardInputController(ControllerBase):
         self._press_widget = None
         self._press_key_event = None
         self._press_anchor = None
+        self._press_started_at = None
+        self._press_pending_samples = []
         self._press_state = None
         self._press_hold_action = None
         self._press_can_gesture = False
@@ -137,12 +144,25 @@ class KeyboardInputController(ControllerBase):
     def enable_gesture_typing(self, sync_controls=True, save=True):
         if self.host.lockscreen_mode:
             return
+        if not self.host.suggestions_ui.text_prediction_enabled:
+            if self.gesture_enabled or self.gesture_controller is not None:
+                self.disable_gesture_typing(
+                    sync_controls=sync_controls, save=save
+                )
+            elif sync_controls:
+                self.host.settings_ui.sync_gesture_controls()
+                self.host.settings_ui.sync_visual_feedback_controls()
+            return
         if self.gesture_controller is None:
             gesture_module = importlib.import_module(f"{__package__}.gesture")
             self.gesture_controller = gesture_module.GestureTypingController(
                 self.host,
                 self.host.grid_ui.grid_overlay,
             )
+            if self.gesture_controller.algorithm_id is not None:
+                self.gesture_algorithm_id = (
+                    self.gesture_controller.algorithm_id
+                )
             self.gesture_controller.refresh_layout_cache()
             self.gesture_controller.queue_overlay_draw()
         self.gesture_controller.set_visual_feedback_enabled(
@@ -172,12 +192,29 @@ class KeyboardInputController(ControllerBase):
             self.host.suggestions_ui.update_suggestions()
         self.host.suggestions_ui.refresh_dictionary_needs()
 
-        sys.modules.pop(f"{__package__}.gesture", None)
         if sync_controls:
             self.host.settings_ui.sync_gesture_controls()
             self.host.settings_ui.sync_visual_feedback_controls()
         if save:
             self.host.settings_io.save_settings()
+
+    def set_gesture_algorithm(
+        self, algorithm_id, sync_controls=True, save=True
+    ):
+        normalized_id = normalize_algorithm_id(algorithm_id)
+        if self.gesture_controller is not None:
+            if not self.gesture_controller.set_algorithm(normalized_id):
+                if sync_controls:
+                    self.host.settings_ui.sync_gesture_controls()
+                return False
+            self.gesture_algorithm_id = self.gesture_controller.algorithm_id
+        else:
+            self.gesture_algorithm_id = normalized_id
+        if sync_controls:
+            self.host.settings_ui.sync_gesture_controls()
+        if save:
+            self.host.settings_io.save_settings()
+        return True
 
     def modifier_action_attribute(self, gesture):
         return {
@@ -424,7 +461,8 @@ class KeyboardInputController(ControllerBase):
             return True
 
         self.cancel_press_session()
-        self.host.suggestions_ui.clear_suggestion_override(update=False)
+        if key_event != "Backspace":
+            self.host.suggestions_ui.clear_suggestion_override(update=False)
 
         if event.button == 3:
             if key_event not in self.modifiers:
@@ -461,7 +499,8 @@ class KeyboardInputController(ControllerBase):
             return True
 
         self.cancel_press_session()
-        self.host.suggestions_ui.clear_suggestion_override(update=False)
+        if key_event != "Backspace":
+            self.host.suggestions_ui.clear_suggestion_override(update=False)
 
         if event.button == 3:
             if key_event not in self.modifiers:
@@ -760,6 +799,13 @@ class KeyboardInputController(ControllerBase):
         self._press_widget = widget
         self._press_key_event = key_event
         self._press_anchor = self.get_overlay_point(widget, event)
+        self._press_started_at = time.monotonic() if can_gesture else None
+        self._press_pending_samples = []
+        if can_gesture:
+            anchor_x, anchor_y = self._press_anchor
+            self._press_pending_samples.append(
+                TraceSample(anchor_x, anchor_y, 0.0)
+            )
         self._press_state = "pending"
         self._press_hold_action = hold_action
         self._press_can_gesture = can_gesture
@@ -803,6 +849,8 @@ class KeyboardInputController(ControllerBase):
         self._press_widget = None
         self._press_key_event = None
         self._press_anchor = None
+        self._press_started_at = None
+        self._press_pending_samples = []
         self._press_state = None
         self._press_hold_action = None
         self._press_can_gesture = False
@@ -813,6 +861,7 @@ class KeyboardInputController(ControllerBase):
     def can_start_gesture(self, key_event):
         return (
             self.gesture_controller is not None
+            and self.host.suggestions_ui.text_prediction_enabled
             and self.gesture_controller.can_start_gesture(key_event)
         )
 
@@ -823,9 +872,28 @@ class KeyboardInputController(ControllerBase):
             translated = (allocation.x, allocation.y)
         return (translated[0] + event.x, translated[1] + event.y)
 
+    def get_gesture_elapsed_ms(self, now=None):
+        if self._press_started_at is None:
+            return None
+        if now is None:
+            now = time.monotonic()
+        return max(0.0, (now - self._press_started_at) * 1000.0)
+
     def get_gesture_start_distance(self):
         if self.gesture_controller is not None:
-            pitch = self.gesture_controller.gesture_key_pitch
+            get_pitch = getattr(
+                self.gesture_controller,
+                "get_reference_key_pitch",
+                None,
+            )
+            if get_pitch is not None:
+                pitch = get_pitch()
+            else:
+                pitch = getattr(
+                    self.gesture_controller,
+                    "gesture_key_pitch",
+                    self.host.BASE_KEY_HEIGHT,
+                )
         else:
             pitch = self.host.BASE_KEY_HEIGHT
         return max(
@@ -860,6 +928,8 @@ class KeyboardInputController(ControllerBase):
             return False
 
         self._press_state = "alternatives"
+        self._press_started_at = None
+        self._press_pending_samples = []
         popup = self.ensure_alternatives_popup()
         popup.show_options(
             self._press_widget,
@@ -882,7 +952,11 @@ class KeyboardInputController(ControllerBase):
 
         if self._press_state == "swipe":
             if self.gesture_controller is not None:
-                self.gesture_controller.handle_key_motion(widget, event)
+                self.gesture_controller.handle_key_motion(
+                    widget,
+                    event,
+                    elapsed_ms=self.get_gesture_elapsed_ms(),
+                )
             return False
 
         if self._press_state != "pending" or not self._press_can_gesture:
@@ -893,6 +967,13 @@ class KeyboardInputController(ControllerBase):
         if anchor is None:
             return False
 
+        self._press_pending_samples.append(
+            TraceSample(
+                point[0],
+                point[1],
+                self.get_gesture_elapsed_ms(),
+            )
+        )
         delta_x = point[0] - anchor[0]
         delta_y = point[1] - anchor[1]
         threshold = self.get_gesture_start_distance()
@@ -901,11 +982,12 @@ class KeyboardInputController(ControllerBase):
 
         self._press_state = "swipe"
         self.stop_key_repeat()
+        samples = self._press_pending_samples
+        self._press_pending_samples = []
         if self.gesture_controller is not None:
-            self.gesture_controller.begin_gesture_at(
-                widget, self._press_key_event, anchor
+            self.gesture_controller.begin_gesture_with_samples(
+                widget, self._press_key_event, samples
             )
-            self.gesture_controller.handle_key_motion(widget, event)
         return False
 
     def clear_button_state(self, widget):
@@ -961,7 +1043,10 @@ class KeyboardInputController(ControllerBase):
             handled = False
             if self.gesture_controller is not None:
                 handled = self.gesture_controller.handle_key_release(
-                    widget, event, press_key_event
+                    widget,
+                    event,
+                    press_key_event,
+                    elapsed_ms=self.get_gesture_elapsed_ms(),
                 )
             if not handled and not self._press_primary_emitted:
                 self.emit_press_key(press_key_event)
@@ -1011,6 +1096,8 @@ class KeyboardInputController(ControllerBase):
             ):
                 return False
             self._press_state = "repeat"
+            self._press_started_at = None
+            self._press_pending_samples = []
             if not self._press_primary_emitted:
                 self.emit_press_key(key_event, keep_modifiers=True)
                 self._press_modifier_reset_pending = True

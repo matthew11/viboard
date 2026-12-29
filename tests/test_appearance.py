@@ -432,6 +432,25 @@ def test_copy_appearance_keeps_target_header_and_persists(keyboard):
     assert saved["opacity"] == "0.50"
     assert saved["header"]["height"] == 88
 
+    # Copying to the active profile updates the live window too.
+    active_target = appearance_ui.active_mode()
+    appearance_ui.set_theme(source, "pink")
+    appearance_ui.set_opacity(source, 0.35)
+    appearance_ui.set_show_altgr_values(source, True)
+    appearance_ui.set_key_font_family(source, "Noto Sans")
+    keyboard.header_ui.set_header_height(source, 90)
+    target_header_height = keyboard.header_ui.get_header_height(active_target)
+
+    assert appearance_ui.copy_appearance(source, active_target) is True
+
+    assert keyboard.theme_id == "pink"
+    assert keyboard.theme.opacity == "0.35"
+    assert keyboard.show_altgr_values is True
+    assert keyboard.key_font_family == "Noto Sans"
+    assert keyboard.header_ui.get_header_height(active_target) == (
+        target_header_height
+    )
+
 
 def test_copy_header_keeps_target_visuals_and_applies_when_active(keyboard):
     appearance_ui = keyboard.appearance_ui
@@ -462,27 +481,36 @@ def test_copy_header_keeps_target_visuals_and_applies_when_active(keyboard):
     keyboard.header_ui.set_header_title_text(target, "Changed")
     assert keyboard.header_ui.get_header_title_text(source) == "Copied title"
 
+    # Copying into the lock-screen profile strips forbidden header items.
+    lockscreen = APPEARANCE_LOCKSCREEN_PORTRAIT
+    layout = appearance_ui.get_header(target)
+    layout["left"] = [
+        {"id": "layout_selector", "options": {}},
+        {"id": "auto_visibility", "options": {}},
+        {"id": "menu", "options": {}},
+        {"id": "theme_selector", "options": {}},
+    ]
+    layout["right"] = [
+        {"id": "dock_bottom", "options": {}},
+        {"id": "opacity", "options": {}},
+    ]
+    appearance_ui.set_header(target, layout)
 
-def test_copy_appearance_to_active_profile_updates_live_window(keyboard):
-    appearance_ui = keyboard.appearance_ui
-    source = APPEARANCE_FLOATING_LANDSCAPE
-    target = appearance_ui.active_mode()
-    theme_id = "pink"
+    assert appearance_ui.copy_header(target, lockscreen) is True
+    header = appearance_ui.get_header(lockscreen)
+    assert [item["id"] for item in header["left"]] == [
+        "layout_selector",
+        "theme_selector",
+    ]
+    assert [item["id"] for item in header["right"]] == ["opacity"]
 
-    appearance_ui.set_theme(source, theme_id)
-    appearance_ui.set_opacity(source, 0.35)
-    appearance_ui.set_show_altgr_values(source, True)
-    appearance_ui.set_key_font_family(source, "Noto Sans")
-    keyboard.header_ui.set_header_height(source, 90)
-    target_header_height = keyboard.header_ui.get_header_height(target)
-
-    assert appearance_ui.copy_appearance(source, target) is True
-
-    assert keyboard.theme_id == theme_id
-    assert keyboard.theme.opacity == "0.35"
-    assert keyboard.show_altgr_values is True
-    assert keyboard.key_font_family == "Noto Sans"
-    assert keyboard.header_ui.get_header_height(target) == target_header_height
+    header_ui = keyboard.header_ui
+    assert not header_ui.add_header_item(lockscreen, "left", "menu")
+    assert not header_ui.add_header_item(
+        lockscreen, "left", "auto_visibility"
+    )
+    assert not header_ui.add_header_item(lockscreen, "left", "dock_top")
+    assert header_ui.add_header_item(lockscreen, "left", "key_repeat")
 
 
 def test_parse_lockscreen_profiles_strips_invalid_lockscreen_items():
@@ -650,37 +678,6 @@ def test_lockscreen_profile_override_clears_on_orientation_change(
     )
 
 
-def test_copy_header_into_lockscreen_profile_removes_forbidden_items(keyboard):
-    source = APPEARANCE_FLOATING_PORTRAIT
-    target = APPEARANCE_LOCKSCREEN_PORTRAIT
-    layout = keyboard.appearance_ui.get_header(source)
-    layout["left"] = [
-        {"id": "layout_selector", "options": {}},
-        {"id": "auto_visibility", "options": {}},
-        {"id": "menu", "options": {}},
-        {"id": "theme_selector", "options": {}},
-    ]
-    layout["right"] = [
-        {"id": "dock_bottom", "options": {}},
-        {"id": "opacity", "options": {}},
-    ]
-    keyboard.appearance_ui.set_header(source, layout)
-
-    assert keyboard.appearance_ui.copy_header(source, target) is True
-    header = keyboard.appearance_ui.get_header(target)
-    assert [item["id"] for item in header["left"]] == [
-        "layout_selector",
-        "theme_selector",
-    ]
-    assert [item["id"] for item in header["right"]] == ["opacity"]
-
-    header_ui = keyboard.header_ui
-    assert not header_ui.add_header_item(target, "left", "menu")
-    assert not header_ui.add_header_item(target, "left", "auto_visibility")
-    assert not header_ui.add_header_item(target, "left", "dock_top")
-    assert header_ui.add_header_item(target, "left", "key_repeat")
-
-
 def test_lockscreen_orientation_switch_applies_matching_profile(
     make_keyboard, monkeypatch
 ):
@@ -722,7 +719,7 @@ def test_profile_window_mode_mapping():
     )
 
 
-def test_show_switches_normal_window_mode_for_docked_profile(keyboard):
+def test_show_profile_switches_window_mode(keyboard):
     assert keyboard.window_mode == "floating"
     assert keyboard.appearance_ui.show_profile("docked_portrait") is True
     assert keyboard.window_mode == "dock_bottom"
@@ -734,12 +731,7 @@ def test_show_switches_normal_window_mode_for_docked_profile(keyboard):
     assert keyboard.window_mode == "floating"
     assert keyboard.appearance_profile_override == "floating_landscape"
 
-
-def test_show_lockscreen_profile_previews_in_docked_bottom_mode(keyboard):
-    assert keyboard.window_mode == "floating"
-    assert keyboard.appearance_ui.show_profile(
-        "lockscreen_portrait"
-    ) is True
+    assert keyboard.appearance_ui.show_profile("lockscreen_portrait") is True
     assert keyboard.window_mode == "dock_bottom"
     assert keyboard.appearance_profile_override == "lockscreen_portrait"
 

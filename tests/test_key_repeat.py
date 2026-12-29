@@ -2,15 +2,7 @@
 
 from viboard import window as window_module
 
-from helpers import pump
-
-
-class FakeEvent:
-    def __init__(self, button=1, x=5, y=5):
-        self.button = button
-        self.x = x
-        self.y = y
-        self.type = None
+from helpers import FakeEvent, pump
 
 
 def test_key_repeat_button_behaviour(keyboard):

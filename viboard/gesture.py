@@ -1,337 +1,168 @@
-import bisect
-import math
+"""Gesture capture, overlay feedback and word commit handling.
+
+The controller records raw pointer samples and the keyboard geometry, then
+hands one immutable request to the active decoding algorithm.  Algorithms own
+normalization, key routing, scoring and their caches; the controller only owns
+the input interaction and the visible/committed result.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Sequence
+from typing import Any
 
 from .constants import SUGGESTION_LIMIT
+from .gesture_algorithms import (
+    DEFAULT_GESTURE_ALGORITHM_ID,
+    normalize_algorithm_id,
+)
+from .gesture_algorithms.loader import evict_algorithm_module, load_algorithm
+from .gesture_model import (
+    GestureLayout,
+    GestureLexicon,
+    GestureMorphology,
+    GestureRequest,
+    LayoutKey,
+    TraceSample,
+)
 from .gtk import GLib, Gtk
+from .styles.base import DEFAULT_FEEDBACK_STYLE, FeedbackStyle
 
-GESTURE_NEAREST_KEY_COUNT = 3
-GESTURE_SAMPLE_POINTS = 24
-GESTURE_MIN_PATH_KEYS = 3
-GESTURE_MIN_PATH_DISTANCE_FACTOR = 0.9
-GESTURE_POINT_SAMPLE_STEP_FACTOR = 0.12
 GESTURE_FEEDBACK_CLEAR_DELAY_MS = 180
 GESTURE_FEEDBACK_FRAME_DELAY_MS = 100
 GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR = 0.3
 
 
-def key_event_to_gesture_char(key_event):
-    if len(key_event) == 1 and key_event.isalpha():
-        return key_event.lower()
-    if key_event in {"-", "'"}:
-        return key_event
+def key_event_to_gesture_char(
+    key_event: str, layout_char: str | None = None
+) -> str | None:
+    char = layout_char if layout_char is not None else key_event
+    if isinstance(char, str) and len(char) == 1 and char.isalpha():
+        normalized = unicodedata.normalize("NFC", char).lower()
+        if len(normalized) == 1:
+            return normalized
+    if isinstance(char, str) and char in {"-", "'"}:
+        return char
     return None
-
-
-class GestureDecoder:
-    def __init__(self, suggestion_engine):
-        self.suggestion_engine = suggestion_engine
-        self._indexed_words = None
-        self.words_by_start_end = {}
-        self.word_route_cache = {}
-
-    def set_suggestion_engine(self, suggestion_engine):
-        """Use the dictionary of the newly selected language."""
-        self.suggestion_engine = suggestion_engine
-        self._indexed_words = None
-        self.words_by_start_end = {}
-        self.word_route_cache = {}
-
-    def get_suggestions(
-        self,
-        path_points,
-        key_centers,
-        key_pitch,
-        observed_route=None,
-        limit=SUGGESTION_LIMIT,
-    ):
-        if self.suggestion_engine is None:
-            return []
-        self.suggestion_engine.ensure_loaded()
-        self.ensure_index()
-        words = self.suggestion_engine.words
-        if not words or not key_centers or key_pitch <= 0 or len(path_points) < 2:
-            return []
-
-        normalized_points = self.normalize_path_points(
-            path_points,
-            key_pitch * GESTURE_POINT_SAMPLE_STEP_FACTOR,
-        )
-        if len(normalized_points) < 2:
-            return []
-
-        sampled_points = self.resample_path(normalized_points, GESTURE_SAMPLE_POINTS)
-        if len(sampled_points) < 2:
-            return []
-
-        if observed_route:
-            observed_route = tuple(char for char in observed_route if char in key_centers)
-        if not observed_route:
-            observed_route = self.points_to_route(sampled_points, key_centers, key_pitch)
-        if len(observed_route) < 2:
-            return []
-
-        start_keys = self.get_nearest_keys(
-            sampled_points[0],
-            key_centers,
-            GESTURE_NEAREST_KEY_COUNT,
-        )
-        end_keys = self.get_nearest_keys(
-            sampled_points[-1],
-            key_centers,
-            GESTURE_NEAREST_KEY_COUNT,
-        )
-
-        candidate_words = self.collect_gesture_candidates(start_keys, end_keys)
-        if not candidate_words:
-            candidate_words = self.collect_relaxed_gesture_candidates(start_keys, end_keys)
-        if not candidate_words:
-            candidate_words = words
-
-        scored_candidates = []
-        max_route_length_delta = max(2, len(observed_route))
-        for word in candidate_words:
-            gesture_route = self.word_to_gesture_route(word, key_centers)
-            if gesture_route is None:
-                continue
-            if abs(len(gesture_route) - len(observed_route)) > max_route_length_delta:
-                continue
-
-            route_distance = self.route_edit_distance(gesture_route, observed_route)
-            max_route_length = max(len(gesture_route), len(observed_route))
-            if route_distance > max(4, max_route_length):
-                continue
-
-            template_points = self.build_template_points(
-                gesture_route,
-                key_centers,
-                len(sampled_points),
-            )
-            if not template_points:
-                continue
-
-            shape_score = self.average_point_distance(sampled_points, template_points) / key_pitch
-            route_score = route_distance / max(1, max_route_length)
-            endpoint_score = (
-                self.distance(sampled_points[0], key_centers[gesture_route[0]])
-                + self.distance(sampled_points[-1], key_centers[gesture_route[-1]])
-            ) / (2.0 * key_pitch)
-            length_penalty = abs(len(word) - len(observed_route)) / max(4.0, len(word))
-            score = shape_score + (0.55 * route_score) + (0.35 * endpoint_score)
-            score += 0.15 * length_penalty
-            scored_candidates.append((score, len(word), word))
-
-        if not scored_candidates:
-            return []
-
-        scored_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
-        return [word for _score, _length, word in scored_candidates[:limit]]
-
-    def ensure_index(self):
-        words = self.suggestion_engine.words
-        if words is self._indexed_words:
-            return
-
-        self._indexed_words = words
-        self.words_by_start_end = {}
-        self.word_route_cache = {}
-        for word in words:
-            self.words_by_start_end.setdefault((word[0], word[-1]), []).append(word)
-
-    def collect_gesture_candidates(self, start_keys, end_keys):
-        candidates = []
-        seen = set()
-        for start_key in start_keys:
-            for end_key in end_keys:
-                for word in self.words_by_start_end.get((start_key, end_key), []):
-                    if word not in seen:
-                        seen.add(word)
-                        candidates.append(word)
-        return candidates
-
-    def collect_relaxed_gesture_candidates(self, start_keys, end_keys):
-        candidates = []
-        seen = set()
-        for start_key in start_keys:
-            for (candidate_start, _candidate_end), words in self.words_by_start_end.items():
-                if candidate_start != start_key:
-                    continue
-                for word in words:
-                    if word not in seen:
-                        seen.add(word)
-                        candidates.append(word)
-
-        for end_key in end_keys:
-            for (_candidate_start, candidate_end), words in self.words_by_start_end.items():
-                if candidate_end != end_key:
-                    continue
-                for word in words:
-                    if word not in seen:
-                        seen.add(word)
-                        candidates.append(word)
-        return candidates
-
-    def word_to_gesture_route(self, word, key_centers):
-        cached_route = self.word_route_cache.get(word)
-        if cached_route is None:
-            route = []
-            previous_char = None
-            for char in word:
-                if char == previous_char:
-                    continue
-                route.append(char)
-                previous_char = char
-            cached_route = tuple(route)
-            self.word_route_cache[word] = cached_route
-
-        if any(char not in key_centers for char in cached_route):
-            return None
-        return cached_route
-
-    def points_to_route(self, points, key_centers, key_pitch):
-        route = []
-        max_distance = max(8.0, key_pitch * 0.95)
-        for point in points:
-            nearest_keys = self.get_nearest_keys(point, key_centers, 1)
-            if not nearest_keys:
-                continue
-            nearest_key = nearest_keys[0]
-            if self.distance(point, key_centers[nearest_key]) > max_distance:
-                continue
-            if not route or route[-1] != nearest_key:
-                route.append(nearest_key)
-        return tuple(route)
-
-    def get_nearest_keys(self, point, key_centers, count):
-        distances = []
-        for key, center in key_centers.items():
-            distances.append((self.distance(point, center), key))
-        distances.sort(key=lambda item: (item[0], item[1]))
-        return [key for _distance, key in distances[:count]]
-
-    def build_template_points(self, route, key_centers, sample_count):
-        centers = [key_centers[char] for char in route if char in key_centers]
-        if not centers:
-            return []
-        if len(centers) == 1:
-            return [centers[0]] * sample_count
-        return self.resample_path(centers, sample_count)
-
-    def normalize_path_points(self, points, min_distance):
-        if min_distance <= 0:
-            return list(points)
-
-        normalized = [points[0]]
-        min_distance_sq = min_distance * min_distance
-        for point in points[1:]:
-            if self.distance_squared(point, normalized[-1]) >= min_distance_sq:
-                normalized.append(point)
-        if normalized[-1] != points[-1]:
-            normalized.append(points[-1])
-        return normalized
-
-    def resample_path(self, points, sample_count):
-        if not points:
-            return []
-        if len(points) == 1 or sample_count <= 1:
-            return [points[0]]
-
-        segment_lengths = [0.0]
-        total_length = 0.0
-        for index in range(1, len(points)):
-            total_length += self.distance(points[index - 1], points[index])
-            segment_lengths.append(total_length)
-
-        if total_length == 0:
-            return [points[0]] * sample_count
-
-        resampled = []
-        for sample_index in range(sample_count):
-            target_length = (total_length * sample_index) / (sample_count - 1)
-            segment_index = bisect.bisect_left(segment_lengths, target_length)
-            if segment_index <= 0:
-                resampled.append(points[0])
-                continue
-            if segment_index >= len(points):
-                resampled.append(points[-1])
-                continue
-
-            start_point = points[segment_index - 1]
-            end_point = points[segment_index]
-            start_length = segment_lengths[segment_index - 1]
-            end_length = segment_lengths[segment_index]
-            segment_span = end_length - start_length
-            if segment_span == 0:
-                resampled.append(end_point)
-                continue
-
-            offset = (target_length - start_length) / segment_span
-            resampled.append(
-                (
-                    start_point[0] + ((end_point[0] - start_point[0]) * offset),
-                    start_point[1] + ((end_point[1] - start_point[1]) * offset),
-                )
-            )
-        return resampled
-
-    def average_point_distance(self, points_a, points_b):
-        if not points_a or not points_b:
-            return float("inf")
-        total = 0.0
-        for point_a, point_b in zip(points_a, points_b):
-            total += self.distance(point_a, point_b)
-        return total / max(1, min(len(points_a), len(points_b)))
-
-    def route_edit_distance(self, first_route, second_route):
-        if first_route == second_route:
-            return 0
-        if not first_route:
-            return len(second_route)
-        if not second_route:
-            return len(first_route)
-
-        previous_row = list(range(len(second_route) + 1))
-        for first_index, first_char in enumerate(first_route, start=1):
-            current_row = [first_index]
-            for second_index, second_char in enumerate(second_route, start=1):
-                substitution_cost = 0 if first_char == second_char else 1
-                current_row.append(
-                    min(
-                        previous_row[second_index] + 1,
-                        current_row[second_index - 1] + 1,
-                        previous_row[second_index - 1] + substitution_cost,
-                    )
-                )
-            previous_row = current_row
-        return previous_row[-1]
-
-    def distance(self, first_point, second_point):
-        return math.hypot(first_point[0] - second_point[0], first_point[1] - second_point[1])
-
-    def distance_squared(self, first_point, second_point):
-        return ((first_point[0] - second_point[0]) ** 2) + (
-            (first_point[1] - second_point[1]) ** 2
-        )
 
 
 class GestureTypingController:
     def __init__(self, keyboard, grid_overlay):
         self.keyboard = keyboard
         self.grid_overlay = grid_overlay
-        self.decoder = GestureDecoder(keyboard.suggestions_ui.suggestion_engine)
+        self.algorithm = None
+        self.algorithm_id = None
+        self.lexicon = getattr(
+            keyboard.suggestions_ui, "suggestion_engine", None
+        )
         self.active_gesture = None
         self.visible_gesture_points = []
-        self.gesture_key_centers = {}
-        self.gesture_key_rects = {}
-        self.gesture_key_pitch = 0.0
+        self._layout_snapshot = None
+        self._layout_dirty = True
+        self._layout_revision = 0
+        self.gesture_key_pitch = float(
+            getattr(keyboard, "BASE_KEY_HEIGHT", 40.0)
+        )
         self._gesture_feedback_clear_source = None
         self._feedback_draw_source = None
         self._pending_gesture_points = []
         self.gesture_committed_text = ""
         self.auto_space_pending = False
+        self._committed_leading_space = False
+        self._auto_space_pending_before_commit = False
         self.visual_feedback_enabled = bool(
             keyboard.input.gesture_visual_feedback_enabled
         )
+        self._load_initial_algorithm()
         self.gesture_overlay = self.build_overlay()
+
+    def _load_initial_algorithm(self):
+        requested_id = normalize_algorithm_id(
+            getattr(
+                self.keyboard.input,
+                "gesture_algorithm_id",
+                DEFAULT_GESTURE_ALGORITHM_ID,
+            )
+        )
+        try:
+            algorithm_id, algorithm = load_algorithm(requested_id)
+        except Exception as exc:
+            print(
+                "Warning: Could not load gesture algorithm "
+                f"'{requested_id}' ({exc})."
+            )
+            if requested_id == DEFAULT_GESTURE_ALGORITHM_ID:
+                return
+            try:
+                algorithm_id, algorithm = load_algorithm(
+                    DEFAULT_GESTURE_ALGORITHM_ID
+                )
+            except Exception as fallback_exc:
+                print(
+                    "Warning: Could not load default gesture algorithm "
+                    f"({fallback_exc})."
+                )
+                return
+        self.algorithm = algorithm
+        self.algorithm_id = algorithm_id
+
+    def set_algorithm(self, algorithm_id):
+        """Load and activate another algorithm, keeping the current on failure."""
+        normalized_id = normalize_algorithm_id(algorithm_id)
+        if self.algorithm is not None and normalized_id == self.algorithm_id:
+            return True
+
+        try:
+            new_id, new_algorithm = load_algorithm(normalized_id)
+        except Exception as exc:
+            print(
+                "Warning: Could not load gesture algorithm "
+                f"'{normalized_id}' ({exc})."
+            )
+            return False
+
+        old_algorithm = self.algorithm
+        old_id = self.algorithm_id
+        self.algorithm = new_algorithm
+        self.algorithm_id = new_id
+        if old_algorithm is not None:
+            self._close_algorithm(old_algorithm)
+            evict_algorithm_module(old_id)
+        return True
+
+    def _close_algorithm(self, algorithm):
+        try:
+            algorithm.close()
+        except Exception as exc:
+            print(
+                "Warning: Could not close gesture algorithm ({exc})."
+            )
+
+    def _reset_algorithm(self):
+        if self.algorithm is None:
+            return
+        try:
+            self.algorithm.reset()
+        except Exception as exc:
+            print(
+                "Warning: Could not reset gesture algorithm ({exc})."
+            )
+
+    def set_lexicon(self, engine: Any) -> None:
+        """Switch the dictionary used by future gestures."""
+        if engine is self.lexicon:
+            return
+        self.lexicon = engine
+        self._reset_algorithm()
+
+    def _current_lexicon_engine(self):
+        engine = getattr(
+            self.keyboard.suggestions_ui, "suggestion_engine", None
+        )
+        if engine is not self.lexicon:
+            self.set_lexicon(engine)
+        return engine
 
     def build_overlay(self):
         gesture_overlay = Gtk.DrawingArea()
@@ -347,6 +178,10 @@ class GestureTypingController:
         self.grid_overlay.add_overlay(gesture_overlay)
         if hasattr(self.grid_overlay, "set_overlay_pass_through"):
             self.grid_overlay.set_overlay_pass_through(gesture_overlay, True)
+        # The overlay can be recreated after the window is already mapped
+        # (for example after toggling Touch Typing off and on), so ``show()``
+        # it explicitly instead of relying on a later window ``show_all()``.
+        gesture_overlay.show()
         return gesture_overlay
 
     def destroy(self):
@@ -356,6 +191,13 @@ class GestureTypingController:
         self.clear_committed_text()
         self._pending_gesture_points = []
         self.visible_gesture_points = []
+        algorithm = self.algorithm
+        algorithm_id = self.algorithm_id
+        self.algorithm = None
+        self.algorithm_id = None
+        if algorithm is not None:
+            self._close_algorithm(algorithm)
+            evict_algorithm_module(algorithm_id)
         if self.gesture_overlay is not None:
             self.gesture_overlay.destroy()
             self.gesture_overlay = None
@@ -365,6 +207,8 @@ class GestureTypingController:
 
     def clear_committed_text(self):
         self.gesture_committed_text = ""
+        self._committed_leading_space = False
+        self._auto_space_pending_before_commit = False
 
     def set_visual_feedback_enabled(self, enabled):
         self.visual_feedback_enabled = bool(enabled)
@@ -376,68 +220,111 @@ class GestureTypingController:
             self.queue_overlay_draw()
             return
 
-        if self.active_gesture is not None and self.active_gesture["points"]:
-            self.show_gesture_feedback(self.active_gesture["points"], immediate=True)
+        if self.active_gesture is not None:
+            samples = self.active_gesture["samples"]
+            if samples:
+                self.show_gesture_feedback(
+                    self._sample_points(samples), immediate=True
+                )
 
     def note_non_gesture_key(self):
         self.auto_space_pending = False
 
+    def layout_character_for_key(self, key_event):
+        layouts = getattr(self.keyboard, "layouts", None)
+        if layouts is None:
+            return key_event
+        get_labels = getattr(layouts, "get_active_key_labels", None)
+        if get_labels is None:
+            return key_event
+        labels = get_labels() or {}
+        label = labels.get(key_event)
+        if isinstance(label, str):
+            stripped = label.strip()
+            if len(stripped) == 1 and stripped.isprintable():
+                return stripped
+        return key_event
+
+    def gesture_char_for_key(self, key_event):
+        return key_event_to_gesture_char(
+            key_event,
+            self.layout_character_for_key(key_event),
+        )
+
     def can_start_gesture(self, key_event):
-        if key_event_to_gesture_char(key_event) is None:
+        if self.gesture_char_for_key(key_event) is None:
             return False
         if self.keyboard.suggestions_ui.has_active_command_modifier():
             return False
         return True
 
-    def handle_key_motion(self, widget, event):
+    def handle_key_motion(self, widget, event, elapsed_ms=None):
         if self.active_gesture is None or self.active_gesture["widget"] is not widget:
             return False
 
-        self.record_gesture_motion(widget, event)
+        self.record_gesture_motion(widget, event, elapsed_ms=elapsed_ms)
         return True
 
-    def handle_key_release(self, widget, event, key_event):
+    def handle_key_release(self, widget, event, key_event, elapsed_ms=None):
         if self.active_gesture is None or self.active_gesture["widget"] is not widget:
             return False
 
-        self.record_gesture_motion(widget, event)
+        self.record_gesture_motion(widget, event, elapsed_ms=elapsed_ms)
         self.finish_gesture(key_event)
         return True
 
     def refresh_layout_cache(self):
-        gesture_key_centers = {}
-        gesture_key_rects = {}
-        key_sizes = []
+        """Mark the geometry snapshot stale; it is rebuilt lazily on demand."""
+        self._layout_dirty = True
 
+    def _build_layout_snapshot(self):
+        keys = []
+        gesture_key_sizes = []
         for key_event, button in self.keyboard.grid_ui.key_buttons.items():
-            gesture_char = key_event_to_gesture_char(key_event)
-            if gesture_char is None:
-                continue
-
             allocation = button.get_allocation()
             if allocation.width <= 0 or allocation.height <= 0:
                 continue
 
             origin_x, origin_y = self.translate_widget_point_to_overlay(button)
-            gesture_key_centers[gesture_char] = (
-                origin_x + (allocation.width / 2.0),
-                origin_y + (allocation.height / 2.0),
+            rect = (
+                float(origin_x),
+                float(origin_y),
+                float(allocation.width),
+                float(allocation.height),
             )
-            gesture_key_rects[gesture_char] = (
-                origin_x,
-                origin_y,
-                allocation.width,
-                allocation.height,
-            )
-            key_sizes.append(min(allocation.width, allocation.height))
+            gesture_char = self.gesture_char_for_key(key_event)
+            keys.append(LayoutKey(key_event, gesture_char, rect))
+            if gesture_char is not None:
+                gesture_key_sizes.append(
+                    min(allocation.width, allocation.height)
+                )
 
-        self.gesture_key_centers = gesture_key_centers
-        self.gesture_key_rects = gesture_key_rects
-        self.gesture_key_pitch = (
-            (sum(key_sizes) / len(key_sizes))
-            if key_sizes
-            else float(self.keyboard.BASE_KEY_HEIGHT)
+        overlay_allocation = self.grid_overlay.get_allocation()
+        width = float(max(0, overlay_allocation.width))
+        height = float(max(0, overlay_allocation.height))
+        self._layout_revision += 1
+        layout = GestureLayout(
+            revision=self._layout_revision,
+            keys=tuple(keys),
+            width=width,
+            height=height,
         )
+        if gesture_key_sizes:
+            self.gesture_key_pitch = sum(gesture_key_sizes) / len(
+                gesture_key_sizes
+            )
+        self._layout_snapshot = layout
+        self._layout_dirty = False
+        return layout
+
+    def _ensure_layout_snapshot(self):
+        if self._layout_dirty or self._layout_snapshot is None:
+            return self._build_layout_snapshot()
+        return self._layout_snapshot
+
+    def get_reference_key_pitch(self):
+        self._ensure_layout_snapshot()
+        return self.gesture_key_pitch
 
     def queue_overlay_draw(self):
         if self.gesture_overlay is not None:
@@ -450,17 +337,28 @@ class GestureTypingController:
         self.begin_gesture_at(widget, key_event, point)
 
     def begin_gesture_at(self, widget, key_event, start_point):
+        sample = TraceSample(start_point[0], start_point[1], 0.0)
+        self.begin_gesture_with_samples(widget, key_event, [sample])
+
+    def begin_gesture_with_samples(self, widget, key_event, samples):
+        if not samples:
+            return
         self.cancel_gesture_feedback_clear()
-        self.refresh_layout_cache()
+        layout = self._ensure_layout_snapshot()
         self.active_gesture = {
             "widget": widget,
-            "points": [],
-            "key_path": [],
-            "total_distance": 0.0,
+            "samples": list(samples),
+            "start_char": self.gesture_char_for_key(key_event),
+            "layout": layout,
         }
-        self.record_gesture_point(start_point, fallback_key_event=key_event)
+        self.show_gesture_feedback(
+            self._sample_points(self.active_gesture["samples"]),
+            immediate=True,
+        )
 
-    def record_gesture_motion(self, widget, event, fallback_key_event=None):
+    def record_gesture_motion(
+        self, widget, event, elapsed_ms=None, fallback_key_event=None
+    ):
         if self.active_gesture is None:
             return
 
@@ -468,34 +366,26 @@ class GestureTypingController:
         if point is None:
             return
 
-        self.record_gesture_point(point, fallback_key_event=fallback_key_event)
+        self.record_gesture_point(
+            point,
+            elapsed_ms=elapsed_ms,
+            fallback_key_event=fallback_key_event,
+        )
 
-    def record_gesture_point(self, point, fallback_key_event=None):
+    def record_gesture_point(
+        self, point, elapsed_ms=None, fallback_key_event=None
+    ):
         if self.active_gesture is None or point is None:
             return
 
-        points = self.active_gesture["points"]
-        min_step = max(2.0, self.gesture_key_pitch * GESTURE_POINT_SAMPLE_STEP_FACTOR)
-        if not points:
-            points.append(point)
-        else:
-            distance = self.distance_between(points[-1], point)
-            self.active_gesture["total_distance"] += distance
-            if distance >= min_step:
-                points.append(point)
-            else:
-                points[-1] = point
-        self.show_gesture_feedback(points)
+        samples = self.active_gesture["samples"]
+        samples.append(TraceSample(point[0], point[1], elapsed_ms))
+        self.show_gesture_feedback(self._sample_points(samples))
 
-        gesture_key = self.find_gesture_key_at_point(point)
-        if gesture_key is None and fallback_key_event is not None:
-            gesture_key = key_event_to_gesture_char(fallback_key_event)
-        if gesture_key is None:
-            return
-
-        key_path = self.active_gesture["key_path"]
-        if not key_path or key_path[-1] != gesture_key:
-            key_path.append(gesture_key)
+    def _sample_points(
+        self, samples: Sequence[TraceSample]
+    ) -> list[tuple[float, float]]:
+        return [(sample.x, sample.y) for sample in samples]
 
     def get_gesture_point(self, widget, event):
         origin_x, origin_y = self.translate_widget_point_to_overlay(widget)
@@ -509,37 +399,15 @@ class GestureTypingController:
         allocation = widget.get_allocation()
         return (allocation.x, allocation.y)
 
-    def find_gesture_key_at_point(self, point):
-        if not self.gesture_key_centers:
-            return None
-
-        best_key = None
-        best_distance = None
-        tolerance = max(4.0, self.gesture_key_pitch * 0.2)
-
-        for key, rect in self.gesture_key_rects.items():
-            rect_x, rect_y, rect_width, rect_height = rect
-            if (
-                rect_x - tolerance <= point[0] <= rect_x + rect_width + tolerance
-                and rect_y - tolerance <= point[1] <= rect_y + rect_height + tolerance
-            ):
-                distance = self.distance_between(point, self.gesture_key_centers[key])
-                if best_distance is None or distance < best_distance:
-                    best_key = key
-                    best_distance = distance
-
-        if best_key is not None:
-            return best_key
-
-        max_distance = max(8.0, self.gesture_key_pitch * 0.95)
-        for key, center in self.gesture_key_centers.items():
-            distance = self.distance_between(point, center)
-            if distance > max_distance:
-                continue
-            if best_distance is None or distance < best_distance:
-                best_key = key
-                best_distance = distance
-        return best_key
+    def gesture_ended_outside_keyboard(self, layout, point):
+        if layout.width <= 1.0 or layout.height <= 1.0:
+            return False
+        return (
+            point.x < 0.0
+            or point.y < 0.0
+            or point.x > layout.width
+            or point.y > layout.height
+        )
 
     def finish_gesture(self, fallback_key_event):
         active_gesture = self.active_gesture
@@ -549,18 +417,20 @@ class GestureTypingController:
         if active_gesture is None:
             return
 
-        self.show_gesture_feedback(active_gesture["points"], immediate=True)
-        if not self.should_commit_gesture_from_state(active_gesture):
-            self.keyboard.input.emit_key(fallback_key_event)
+        samples = active_gesture["samples"]
+        self.show_gesture_feedback(
+            self._sample_points(samples), immediate=True
+        )
+        if samples and self.gesture_ended_outside_keyboard(
+            active_gesture["layout"], samples[-1]
+        ):
+            self._clear_discarded_gesture_suggestions()
             self.schedule_gesture_feedback_clear()
             return
-
-        suggestions = self.decoder.get_suggestions(
-            active_gesture["points"],
-            self.gesture_key_centers,
-            self.gesture_key_pitch,
-            observed_route=active_gesture["key_path"],
-            limit=SUGGESTION_LIMIT,
+        suggestions = self._decode_gesture(
+            samples,
+            active_gesture["layout"],
+            active_gesture["start_char"],
         )
         if not suggestions:
             self.keyboard.input.emit_key(fallback_key_event)
@@ -570,29 +440,120 @@ class GestureTypingController:
         formatted_suggestions = [self.apply_word_case(word) for word in suggestions]
         committed_text = formatted_suggestions[0]
         text_to_emit = committed_text
-        if self.auto_space_pending:
+        leading_space = self.auto_space_pending
+        if leading_space:
             text_to_emit = f" {committed_text}"
 
         self.keyboard.input.emit_text(text_to_emit)
         self.keyboard.suggestions_ui.current_word = committed_text
         self.keyboard.suggestions_ui.suggestion_override = formatted_suggestions
         self.gesture_committed_text = committed_text
+        self._committed_leading_space = leading_space
+        self._auto_space_pending_before_commit = leading_space
         self.auto_space_pending = True
         self.keyboard.suggestions_ui.update_suggestions()
         self.keyboard.input.consume_modifiers()
         self.schedule_gesture_feedback_clear()
 
-    def should_commit_gesture_from_state(self, gesture_state):
-        return (
-            len(gesture_state["key_path"]) >= GESTURE_MIN_PATH_KEYS
-            and gesture_state["total_distance"]
-            >= self.gesture_key_pitch * GESTURE_MIN_PATH_DISTANCE_FACTOR
+    def _clear_discarded_gesture_suggestions(self) -> None:
+        suggestions_ui = getattr(self.keyboard, "suggestions_ui", None)
+        if suggestions_ui is None:
+            return
+        suggestions_ui.suggestion_override = None
+        suggestions_ui.current_word = ""
+        self.clear_committed_text()
+        suggestions_ui.update_suggestions()
+
+    def _decode_gesture(
+        self,
+        samples: Sequence[TraceSample],
+        layout: GestureLayout,
+        start_char: str | None,
+    ) -> list[str]:
+        algorithm = self.algorithm
+        if algorithm is None or not samples:
+            return []
+
+        engine = self._current_lexicon_engine()
+        if engine is None or not getattr(engine, "loaded", False):
+            return []
+        words = getattr(engine, "words", None)
+        if not words:
+            return []
+
+        lexicon = GestureLexicon(
+            words,
+            getattr(engine, "language", None),
+            morphology=(
+                engine
+                if isinstance(engine, GestureMorphology)
+                else None
+            ),
         )
+        request = GestureRequest(
+            trace=tuple(samples),
+            layout=layout,
+            lexicon=lexicon,
+            start_char=start_char,
+            limit=SUGGESTION_LIMIT,
+        )
+        try:
+            result = algorithm.decode(request)
+        except Exception as exc:
+            print(
+                "Warning: Gesture algorithm failed during decoding "
+                f"({exc})."
+            )
+            return []
+        if not result:
+            return []
+        return [word for word in result if isinstance(word, str)]
 
     def apply_word_case(self, word):
         if self.keyboard.input.modifiers["Shift_L"] or self.keyboard.input.modifiers["Shift_R"]:
             return word[:1].upper() + word[1:]
         return word
+
+    def handle_committed_backspace(self):
+        if self.gesture_committed_text:
+            self.gesture_committed_text = self.gesture_committed_text[:-1]
+            if self.gesture_committed_text:
+                self.auto_space_pending = True
+            elif self._committed_leading_space:
+                self.auto_space_pending = False
+            else:
+                self.auto_space_pending = (
+                    self._auto_space_pending_before_commit
+                )
+            return True
+        if self._committed_leading_space:
+            self._committed_leading_space = False
+            self.auto_space_pending = self._auto_space_pending_before_commit
+            return True
+        return False
+
+    def undo_committed_gesture(self):
+        if not self.gesture_committed_text:
+            return False
+        empty_modifiers = {
+            modifier: False for modifier in self.keyboard.input.modifiers
+        }
+        for _ in self.gesture_committed_text:
+            self.keyboard.input.backend.emit_key(
+                "Backspace", empty_modifiers
+            )
+        if self._committed_leading_space:
+            self.keyboard.input.backend.emit_key(
+                "Backspace", empty_modifiers
+            )
+        self.auto_space_pending = self._auto_space_pending_before_commit
+        self.gesture_committed_text = ""
+        self._committed_leading_space = False
+        self._auto_space_pending_before_commit = False
+        self.keyboard.suggestions_ui.suggestion_override = None
+        self.keyboard.suggestions_ui.current_word = ""
+        self.keyboard.suggestions_ui.update_suggestions()
+        return True
 
     def replace_committed_word(self, suggestion):
         suggestion = suggestion.strip()
@@ -683,21 +644,50 @@ class GestureTypingController:
         self.queue_overlay_draw()
         return False
 
+    def _feedback_style(self) -> FeedbackStyle:
+        try:
+            feedback = self.keyboard.theme.get_feedback_style()
+        except Exception:
+            feedback = None
+        if isinstance(feedback, FeedbackStyle):
+            return feedback
+        return DEFAULT_FEEDBACK_STYLE
+
     def on_gesture_overlay_draw(self, widget, cr):
         if not self.visual_feedback_enabled or not self.visible_gesture_points:
             return False
 
+        feedback = self._feedback_style()
         line_width = max(3.0, self.gesture_key_pitch * 0.12)
         start_x, start_y = self.visible_gesture_points[0]
         cr.set_line_cap(1)
         cr.set_line_join(1)
-        cr.move_to(start_x, start_y)
-        for point_x, point_y in self.visible_gesture_points[1:]:
-            cr.line_to(point_x, point_y)
 
-        cr.set_source_rgba(0.46, 0.92, 1.0, 0.72)
-        cr.set_line_width(line_width)
-        cr.stroke()
+        def stroke_path(rgb, alpha, width):
+            cr.move_to(start_x, start_y)
+            for point_x, point_y in self.visible_gesture_points[1:]:
+                cr.line_to(point_x, point_y)
+            red, green, blue = rgb
+            cr.set_source_rgba(
+                max(0.0, min(1.0, float(red) / 255.0)),
+                max(0.0, min(1.0, float(green) / 255.0)),
+                max(0.0, min(1.0, float(blue) / 255.0)),
+                max(0.0, min(1.0, float(alpha))),
+            )
+            cr.set_line_width(width)
+            cr.stroke()
+
+        if feedback.halo_rgb is not None and feedback.halo_alpha > 0.0:
+            stroke_path(
+                feedback.halo_rgb,
+                feedback.halo_alpha,
+                line_width * max(1.0, float(feedback.halo_width_scale)),
+            )
+        stroke_path(
+            feedback.stroke_rgb,
+            feedback.stroke_alpha,
+            line_width,
+        )
         return False
 
     def distance_between(self, first_point, second_point):

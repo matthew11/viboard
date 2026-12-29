@@ -6,7 +6,7 @@ import pytest
 
 from helpers import pump
 
-from viboard.backdrop import rounded_region_rects
+from viboard.backdrop import BackdropBackend, rounded_region_rects
 from viboard.backdrop_kde import (
     BLUR_REGION_PROPERTY,
     WaylandBackdropBlur,
@@ -21,7 +21,7 @@ from viboard.styles import get_style
 from viboard.theme_library import DEFAULT_THEME_ID
 
 
-class FakeBlurBackend:
+class FakeBlurBackend(BackdropBackend):
     def __init__(self):
         self.regions = []
         self.clear_count = 0
@@ -67,6 +67,19 @@ def _blur_theme(keyboard):
         "enhanced",
         {"bg_color": "51,65,85", "backdrop_blur": True},
     )
+
+
+def test_backdrop_backends_follow_the_abstract_contract():
+    assert issubclass(X11BackdropBlur, BackdropBackend)
+    assert issubclass(WaylandBackdropBlur, BackdropBackend)
+    assert issubclass(FakeBlurBackend, BackdropBackend)
+
+    class IncompleteBackdropBackend(BackdropBackend):
+        def set_region(self, rects):
+            return True
+
+    with pytest.raises(TypeError):
+        IncompleteBackdropBackend()
 
 
 def test_enhanced_style_exposes_backdrop_blur_param_and_default():
@@ -418,10 +431,12 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
     class FakeDisplay:
         pass
 
+    redraw_calls = []
     window = SimpleNamespace(
         get_display=lambda: FakeDisplay(),
         get_window=lambda: FakeDisplay(),
         get_visible=lambda: True,
+        queue_draw=lambda: redraw_calls.append(True),
     )
     backend = WaylandBackdropBlur(window)
     backend._init = lambda: True
@@ -453,12 +468,35 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
     assert any(call[0] == 700 and call[1] == 0 and call[4] == 1 for call in calls)
     assert any(call[0] == 600 and call[1] == 0 for call in calls)
     assert any(call[0] == 200 and call[1] == 6 for call in calls)
+    assert redraw_calls
     assert calls[-1] == ("flush", "display")
 
+    # A changed region must recreate the blur association so KWin emits
+    # blurChanged and refreshes its cached blur region.
+    calls.clear()
+    redraw_calls.clear()
+    assert backend.set_region([(2, 3, 5, 6)]) is True
+    assert any(
+        call[0] == "manager" and call[1] == 1 for call in calls
+    )
+    assert any(
+        call[0] == "manager" and call[1] == 0 for call in calls
+    )
+    assert any(call[0] == 200 and call[1] == 6 for call in calls)
+    assert redraw_calls
+
+    # The same region is a no-op while the blur object is alive.
+    calls.clear()
+    assert backend.set_region([(2, 3, 5, 6)]) is True
+    assert calls == []
+
+    redraw_calls.clear()
     assert backend.clear() is True
-    # manager.unset, blur release destructor, surface commit.
+    # manager.unset, blur release destructor, surface commit and redraw.
     assert any(call[0] == "manager" and call[1] == 1 for call in calls)
     assert any(call[0] == 600 and call[1] == 2 and call[4] == 1 for call in calls)
+    assert any(call[0] == 200 and call[1] == 6 for call in calls)
+    assert redraw_calls
     assert backend._blur is None
     assert backend._surface is None
 
@@ -533,3 +571,112 @@ def test_theme_preview_updates_backdrop_and_restores(make_keyboard):
     pump()
     assert backend.clear_count >= 1
     assert keyboard.backdrop_ui._last_region is None
+
+
+def test_backdrop_size_allocate_uses_callback_allocation(
+    make_keyboard, monkeypatch
+):
+    desktop = BlurDesktopBackend()
+    keyboard = make_keyboard(desktop_backend=desktop)
+    _show(keyboard)
+    appearance_ui = keyboard.appearance_ui
+    active = appearance_ui.active_mode()
+    appearance_ui.set_opacity(active, 1.0)
+    pump()
+    theme = _blur_theme(keyboard)
+    appearance_ui.set_theme(active, theme.id)
+    pump()
+    backend = desktop.blur_backends[0]
+
+    # Simulate the widget allocation being stale inside the signal callback;
+    # the callback's own allocation argument must be used for the region.
+    monkeypatch.setattr(keyboard, "get_allocated_width", lambda: 532)
+    monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 471)
+    keyboard.backdrop_ui._on_size_allocate(
+        keyboard, SimpleNamespace(width=820, height=520)
+    )
+    assert backend.regions[-1] == [(0, 0, 820, 520)]
+
+
+def test_dock_height_change_refreshes_backdrop_region(
+    make_keyboard, monkeypatch
+):
+    class DummyPanelBackend:
+        manages_window_geometry = False
+
+        def set_height(self, host, height):
+            return True
+
+    desktop = BlurDesktopBackend()
+    keyboard = make_keyboard(desktop_backend=desktop)
+    _show(keyboard)
+    appearance_ui = keyboard.appearance_ui
+    active = appearance_ui.active_mode()
+    appearance_ui.set_opacity(active, 1.0)
+    pump()
+    theme = _blur_theme(keyboard)
+    appearance_ui.set_theme(active, theme.id)
+    pump()
+    backend = desktop.blur_backends[0]
+
+    panel_mode = keyboard.panel_mode
+    panel_mode.is_docked = True
+    panel_mode.dock_edge = "bottom"
+    panel_mode.panel_backend = DummyPanelBackend()
+    monkeypatch.setattr(keyboard, "get_allocated_width", lambda: 900)
+    monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 480)
+    refresh_calls = []
+    original_refresh = keyboard.backdrop_ui.refresh
+
+    def record_refresh():
+        original_refresh()
+        refresh_calls.append(backend.regions[-1])
+
+    monkeypatch.setattr(keyboard.backdrop_ui, "refresh", record_refresh)
+    assert panel_mode.apply_dock_height(480, persist=False) is True
+    pump()
+
+    assert refresh_calls
+    assert [(0, 0, 900, 480)] in refresh_calls
+
+
+def test_resize_schedules_delayed_region_reapply(make_keyboard, monkeypatch):
+    from viboard import backdrop as backdrop_module
+
+    desktop = BlurDesktopBackend()
+    keyboard = make_keyboard(desktop_backend=desktop)
+    _show(keyboard)
+    appearance_ui = keyboard.appearance_ui
+    active = appearance_ui.active_mode()
+    appearance_ui.set_opacity(active, 1.0)
+    pump()
+    theme = _blur_theme(keyboard)
+    appearance_ui.set_theme(active, theme.id)
+    pump()
+    backend = desktop.blur_backends[0]
+
+    monkeypatch.setattr(keyboard, "get_allocated_width", lambda: 700)
+    monkeypatch.setattr(keyboard, "get_allocated_height", lambda: 500)
+    scheduled = []
+    monkeypatch.setattr(
+        backdrop_module.GLib,
+        "timeout_add",
+        lambda ms, callback, *args: (
+            scheduled.append((ms, callback, args)),
+            len(scheduled),
+        )[1],
+    )
+    monkeypatch.setattr(
+        backdrop_module.GLib, "source_remove", lambda source: True
+    )
+
+    keyboard.backdrop_ui._on_size_allocate(
+        keyboard, SimpleNamespace(width=700, height=500)
+    )
+    assert backend.regions[-1] == [(0, 0, 700, 500)]
+    assert len(scheduled) == 1
+    assert scheduled[0][0] == 80
+    calls_before = len(backend.regions)
+    scheduled[0][1]()
+    assert len(backend.regions) == calls_before + 1
+    assert backend.regions[-1] == [(0, 0, 700, 500)]
