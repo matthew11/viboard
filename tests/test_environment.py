@@ -4,7 +4,7 @@ import configparser
 
 import pytest
 
-from viboard import desktop, desktop_kde
+from viboard.platform import desktop, desktop_kde
 
 
 def read_rules(path):
@@ -189,8 +189,8 @@ def test_sandboxed_kde_backend_skips_direct_install_and_exports(
 
 
 def test_factory_selects_backend_from_session(monkeypatch):
-    from viboard import desktop
-    from viboard.desktop_gnome import GnomeDesktopBackend
+    from viboard.platform import desktop
+    from viboard.platform.desktop_gnome import GnomeDesktopBackend
 
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     monkeypatch.delenv("KDE_FULL_SESSION", raising=False)
@@ -212,7 +212,7 @@ def test_factory_selects_backend_from_session(monkeypatch):
 
 
 def test_generic_backend_is_a_safe_fallback(monkeypatch):
-    from viboard import desktop
+    from viboard.platform import desktop
 
     monkeypatch.delenv("DISPLAY", raising=False)
     backend = desktop.GenericDesktopBackend()
@@ -227,8 +227,8 @@ def test_generic_backend_is_a_safe_fallback(monkeypatch):
 
 
 def test_gnome_backend_keeps_partial_support_behind_capabilities():
-    from viboard.desktop_gnome import GnomeDesktopBackend
-    from viboard.display_server import DisplayServerBackend
+    from viboard.platform.desktop_gnome import GnomeDesktopBackend
+    from viboard.platform.display_server import DisplayServerBackend
 
     backend = GnomeDesktopBackend(display_server=DisplayServerBackend())
 
@@ -247,7 +247,7 @@ def test_gnome_backend_keeps_partial_support_behind_capabilities():
 def test_gnome_backend_prepares_xwayland_fallback(monkeypatch):
     import os
 
-    from viboard import desktop
+    from viboard.platform import desktop
 
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     monkeypatch.delenv("GNOME_DESKTOP_SESSION_ID", raising=False)
@@ -287,7 +287,7 @@ class FakeInputSourcesSettings:
 
 
 def make_gnome_detector(**values):
-    from viboard.desktop_gnome import GnomeDesktopBackend
+    from viboard.platform.desktop_gnome import GnomeDesktopBackend
 
     backend = GnomeDesktopBackend()
     backend._settings = FakeInputSourcesSettings(values)
@@ -339,8 +339,8 @@ def test_gnome_layout_detection(settings, expected):
 
 def test_gnome_backend_listens_to_all_input_source_changes(monkeypatch):
     from viboard import gtk
-    from viboard.desktop import DesktopCallbacks
-    from viboard.desktop_gnome import GnomeDesktopBackend
+    from viboard.platform.desktop import DesktopCallbacks
+    from viboard.platform.desktop_gnome import GnomeDesktopBackend
 
     fake_settings = FakeInputSourcesSettings(
         {"mru-sources": [], "sources": [("xkb", "hu")], "current": 0}
@@ -369,7 +369,7 @@ def test_desktop_import_does_not_import_gtk_before_process_setup():
             sys.executable,
             "-c",
             (
-                "import sys; import viboard.desktop; "
+                "import sys; import viboard.platform.desktop; "
                 "print('viboard.gtk' in sys.modules)"
             ),
         ],

@@ -8,7 +8,7 @@ from .constants import (
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
 )
-from .context import ControllerBase
+from .context import ControllerBase, LayoutHost
 from .gtk import Gdk, GLib
 from .key_alternatives import KeyAlternativeContext
 from .key_alternatives import collect_key_alternatives as collect_alternatives
@@ -41,7 +41,7 @@ KEY_ALTERNATIVE_NAMES = frozenset(F_KEYS) | {
 }
 
 
-class LayoutController(ControllerBase):
+class LayoutController(ControllerBase[LayoutHost]):
     """Layout resolution, orientation, AltGr maps and alternatives."""
 
     def __init__(self, host):
@@ -201,7 +201,7 @@ class LayoutController(ControllerBase):
         Returns ``(ids, generated)`` where ``ids`` maps style names to layout
         keys and ``generated`` is true when files had to be written.
         """
-        from . import xkb_layouts
+        from .platform import xkb_layouts
 
         styles = xkb_layouts.normalize_styles(styles)
         arrangement = self.resolve_xkb_arrangement(arrangement)
@@ -285,7 +285,7 @@ class LayoutController(ControllerBase):
         arrangement=None,
     ):
         """Regenerate selected XKB layouts for the active language only."""
-        from . import xkb_layouts
+        from .platform import xkb_layouts
 
         try:
             styles = xkb_layouts.normalize_styles(styles)

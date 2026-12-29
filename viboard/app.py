@@ -4,11 +4,11 @@ import sys
 
 from .auto_show import AutoShowController
 from .constants import APP_DISPLAY_NAME, APP_ID
-from .desktop import DesktopCallbacks, create_desktop_backend
-from .dictionaries import DictionaryService
+from .dictionary.dictionaries import DictionaryService
 from .gtk import Gio, GLib, Gtk
 from .logging_setup import configure_logging
-from .window import VirtualKeyboard
+from .platform.desktop import DesktopCallbacks, create_desktop_backend
+from .ui.window import VirtualKeyboard
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ class ViboardApplication(Gio.Application):
         )
         if self.desktop.name == "gnome":
             try:
-                from .gnome_control import GnomeControlServer
+                from .platform.gnome_control import GnomeControlServer
 
                 self._control_server = GnomeControlServer(self)
                 self._control_server.start()

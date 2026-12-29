@@ -7,7 +7,6 @@ from helpers import (
     pump,
 )
 
-from viboard import window as window_module
 from viboard.constants import (
     MODIFIER_ACTION_LOCKED,
     MODIFIER_ACTION_OFF,
@@ -20,7 +19,8 @@ from viboard.constants import (
     MODIFIER_ONESHOT,
 )
 from viboard.gtk import Gdk, Gtk
-from viboard.modifier_options import ModifierOptionsPanel
+from viboard.ui import window as window_module
+from viboard.ui.modifier_options import ModifierOptionsPanel
 
 
 class FakeGestureController:

@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .context import ControllerBase
+from .context import ControllerBase, PanelHost
 from .gtk import GLib
-from .panel import (
+from .platform.panel import (
     DOCK_EDGES,
     DOCK_HEIGHT_DEFAULT,
     DOCK_HEIGHT_MAX,
@@ -22,7 +22,7 @@ from .panel import (
 logger = logging.getLogger(__name__)
 
 
-class PanelModeController(ControllerBase):
+class PanelModeController(ControllerBase[PanelHost]):
     """Dock placement, monitor tracking and keep-above handling."""
 
     def __init__(self, host, panel_backend=None):

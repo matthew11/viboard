@@ -26,7 +26,7 @@ from .constants import (
     MODIFIER_STATE_CLASSES,
     MODIFIER_STATES,
 )
-from .context import ControllerBase
+from .context import ControllerBase, InputHost
 from .gesture_algorithms import (
     DEFAULT_GESTURE_ALGORITHM_ID,
     normalize_algorithm_id,
@@ -34,10 +34,10 @@ from .gesture_algorithms import (
 from .gesture_model import TraceSample
 from .gtk import Gdk, GLib, Gtk
 from .layouts import KeyAlternative
-from .modifier_options import ModifierOptionsPanel
+from .ui.modifier_options import ModifierOptionsPanel
 
 
-class KeyboardInputController(ControllerBase):
+class KeyboardInputController(ControllerBase[InputHost]):
     """Press sessions, modifiers, repeat and key emission."""
 
     def __init__(self, host):
@@ -903,7 +903,7 @@ class KeyboardInputController(ControllerBase):
 
     def ensure_alternatives_popup(self):
         if self.alternatives_popup is None:
-            module = importlib.import_module(f"{__package__}.alternatives")
+            module = importlib.import_module(f"{__package__}.ui.alternatives")
             self.alternatives_popup = module.AlternativesPopup(
                 self.host, self.host.grid_ui.grid_overlay
             )

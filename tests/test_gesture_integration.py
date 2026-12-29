@@ -9,9 +9,9 @@ old monolithic window API.
 
 from helpers import FakeEvent, RecordingBackend, patch_timers, pump
 
-from viboard import window as window_module
 from viboard.gesture import GestureTypingController
 from viboard.gesture_model import GestureLayout, TraceSample
+from viboard.ui import window as window_module
 
 
 def install_gesture_controller(keyboard):

@@ -2,12 +2,12 @@
 import logging
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
-from .context import ControllerBase
+from .context import ControllerBase, LanguageDetectionHost
 
 logger = logging.getLogger(__name__)
 
 
-class LanguageDetectionController(ControllerBase):
+class LanguageDetectionController(ControllerBase[LanguageDetectionHost]):
     """Detect the active system layout and map it to a layout language."""
 
 
@@ -62,7 +62,7 @@ class LanguageDetectionController(ControllerBase):
         if not layout:
             return None
         try:
-            from . import xkb_layouts
+            from .platform import xkb_layouts
 
             language = xkb_layouts.resolve_language(layout, variant)
         except Exception:

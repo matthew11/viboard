@@ -7,8 +7,8 @@ import os
 import pytest
 from helpers import pump, pump_until, visible_border_box
 
-from viboard import xkb_layouts
 from viboard.layouts import KeyAlternative
+from viboard.platform import xkb_layouts
 
 
 @functools.lru_cache(maxsize=None)
@@ -394,7 +394,7 @@ def test_regenerate_button_can_be_cancelled_before_overwriting(
 def test_regenerate_confirmation_warns_about_overwriting(
     keyboard, monkeypatch
 ):
-    from viboard import settings_dialog
+    from viboard.ui import settings_dialog
 
     calls = {}
 

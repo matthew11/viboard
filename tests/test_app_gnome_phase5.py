@@ -122,8 +122,8 @@ def test_screen_keyboard_visible_hides_and_suppresses_viboard():
 
 
 def test_capabilities_change_swaps_panel_backend():
-    from viboard.desktop import DesktopCapabilities
-    from viboard.panel import PanelBackend
+    from viboard.platform.desktop import DesktopCapabilities
+    from viboard.platform.panel import PanelBackend
 
     class OldBackend(PanelBackend):
         def resolve_monitor(self, policy, last_output=None):

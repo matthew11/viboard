@@ -2,7 +2,8 @@
 
 import pytest
 
-from viboard.appearance import (
+from viboard.constants import SHIFTED_VALUES_OFF
+from viboard.ui.appearance import (
     APPEARANCE_DOCKED_LANDSCAPE,
     APPEARANCE_DOCKED_PORTRAIT,
     APPEARANCE_FLOATING_LANDSCAPE,
@@ -16,9 +17,8 @@ from viboard.appearance import (
     dump_appearance,
     parse_appearance,
 )
-from viboard.constants import SHIFTED_VALUES_OFF
-from viboard.header_layout import HEADER_HEIGHT_DEFAULT
-from viboard.theme_library import DEFAULT_THEME_ID, ThemeLibrary
+from viboard.ui.header_layout import HEADER_HEIGHT_DEFAULT
+from viboard.ui.theme_library import DEFAULT_THEME_ID, ThemeLibrary
 
 
 def test_default_appearance_contains_visual_and_header_defaults():
@@ -702,7 +702,7 @@ def test_lockscreen_orientation_switch_applies_matching_profile(
 
 
 def test_profile_window_mode_mapping():
-    from viboard.appearance import profile_window_mode
+    from viboard.ui.appearance import profile_window_mode
 
     assert profile_window_mode("floating_portrait", "dock_top") == "floating"
     assert profile_window_mode("docked_portrait", "floating") == "dock_bottom"

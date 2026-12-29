@@ -127,7 +127,7 @@ def test_suggestion_height_is_monotonic(keyboard):
 def test_suggestion_strip_refresh_is_coalesced(keyboard, monkeypatch):
     scheduled = []
     monkeypatch.setattr(
-        "viboard.window.GLib.idle_add",
+        "viboard.ui.window.GLib.idle_add",
         lambda callback, *args, **kwargs: scheduled.append(callback),
     )
     keyboard.suggestions_ui._suggestion_refresh_pending = False
@@ -146,7 +146,7 @@ def test_suggestion_scale_updates_are_coalesced_until_after_allocation(
 ):
     scheduled = []
     monkeypatch.setattr(
-        "viboard.window.GLib.idle_add",
+        "viboard.ui.window.GLib.idle_add",
         lambda callback, *args, **kwargs: scheduled.append(callback),
     )
     suggestions = keyboard.suggestions_ui

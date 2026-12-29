@@ -2,7 +2,7 @@
 
 import pytest
 
-from viboard.window import VirtualKeyboard
+from viboard.ui.window import VirtualKeyboard
 
 
 class FakeScreen:

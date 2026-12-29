@@ -1,8 +1,8 @@
 """Tests for the session-bus control endpoint used by the GNOME indicator."""
 
-from viboard import gnome_control
-from viboard.gnome_control import GnomeControlServer
 from viboard.gtk import GLib
+from viboard.platform import gnome_control
+from viboard.platform.gnome_control import GnomeControlServer
 
 
 class FakeInvocation:

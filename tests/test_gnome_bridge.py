@@ -4,14 +4,8 @@ import json
 
 import pytest
 
-from viboard.gnome_bridge import (
-    API_VERSION,
-    BUS_NAME,
-    INTERFACE,
-    OBJECT_PATH,
-    GnomeBridge,
-)
 from viboard.gtk import GLib
+from viboard.platform.gnome_bridge import API_VERSION, BUS_NAME, INTERFACE, OBJECT_PATH, GnomeBridge
 
 
 class FakeResult:
@@ -283,7 +277,7 @@ def test_bridge_handles_invalid_state_json():
 
 
 def test_bridge_shutdown_closes_owned_connection(monkeypatch):
-    from viboard import gnome_bridge as bridge_module
+    from viboard.platform import gnome_bridge as bridge_module
 
     closed = []
     connection = FakeConnection(state_json())

@@ -1,15 +1,8 @@
 """Tests for the GNOME Shell extension docked-panel backend."""
 
 from viboard.gtk import Gdk
-from viboard.panel import (
-    DOCK_MONITOR_ACTIVE,
-    DOCK_MONITOR_BUILT_IN,
-    DOCK_MONITOR_LAST_USED,
-)
-from viboard.panel_gnome import (
-    GnomeShellPanelBackend,
-    GnomeShellResizeGuide,
-)
+from viboard.platform.panel import DOCK_MONITOR_ACTIVE, DOCK_MONITOR_BUILT_IN, DOCK_MONITOR_LAST_USED
+from viboard.platform.panel_gnome import GnomeShellPanelBackend, GnomeShellResizeGuide
 
 MONITORS = [
     {
@@ -305,9 +298,9 @@ def test_close_clears_docked_state():
 
 
 def test_desktop_gnome_uses_extension_panel_backend(monkeypatch):
-    from viboard import desktop_gnome
-    from viboard.desktop_gnome import GnomeDesktopBackend
-    from viboard.display_server import DisplayServerBackend
+    from viboard.platform import desktop_gnome
+    from viboard.platform.desktop_gnome import GnomeDesktopBackend
+    from viboard.platform.display_server import DisplayServerBackend
 
     monkeypatch.setattr(desktop_gnome, "is_sandboxed", lambda: False)
     backend = GnomeDesktopBackend(display_server=DisplayServerBackend())

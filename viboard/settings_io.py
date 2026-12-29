@@ -8,11 +8,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from .appearance import (
-    appearance_mode,
-    dump_appearance,
-    parse_appearance,
-)
+from .coercion import normalize_bool
 from .constants import (
     HOLD_PRIORITIES,
     HOLD_PRIORITY_ALTERNATIVES,
@@ -21,14 +17,14 @@ from .constants import (
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
 )
-from .context import ControllerBase
-from .dictionaries import normalize_dictionary_config
+from .context import ControllerBase, SettingsHost
+from .dictionary.dictionaries import normalize_dictionary_config
 from .gesture_algorithms import (
     DEFAULT_GESTURE_ALGORITHM_ID,
     normalize_algorithm_id,
 )
 from .key_templates import DEFAULT_ARRANGEMENT, normalize_arrangement
-from .panel import (
+from .platform.panel import (
     DOCK_HEIGHT_DEFAULT,
     DOCK_HEIGHT_MAX,
     DOCK_HEIGHT_MIN,
@@ -40,13 +36,14 @@ from .panel import (
     WINDOW_MODE_FLOATING,
     WINDOW_MODES,
 )
+from .ui.appearance import appearance_mode, dump_appearance, parse_appearance
 
 logger = logging.getLogger(__name__)
 
 CONFIG_VERSION = 1
 
 
-class SettingsIOController(ControllerBase):
+class SettingsIOController(ControllerBase[SettingsHost]):
     """Settings persistence and normalization."""
 
     def _empty_config(self) -> dict[str, Any]:
@@ -267,16 +264,7 @@ class SettingsIOController(ControllerBase):
     def _read_bool(
         self, settings: Mapping[str, Any], key: str, default: bool
     ) -> bool:
-        value = settings.get(key, default)
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, str):
-            normalized = value.strip().lower()
-            if normalized in ("1", "true", "yes", "on"):
-                return True
-            if normalized in ("0", "false", "no", "off"):
-                return False
-        return default
+        return normalize_bool(settings.get(key, default), default)
 
     def _read_int(
         self, settings: Mapping[str, Any], key: str, default: int

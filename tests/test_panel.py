@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from viboard import desktop_kde, panel
+from viboard.platform import desktop_kde, panel
 
 SUPPORT_INFORMATION = """
 KWin tamogatasi informacio:
@@ -99,7 +99,7 @@ def make_output_map(monkeypatch, outputs):
             FakeMonitor(0, 0, 1920, 1080),
         ]
     )
-    monkeypatch.setattr(desktop_kde, "_display", lambda: display)
+    monkeypatch.setattr(desktop_kde, "get_display", lambda: display)
     output_map = desktop_kde.KdeOutputMap()
     output_map._outputs = outputs
     output_map._loaded = True
@@ -202,7 +202,7 @@ def test_monitor_geometry_mismatch_does_not_select_a_random_monitor(monkeypatch)
     assert output_map.monitor_for_connector("DP-1") is None
 
 def test_layer_shell_backend_delegates_to_output_provider():
-    from viboard.panel_layer_shell import LayerShellPanelBackend
+    from viboard.platform.panel_layer_shell import LayerShellPanelBackend
 
     class Provider:
         def resolve(self, policy, last_output=None):

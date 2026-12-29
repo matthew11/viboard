@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render Viboard screenshots without touching the desktop.
 
-The script builds real :class:`viboard.window.VirtualKeyboard` instances but
+The script builds real :class:`viboard.ui.window.VirtualKeyboard` instances but
 never maps them.  Every window is moved into a :class:`Gtk.OffscreenWindow`
 and painted into a pixbuf, so private windows on the running desktop can not
 end up in a screenshot.
@@ -44,18 +44,16 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
-
 from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
 
 from viboard import window as window_module  # noqa: E402
 from viboard import xkb_layouts  # noqa: E402
-from viboard.appearance import default_appearance  # noqa: E402
-from viboard.dictionaries import HunspellDictionary  # noqa: E402
+from viboard.dictionary.dictionaries import HunspellDictionary  # noqa: E402
 from viboard.keyboard_input import KeyboardInputController  # noqa: E402
 from viboard.language_detection import LanguageDetectionController  # noqa: E402
-from viboard.suggestion_bar import SuggestionBarController  # noqa: E402
-from viboard.tray import TrayController  # noqa: E402
-
+from viboard.ui.appearance import default_appearance  # noqa: E402
+from viboard.ui.suggestion_bar import SuggestionBarController  # noqa: E402
+from viboard.ui.tray import TrayController  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Test-suite style stubs: no hardware, no tray, no desktop probing.

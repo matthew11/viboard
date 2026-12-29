@@ -15,7 +15,7 @@ from viboard.constants import (
     MENU_ICON_SHOW_FALLBACKS,
 )
 from viboard.gtk import GLib, Gtk
-from viboard.tray_icon import StatusNotifierTrayIcon
+from viboard.ui.tray_icon import StatusNotifierTrayIcon
 
 
 def gtk_menu_labels(menu):
@@ -228,7 +228,7 @@ def test_start_minimized_is_available_without_tray_icon(keyboard):
 
 
 def make_tray_toggle(keyboard, monkeypatch, *, visible, auto_show, kde=True):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.tray_icon_enabled = True
     keyboard.auto_show_on_focus = auto_show
@@ -400,7 +400,7 @@ def test_get_layout_returns_a_valid_layout_variant(keyboard):
     assert layout[2]
 
 def test_tray_disabled_hint_only_suggests_supported_auto_show(keyboard):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         focus_reporting=False

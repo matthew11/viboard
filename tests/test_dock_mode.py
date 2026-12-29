@@ -3,11 +3,7 @@
 from helpers import FakeEvent, pump
 
 from viboard.gtk import Gdk
-from viboard.panel import (
-    WINDOW_MODE_DOCK_BOTTOM,
-    WINDOW_MODE_DOCK_TOP,
-    WINDOW_MODE_FLOATING,
-)
+from viboard.platform.panel import WINDOW_MODE_DOCK_BOTTOM, WINDOW_MODE_DOCK_TOP, WINDOW_MODE_FLOATING
 
 DOCK_CONFIG = """\
 [DEFAULT]
@@ -25,7 +21,7 @@ dock_monitor = built_in
 """
 
 
-from viboard.panel import PanelBackend
+from viboard.platform.panel import PanelBackend
 
 
 class FakePanelBackend(PanelBackend):
@@ -993,7 +989,7 @@ def test_header_dock_buttons_are_disabled_without_available_panel_backend(
 def test_panel_backends_follow_the_abstract_contract():
     import pytest
 
-    from viboard.panel import NoopPanelBackend, PanelBackend
+    from viboard.platform.panel import NoopPanelBackend, PanelBackend
 
     assert issubclass(FakePanelBackend, PanelBackend)
     assert issubclass(NoopPanelBackend, PanelBackend)

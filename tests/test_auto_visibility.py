@@ -19,7 +19,7 @@ def click(button, header):
 def test_header_button_drives_master_setting_and_controller(
     keyboard, monkeypatch
 ):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         focus_reporting=True
@@ -65,7 +65,7 @@ def test_header_button_drives_master_setting_and_controller(
 def test_header_button_is_disabled_without_focus_reporting(
     keyboard, monkeypatch
 ):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         focus_reporting=False

@@ -1,7 +1,7 @@
 """Shared pytest fixtures for the viboard test suite.
 
 The suite is split into pure-logic tests (layouts, settings parsing) and GUI
-tests that build a real :class:`viboard.window.VirtualKeyboard`. Hardware and
+tests that build a real :class:`viboard.ui.window.VirtualKeyboard`. Hardware and
 desktop integration points (uinput, the tray icon, system language detection,
 Hunspell preloading) are replaced with lightweight fakes so the tests run
 without root privileges, a physical keyboard or a system tray.
@@ -123,13 +123,13 @@ def isolated_home(tmp_path, monkeypatch):
 @pytest.fixture
 def make_keyboard(isolated_home, gtk, monkeypatch):
     """Factory that builds a VirtualKeyboard with the desktop bits stubbed out."""
-    from viboard import window
-    from viboard.desktop import GenericDesktopBackend
     from viboard.keyboard_input import KeyboardInputController
     from viboard.language_detection import LanguageDetectionController
     from viboard.layout_controller import LayoutController
-    from viboard.suggestion_bar import SuggestionBarController
-    from viboard.tray import TrayController
+    from viboard.platform.desktop import GenericDesktopBackend
+    from viboard.ui import window
+    from viboard.ui.suggestion_bar import SuggestionBarController
+    from viboard.ui.tray import TrayController
 
     monkeypatch.setattr(window, "UInputBackend", FakeInputBackend)
     monkeypatch.setattr(window, "NullInputBackend", FakeInputBackend)

@@ -6,7 +6,8 @@ import os
 
 import pytest
 
-from viboard import key_templates, layouts, xkb_layouts
+from viboard import key_templates, layouts
+from viboard.platform import xkb_layouts
 
 
 @functools.lru_cache(maxsize=None)

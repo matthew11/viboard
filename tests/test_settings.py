@@ -3,17 +3,17 @@
 import json
 from types import SimpleNamespace
 
-from viboard.appearance import (
+from viboard.constants import SHIFTED_VALUES_MODES, SHIFTED_VALUES_OFF
+from viboard.settings_io import SettingsIOController
+from viboard.ui.appearance import (
     APPEARANCE_DOCKED_LANDSCAPE,
     APPEARANCE_DOCKED_PORTRAIT,
     APPEARANCE_FLOATING_LANDSCAPE,
     APPEARANCE_FLOATING_PORTRAIT,
     default_appearance,
 )
-from viboard.constants import SHIFTED_VALUES_MODES, SHIFTED_VALUES_OFF
-from viboard.settings_io import SettingsIOController
-from viboard.theme_library import DEFAULT_THEME_ID, ThemeLibrary
-from viboard.window import VirtualKeyboard
+from viboard.ui.theme_library import DEFAULT_THEME_ID, ThemeLibrary
+from viboard.ui.window import VirtualKeyboard
 
 
 class SettingsHost:
@@ -598,8 +598,8 @@ def test_window_local_settings_survive_shared_settings_rebuild(
     # Rebuilding a window passes the live KeyboardSettings bag, which makes
     # __init__ skip read_settings(). The per-window state must still be loaded
     # from the already saved configuration.
-    from viboard import window
-    from viboard.panel import NoopPanelBackend
+    from viboard.platform.panel import NoopPanelBackend
+    from viboard.ui import window
 
     normal = make_keyboard()
     normal.appearance_ui.set_opacity(

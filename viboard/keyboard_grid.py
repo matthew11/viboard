@@ -7,9 +7,9 @@ from .constants import (
     SHIFTED_VALUES_NON_LETTERS,
     SHIFTED_VALUES_OFF,
 )
-from .context import ControllerBase
+from .context import ControllerBase, KeyboardGridHost
 from .gtk import Gdk, GLib, Gtk
-from .widgets import ShrinkableLabel
+from .ui.widgets import ShrinkableLabel
 
 
 class KeyButton(Gtk.Button):
@@ -37,7 +37,7 @@ class KeyButton(Gtk.Button):
         return 1, self._row_height
 
 
-class KeyboardGridController(ControllerBase):
+class KeyboardGridController(ControllerBase[KeyboardGridHost]):
     """Builds and sizes the key grid and its labels."""
 
     def __init__(self, host):

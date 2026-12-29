@@ -5,14 +5,6 @@ from types import SimpleNamespace
 
 from helpers import pump, pump_until
 
-from viboard.appearance import (
-    APPEARANCE_DOCKED_PORTRAIT,
-    APPEARANCE_FLOATING_PORTRAIT,
-    APPEARANCE_MODES,
-    default_appearance,
-    dump_appearance,
-    parse_appearance,
-)
 from viboard.constants import (
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HOMEPAGE_FALLBACKS,
@@ -21,7 +13,15 @@ from viboard.constants import (
     MENU_ICON_SETTINGS_FALLBACKS,
 )
 from viboard.gtk import Gdk, Gtk
-from viboard.header_layout import (
+from viboard.ui.appearance import (
+    APPEARANCE_DOCKED_PORTRAIT,
+    APPEARANCE_FLOATING_PORTRAIT,
+    APPEARANCE_MODES,
+    default_appearance,
+    dump_appearance,
+    parse_appearance,
+)
+from viboard.ui.header_layout import (
     HEADER_HEIGHT_DEFAULT,
     HEADER_HEIGHT_MAX,
     HEADER_HEIGHT_MIN,

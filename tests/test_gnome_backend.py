@@ -4,9 +4,9 @@ import json
 import zipfile
 from types import SimpleNamespace
 
-from viboard import desktop_gnome
-from viboard.desktop_gnome import GnomeDesktopBackend
-from viboard.display_server import DisplayServerBackend
+from viboard.platform import desktop_gnome
+from viboard.platform.desktop_gnome import GnomeDesktopBackend
+from viboard.platform.display_server import DisplayServerBackend
 
 
 class FakeSettings:

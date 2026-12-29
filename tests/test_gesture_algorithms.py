@@ -146,7 +146,7 @@ def test_loader_rejects_algorithm_without_the_abstract_contract(monkeypatch):
 
 
 def test_hunspell_dictionary_implements_gesture_morphology():
-    from viboard.dictionaries import HunspellDictionary
+    from viboard.dictionary.dictionaries import HunspellDictionary
 
     assert issubclass(HunspellDictionary, GestureMorphology)
     assert isinstance(HunspellDictionary(), GestureMorphology)

@@ -1,6 +1,6 @@
 """Tests for the KDE lock-screen overlay helper."""
 
-from viboard import plasma_overlay
+from viboard.platform import plasma_overlay
 
 
 class FakeFunction:

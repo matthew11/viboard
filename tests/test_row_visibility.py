@@ -4,8 +4,8 @@ import json
 
 from helpers import pump
 
-from viboard import window as window_module
 from viboard.gtk import Gtk
+from viboard.ui import window as window_module
 
 
 def install_hideable_row(keyboard, row_index=0, row_id="number_row"):

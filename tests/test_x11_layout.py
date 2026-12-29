@@ -1,8 +1,8 @@
 """Tests for querying the active XKB layout and the display-server split."""
 
-from viboard import desktop, display_server, x11_layout
-from viboard.desktop import DesktopCallbacks
-from viboard.xkb_layouts import LayoutInfo, LayoutVariantInfo
+from viboard.platform import desktop, display_server, x11_layout
+from viboard.platform.desktop import DesktopCallbacks
+from viboard.platform.xkb_layouts import LayoutInfo, LayoutVariantInfo
 
 
 def test_layout_description_maps_base_and_variant_names(monkeypatch):

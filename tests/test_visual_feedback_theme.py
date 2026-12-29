@@ -11,7 +11,7 @@ from viboard.styles.colors import (
     contrast_ratio,
     parse_rgb_value,
 )
-from viboard.theme_library import ThemeLibrary
+from viboard.ui.theme_library import ThemeLibrary
 
 
 class FakeCairo:

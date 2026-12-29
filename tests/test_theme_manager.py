@@ -7,8 +7,8 @@ import pytest
 from helpers import pump
 
 from viboard.gtk import Gdk, Gtk
-from viboard.theme_library import DEFAULT_THEME_ID
-from viboard.theme_manager import ThemeEditorDialog
+from viboard.ui.theme_library import DEFAULT_THEME_ID
+from viboard.ui.theme_manager import ThemeEditorDialog
 
 
 def _open_manager(keyboard):

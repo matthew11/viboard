@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from viboard.dictionaries import (
+from viboard.dictionary.dictionaries import (
     DICTIONARY_GENERATION_NEVER,
     DICTIONARY_GENERATION_PRE_GENERATE,
     DICTIONARY_SOURCE_CUSTOM,
@@ -15,10 +15,7 @@ from viboard.dictionaries import (
     HunspellDictionary,
     normalize_dictionary_config,
 )
-from viboard.hunspell_affix import (
-    AffixLimitExceeded,
-    HunspellAffix,
-)
+from viboard.dictionary.hunspell_affix import AffixLimitExceeded, HunspellAffix
 
 
 def write_dictionary(directory, name, words):
@@ -968,7 +965,7 @@ def test_stream_dictionary_reports_progress_and_enforces_limit(tmp_path):
 def test_pre_generate_python_falls_back_from_app_executable(
     monkeypatch,
 ):
-    import viboard.dictionaries as dictionaries_module
+    import viboard.dictionary.dictionaries as dictionaries_module
 
     monkeypatch.setattr(
         dictionaries_module.sys, "executable", "/usr/bin/viboard"
@@ -986,7 +983,7 @@ def test_pre_generate_python_falls_back_from_app_executable(
 
 
 def test_pre_generation_worker_handles_cli_help(capsys):
-    from viboard.pre_generation import worker_main
+    from viboard.dictionary.pre_generation import worker_main
 
     assert worker_main(["--help"]) == 0
     assert "--help" in capsys.readouterr().out

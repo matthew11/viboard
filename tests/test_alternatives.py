@@ -9,9 +9,9 @@ from helpers import (
     pump,
 )
 
-from viboard import window as window_module
 from viboard.constants import HOLD_ACTION_ALTERNATIVES, HOLD_ACTION_REPEAT
 from viboard.gtk import Gtk
+from viboard.ui import window as window_module
 
 
 class FakeGestureController:

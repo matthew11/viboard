@@ -10,7 +10,7 @@ from viboard.constants import (
     SHIFTED_VALUES_OFF,
 )
 from viboard.gtk import Gtk
-from viboard.widgets import ShrinkableLabel
+from viboard.ui.widgets import ShrinkableLabel
 
 
 def test_altgr_hint_is_hidden_while_a_character_modifier_is_held(keyboard):

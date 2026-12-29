@@ -3,7 +3,7 @@
 import json
 import zipfile
 
-from viboard import gnome_extension
+from viboard.platform import gnome_extension
 
 
 def make_extension_source(tmp_path, version=1):

@@ -3,10 +3,10 @@
 
 import pytest
 
-from viboard import panel_x11
-from viboard.display_server import X11DisplayServerBackend
 from viboard.gtk import Gdk
-from viboard.panel_layer_shell import LayerShellResizeGuide
+from viboard.platform import panel_x11
+from viboard.platform.display_server import X11DisplayServerBackend
+from viboard.platform.panel_layer_shell import LayerShellResizeGuide
 
 
 class FakeGeometry:
@@ -369,11 +369,11 @@ def test_x11_display_server_exposes_docked_panel_capability():
     assert server.capabilities.docked_panel is True
 
 def test_kde_x11_backend_uses_the_shared_x11_panel_backend():
-    from viboard.desktop_kde import KdeDesktopBackend
+    from viboard.platform.desktop_kde import KdeDesktopBackend
 
     sentinel = object()
 
-    from viboard.display_server import DisplayServerCapabilities
+    from viboard.platform.display_server import DisplayServerCapabilities
 
     class FakeDisplayServer:
         name = "x11"

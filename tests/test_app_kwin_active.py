@@ -3,9 +3,9 @@
 import pytest
 
 from viboard.app import ViboardApplication
-from viboard.desktop import DesktopCallbacks, DesktopCapabilities
-from viboard.desktop_kde import KdeDesktopBackend
 from viboard.gtk import GLib
+from viboard.platform.desktop import DesktopCallbacks, DesktopCapabilities
+from viboard.platform.desktop_kde import KdeDesktopBackend
 
 
 class FakeResult:

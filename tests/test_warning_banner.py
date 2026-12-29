@@ -5,7 +5,6 @@ import json
 import pytest
 
 from viboard import input_backends
-from viboard.desktop import DesktopCapabilities, GenericDesktopBackend
 from viboard.gtk import Gtk
 from viboard.input_backends import (
     InputBackend,
@@ -13,7 +12,8 @@ from viboard.input_backends import (
     NullInputBackend,
     UInputBackend,
 )
-from viboard.warning_banner import WarningBanner
+from viboard.platform.desktop import DesktopCapabilities, GenericDesktopBackend
+from viboard.ui.warning_banner import WarningBanner
 
 
 def test_warning_banner_shows_message_and_detail(gtk):
@@ -140,7 +140,7 @@ def test_keyboard_warns_when_backend_is_disabled(make_keyboard):
 
 
 def test_keyboard_converts_backend_failure_to_a_warning(make_keyboard, monkeypatch):
-    import viboard.window as window_module
+    import viboard.ui.window as window_module
 
     def fail_to_start():
         raise InputBackendUnavailable(

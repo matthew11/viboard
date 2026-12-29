@@ -3,10 +3,10 @@
 import signal
 
 from viboard import app as app_module
-from viboard import desktop_kde
 from viboard.app import ViboardApplication
-from viboard.desktop_kde import KdeDesktopBackend
 from viboard.gtk import GLib
+from viboard.platform import desktop_kde
+from viboard.platform.desktop_kde import KdeDesktopBackend
 
 
 class RecordingConnection:

@@ -3,20 +3,17 @@
 
 from helpers import FakeEvent, patch_timers, pump
 
-from viboard import window as window_module
-from viboard.appearance import APPEARANCE_FLOATING_PORTRAIT
 from viboard.constants import (
     MODIFIER_DIRECT_LOCKED,
     MODIFIER_LOCKED,
     MODIFIER_OFF,
     MODIFIER_ONESHOT,
 )
-from viboard.header_layout import (
-    get_item_option,
-    normalize_item_options,
-)
 from viboard.layouts import KeyAlternative
-from viboard.settings_dialog import header_key_completion_match
+from viboard.ui import window as window_module
+from viboard.ui.appearance import APPEARANCE_FLOATING_PORTRAIT
+from viboard.ui.header_layout import get_item_option, normalize_item_options
+from viboard.ui.settings_dialog import header_key_completion_match
 
 
 def add_header_key(

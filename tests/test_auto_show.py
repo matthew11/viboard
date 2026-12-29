@@ -4,8 +4,8 @@ import pytest
 
 from viboard import auto_show as auto_show_module
 from viboard.auto_show import AutoShowController
-from viboard.desktop import DesktopCapabilities
 from viboard.gtk import GLib
+from viboard.platform.desktop import DesktopCapabilities
 
 
 class FakeWindow:

@@ -121,9 +121,10 @@
 
 ### P1 – strukturális javítások
 
-4. **Swipe-algoritmusok deduplikálása.**
-   - Közös `route_geometry` / `TraceRouting` réteg vagy absztrakt alaposztály a normalizálás, mintavételezés, kulcs-találat, indexelés és jelöltgyűjtés számára; a `shape_match` és `contour_match` csak a pontozási különbségeket tartalmazza.
-   - Ranglista-egyezésre regressziós tesztek, hogy a refaktor ne változtasson a találati sorrenden.
+4. **Swipe-algoritmusok deduplikálása – DESCOPED.**
+   - A `shape_match.py` legacy kód, szándékosan az eredeti formájában marad.
+   - A `contour_match.py` aktív fejlesztés alatt áll, ezért egyelőre nem kötjük közös alaposztályhoz vagy megosztott segédmodulhoz.
+   - A téma később, külön döntés alapján újraértékelhető.
 5. **A controller-összefonódás oldása.**
    - A `KeyboardHost` `Any`-s felülete helyett célzott protokollok (`InputHost`, `SettingsHost`, `ThemeHost` stb.) vagy esemény/mediátor mechanizmus.
    - A controllerek ne más controllerek widgetjeit olvassák/írják közvetlenül; a SettingsDialog és HeaderBar között explicit szinkronizációs API legyen.
@@ -220,6 +221,72 @@
 ### P0 lezárása
 
 A P0 minden tervezett szelete elkészült: P0.1 (lint/type/coverage), P0.2 (logging/hibakezelés), P0.2b (mypy scope bővítés), P0.3a–d (hotspot-refaktorok). A P0.1 és P0.2 külön commitokban már rögzítve lettek; a P0.2b és P0.3a–d változások a working tree-ben várnak egy közös commitra.
+
+---
+
+## Kivitelezési napló – P1
+
+| ID | Feladat | Állapot | Megjegyzés / ellenőrzés |
+|---|---|---|---|
+| P1.1 | Swipe-algoritmusok deduplikálása | Descoped | `shape_match` legacy, `contour_match` aktív fejlesztés alatt |
+| P1.2a | Típusos `KeyboardSettings` | Kész | dataclass mezők, defaultok, pure tesztek |
+| P1.2b | Widget-átnyúlások megszüntetése | Kész | explicit SettingsDialog sync API, Header/Tray leválasztva |
+| P1.3a | Közös bool-normalizálás | Kész | `viboard/coercion.py`, három hívóegység egységesítve |
+| P1.3b | Panel-geometria nyilvános modulba | Kész | `viboard/panel_geometry.py`, privát importok megszűntek |
+| P1.2c | Célzott host-protokollok | Kész | `WindowHost`, `SettingsHost`, tíz controller-specifikus protokoll, generikus `ControllerBase` |
+| P1.3c | Csomagszerkezet rendezése | Kész | `platform/`, `dictionary/`, `ui/` alcsomagok, importok és packaging frissítve |
+
+### P1 részletek
+
+#### P1.2a – Típusos `KeyboardSettings` (Kész)
+
+- A `viboard/settings.py` `KeyboardSettings` osztálya `@dataclass` lett, minden megosztott beállítás explicit típussal és defaulttal: ablakállapot, billentyűismétlés, lockscreen, dock, modifier, nyelv/layout, megjelenés, téma, megosztott konténerek.
+- A `shared_setting()` proxik kompatibilitási rétegként megmaradtak; a `VirtualKeyboard` `keyboard_settings` paramétere `KeyboardSettings | None` típusú lett.
+- Új pure teszt: `tests/test_settings_model.py` (defaultok, független mutable defaultok, shared property proxy).
+
+#### P1.2b – Widget-átnyúlások megszüntetése (Kész)
+
+- A `SettingsDialogController` explicit szinkronizációs metódusokat kapott: `sync_auto_visibility_controls()`, `sync_layout_lock_check()`, `sync_tray_icon_check()`, `get_dialog_parent()`.
+- A `HeaderController` és a `TrayController` már nem érik el közvetlenül a SettingsDialog widgetjeit; a `settings_ui.settings_*` hivatkozások a `settings_dialog.py`-n kívül megszűntek.
+- Az érintett headless tesztek (`test_settings.py`, `test_settings_dialog.py`, `test_header_key.py`, `test_auto_visibility.py`, `test_appearance.py`, `test_tray.py`) zöldek.
+
+#### P1.3a – Közös bool-normalizálás (Kész)
+
+- Új `viboard/coercion.py` a `normalize_bool(value, default=False)` helperrel; `appearance.py`, `header_layout.py` és a `settings_io._read_bool` ezt használja.
+- Új pure teszt: `tests/test_coercion.py` (boolok, string reprezentációk, fallback).
+
+#### P1.3b – Panel-geometria kiemelése (Kész)
+
+- Új `viboard/panel_geometry.py` a nyilvános `get_display`, `screen_primary_monitor`, `first_monitor`, `monitor_rect`, `find_monitor_for_rect` helperekkel.
+- A `panel.py`, `desktop_kde.py`, `panel_layer_shell.py`, `panel_x11.py` már ezt használják; a privát `_display`/`_monitor_rect` stb. importok megszűntek. A `test_panel.py` monkeypatch is az új API-ra állt át.
+- Új pure teszt: `tests/test_panel_geometry.py`; a panel/dock headless tesztek zöldek.
+
+#### P1.2c – Célzott host-protokollok (Kész)
+
+- A `viboard/context.py` `KeyboardHost` protokollja célzott protokollokra bomlott:
+  - `WindowHost` – GTK ablakmetódusok és lifecycle állapot
+  - `SettingsHost` – típusos `KeyboardSettings` mezők, állapot és perzisztencia-szolgáltatások
+  - `ThemeHost`, `AppearanceHost`, `HeaderHost`, `LayoutHost`, `InputHost`, `PanelHost`, `KeyboardGridHost`, `SuggestionHost`, `LanguageDetectionHost`, `TrayHost`, `SettingsDialogHost`
+  - a kompatibilitási `KeyboardHost` a composite felület maradt
+- A `ControllerBase` generikus lett (`ControllerBase[HostT]`), és mind a 11 controller a saját célzott host-protokollját jelöli a class deklarációban. A `SettingsHost.keyboard_settings` már `KeyboardSettings` típusú (TYPE_CHECKING importtal, ciklus nélkül).
+- Viselkedés nem változott; a cél a statikus szerződések pontosítása és a jövőbeli controller-típusozás megalapozása.
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld (26 fájl); pure tesztek zöldek; érintett headless tesztek (settings, settings dialog, header, auto visibility, appearance, tray, panel, key repeat) 149 teszttel zöldek.
+
+#### P1.3c – Csomagszerkezet rendezése (Kész)
+
+- A lapos `viboard/` gyökér három alcsomagra tagolódott:
+  - `viboard/platform/` (19 modul): desktop/display-server/panel/X11/XKB/GNOME/Plasma/backdrop integrációk
+  - `viboard/ui/` (17 modul): window, settings dialog, header bar, appearance, theme, tray, widgets, stb.
+  - `viboard/dictionary/` (3 modul): `dictionaries`, `hunspell_affix`, `pre_generation`
+  - a gyökérben 23 top-level modul maradt (core, gesture, layout/input controllerek, settings persistence)
+- Az importokat AST-alapú átíró script frissítette a `viboard/` és `tests/` fájlokban, majd a `ruff --fix I001` rendezte; a `keyboard_input.py` dinamikus `alternatives` importja és a `scripts/` importjai is frissültek. Visszafelé kompatibilitási shim-ek nem maradtak a régi top-level neveken.
+- Path-érzékeny helyek javítva: `gnome_extension.py` extension-forrás útvonala, `theme_library.py` `system-themes.json`, `tray.py` ikonútvonal, `dictionaries.py` worker `PYTHONPATH`/modulnév és `pre_generation.py` usage szövege.
+- `meson.build`: a top-level lista a megmaradt modulokra szűkült, a három új alcsomag `install_subdir`-ral települ; `tests/test_packaging.py` ellenőrzi az alcsomagok telepítését. A `pyproject.toml` mypy fájllistája az új útvonalakat használja.
+- **Ellenőrzés:** `ruff check viboard tests` és `mypy` zöld (26 fájl); pure tesztek zöldek; a teljes suite headless GNOME Shell alatt zöld, coverage **79,1%** (a 78,0%-os küszöb teljesül).
+
+### P1 lezárása
+
+A P1 minden nem descoped szelete elkészült: P1.2a (típusos `KeyboardSettings`), P1.2b (widget-átnyúlások megszüntetése), P1.2c (célzott host-protokollok), P1.3a (bool-normalizálás), P1.3b (panel-geometria) és P1.3c (csomagszerkezet). A P1.1 swipe-deduplikálás tudatosan descoped. A P1 változások a working tree-ben várnak commitra.
 
 ---
 

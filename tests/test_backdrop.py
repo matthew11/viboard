@@ -5,19 +5,19 @@ from types import SimpleNamespace
 import pytest
 from helpers import pump
 
-from viboard.backdrop import BackdropBackend, rounded_region_rects
-from viboard.backdrop_kde import (
+from viboard.platform.backdrop import BackdropBackend, rounded_region_rects
+from viboard.platform.backdrop_kde import (
     BLUR_REGION_PROPERTY,
     WaylandBackdropBlur,
     X11BackdropBlur,
     _WaylandABI,
     create_kde_backdrop_blur,
 )
-from viboard.desktop import DesktopCapabilities, GenericDesktopBackend
-from viboard.panel import PanelBackend
-from viboard.panel_x11 import X11DisplayConnection
+from viboard.platform.desktop import DesktopCapabilities, GenericDesktopBackend
+from viboard.platform.panel import PanelBackend
+from viboard.platform.panel_x11 import X11DisplayConnection
 from viboard.styles import get_style
-from viboard.theme_library import DEFAULT_THEME_ID
+from viboard.ui.theme_library import DEFAULT_THEME_ID
 
 
 class FakeBlurBackend(BackdropBackend):
@@ -394,7 +394,7 @@ def test_wayland_protocol_interfaces_have_expected_requests():
 
 
 def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
-    from viboard import backdrop_kde as module
+    from viboard.platform import backdrop_kde as module
 
     calls = []
 
@@ -511,8 +511,8 @@ def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
 
 
 def test_kde_backend_advertises_backdrop_blur_and_others_do_not():
-    from viboard.desktop import DesktopBackend
-    from viboard.desktop_kde import KdeDesktopBackend
+    from viboard.platform.desktop import DesktopBackend
+    from viboard.platform.desktop_kde import KdeDesktopBackend
 
     assert KdeDesktopBackend.capabilities.backdrop_blur is True
     assert DesktopCapabilities().backdrop_blur is False
@@ -521,7 +521,7 @@ def test_kde_backend_advertises_backdrop_blur_and_others_do_not():
 
 
 def test_system_presets_include_glass_themes():
-    from viboard.theme_library import ThemeLibrary
+    from viboard.ui.theme_library import ThemeLibrary
 
     library = ThemeLibrary(user_path=None)
     glass_ids = [
@@ -642,7 +642,7 @@ def test_dock_height_change_refreshes_backdrop_region(
 
 
 def test_resize_schedules_delayed_region_reapply(make_keyboard, monkeypatch):
-    from viboard import backdrop as backdrop_module
+    from viboard.platform import backdrop as backdrop_module
 
     desktop = BlurDesktopBackend()
     keyboard = make_keyboard(desktop_backend=desktop)

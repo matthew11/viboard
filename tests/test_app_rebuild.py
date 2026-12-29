@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from viboard.app import ViboardApplication
-from viboard.desktop import DesktopCapabilities
+from viboard.platform.desktop import DesktopCapabilities
 
 
 class FakeOldWindow:

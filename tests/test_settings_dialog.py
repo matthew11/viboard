@@ -129,10 +129,7 @@ def _dialog_label_texts(dialog):
 
 
 def test_generation_limits_dialog_sections_and_apply(keyboard):
-    from viboard.dictionaries import (
-        default_suggestion_limits,
-        normalize_dictionary_config,
-    )
+    from viboard.dictionary.dictionaries import default_suggestion_limits, normalize_dictionary_config
 
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -197,7 +194,7 @@ def test_generation_limits_dialog_sections_and_apply(keyboard):
 
 
 def test_generation_limits_dialog_reset_cancel_and_running_lock(keyboard):
-    from viboard.settings_dialog import GENERATION_LIMITS_RESET_RESPONSE
+    from viboard.ui.settings_dialog import GENERATION_LIMITS_RESET_RESPONSE
 
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -251,7 +248,7 @@ def test_dictionary_generate_button_starts_and_cancels_pre_generation(
 ):
     from types import SimpleNamespace
 
-    from viboard.dictionaries import default_dictionary_config
+    from viboard.dictionary.dictionaries import default_dictionary_config
 
     keyboard.settings_ui.open_settings_dialog()
     pump()
@@ -358,7 +355,7 @@ def test_settings_auto_hide_checkbox_toggles_the_setting(keyboard):
 
 
 def test_settings_tray_icon_checkbox_controls_the_icon(keyboard, monkeypatch):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         focus_reporting=True
@@ -471,7 +468,7 @@ def test_display_controls_stay_in_sync(keyboard):
 
 
 def test_settings_lockscreen_height_control(keyboard):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         lockscreen_overlay=True
@@ -1020,7 +1017,7 @@ def test_settings_appearance_controls_edit_modes_independently(keyboard):
 def test_settings_gnome_indicator_toggle_requires_extension_support(
     keyboard, monkeypatch
 ):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     calls = []
     monkeypatch.setattr(
@@ -1067,10 +1064,7 @@ def test_settings_gnome_indicator_toggle_requires_extension_support(
 
 
 def test_settings_support_status_shows_backend_state(keyboard):
-    from viboard.desktop import (
-        DesktopCapabilities,
-        DesktopSupportStatus,
-    )
+    from viboard.platform.desktop import DesktopCapabilities, DesktopSupportStatus
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         support_install=True, support_export=True
@@ -1097,8 +1091,8 @@ def test_settings_support_status_shows_backend_state(keyboard):
 def test_sandbox_window_rule_button_exports_rule(
     keyboard, monkeypatch, tmp_path
 ):
-    from viboard import desktop_kde
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform import desktop_kde
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         support_export=True
@@ -1143,7 +1137,7 @@ def test_sandbox_window_rule_button_exports_rule(
 def test_settings_auto_visibility_master_controls_the_group(
     keyboard, monkeypatch
 ):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         focus_reporting=True
@@ -1257,7 +1251,7 @@ def test_settings_header_title_controls(keyboard):
 def test_settings_auto_visibility_explains_why_focus_reporting_is_unavailable(
     keyboard,
 ):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities(
         focus_reporting=False
@@ -1284,7 +1278,7 @@ def test_settings_auto_visibility_explains_why_focus_reporting_is_unavailable(
     pump()
 
 def test_settings_disabled_controls_explain_unavailability(keyboard):
-    from viboard.desktop import DesktopCapabilities
+    from viboard.platform.desktop import DesktopCapabilities
 
     keyboard.desktop.capabilities = DesktopCapabilities()
     keyboard.panel_mode.panel_backend = type(

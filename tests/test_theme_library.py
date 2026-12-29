@@ -5,11 +5,7 @@ import json
 import pytest
 
 from viboard.styles import get_style
-from viboard.theme_library import (
-    DEFAULT_THEME_ID,
-    ThemeLibrary,
-    ThemeLibraryError,
-)
+from viboard.ui.theme_library import DEFAULT_THEME_ID, ThemeLibrary, ThemeLibraryError
 
 
 def _write_json(path, data):

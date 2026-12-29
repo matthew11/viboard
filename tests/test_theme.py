@@ -2,8 +2,8 @@
 
 from helpers import pump
 
-from viboard import theme as theme_module
-from viboard.theme_library import DEFAULT_THEME_ID
+from viboard.ui import theme as theme_module
+from viboard.ui.theme_library import DEFAULT_THEME_ID
 
 
 def test_theme_combo_index_matches_active_preset(keyboard):

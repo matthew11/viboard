@@ -18,6 +18,14 @@ def test_every_viboard_module_is_installed():
     assert missing == []
 
 
+def test_subpackages_are_installed():
+    meson = (REPO_ROOT / "meson.build").read_text(encoding="utf-8")
+    for subdir in ("platform", "dictionary", "ui", "gesture_algorithms"):
+        assert f"install_subdir(\n  'viboard/{subdir}'" in meson
+    for subdir in ("platform", "dictionary", "ui"):
+        assert any((REPO_ROOT / "viboard" / subdir).glob("*.py"))
+
+
 def test_theme_resources_are_installed():
     meson = (REPO_ROOT / "meson.build").read_text(encoding="utf-8")
     assert "install_subdir(\n  'viboard/styles'" in meson

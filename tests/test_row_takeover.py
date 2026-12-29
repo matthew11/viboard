@@ -2,8 +2,8 @@
 
 from helpers import FakeEvent, RecordingBackend, patch_timers, pump
 
-from viboard import window as window_module
 from viboard.layouts import KeyAlternative
+from viboard.ui import window as window_module
 
 
 def press(keyboard, key_event, x=5, y=5):

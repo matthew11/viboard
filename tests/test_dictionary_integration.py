@@ -2,11 +2,7 @@
 
 from helpers import pump
 
-from viboard.dictionaries import (
-    DictionaryEngine,
-    DictionaryService,
-    DictionaryStore,
-)
+from viboard.dictionary.dictionaries import DictionaryEngine, DictionaryService, DictionaryStore
 
 
 class FakeDictionary(DictionaryEngine):
@@ -288,7 +284,7 @@ def test_loading_shows_the_spinner_and_hides_the_buttons(keyboard):
 def test_dictionary_load_starts_after_the_spinner_is_shown(
     keyboard, monkeypatch
 ):
-    from viboard import suggestion_bar as suggestion_bar_module
+    from viboard.ui import suggestion_bar as suggestion_bar_module
 
     scheduled = []
     monkeypatch.setattr(
@@ -316,7 +312,7 @@ def test_dictionary_load_starts_after_the_spinner_is_shown(
 
 
 def test_language_switch_cancels_a_pending_load_start(keyboard, monkeypatch):
-    from viboard import suggestion_bar as suggestion_bar_module
+    from viboard.ui import suggestion_bar as suggestion_bar_module
 
     scheduled = []
     removed = []
