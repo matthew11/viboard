@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-
 MAIN_WIDTH = 31
 MINI_WIDTH = 26
 FULL_WIDTH = 37

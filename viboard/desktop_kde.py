@@ -24,7 +24,6 @@ from .desktop import (
 )
 from .gtk import Gio, GLib
 from .panel import (
-    DOCK_MONITOR_ACTIVE,
     DOCK_MONITOR_BUILT_IN,
     DOCK_MONITOR_LAST_USED,
     NoopPanelBackend,
@@ -35,10 +34,9 @@ from .panel import (
     _screen_primary_monitor,
 )
 from .panel_layer_shell import LayerShellPanelBackend
-from .session import is_wayland_session
 from .plasma_input_panel import PlasmaInputPanel
 from .plasma_overlay import PlasmaLockscreenOverlay
-
+from .session import is_wayland_session
 
 KWIN_RULES_SYSTEM_FILE = "/etc/xdg/kwinrulesrc"
 KWIN_RULE_GEOMETRY_OPTIONS = ("position", "positionrule", "size", "sizerule")
@@ -392,7 +390,7 @@ class KdeOutputMap:
             return None
         self.ensure_loaded()
         x, y, width, height = _monitor_rect(monitor)
-        for name, (ox, oy, ow, oh, enabled) in self._outputs.items():
+        for name, (ox, oy, _ow, _oh, enabled) in self._outputs.items():
             if not enabled:
                 continue
             if abs(ox - x) <= 2 and abs(oy - y) <= 2:

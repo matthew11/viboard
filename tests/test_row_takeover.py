@@ -1,9 +1,9 @@
 """Tests for takeover_rows key alternatives and transitive resolution."""
 
+from helpers import FakeEvent, RecordingBackend, patch_timers, pump
+
 from viboard import window as window_module
 from viboard.layouts import KeyAlternative
-
-from helpers import FakeEvent, RecordingBackend, patch_timers, pump
 
 
 def press(keyboard, key_event, x=5, y=5):

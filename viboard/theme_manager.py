@@ -7,7 +7,6 @@ from .gtk import Gdk, Gtk
 from .styles import all_styles, get_style
 from .theme_library import DEFAULT_THEME_ID, ThemeLibraryError
 
-
 _COLOR_RE = re.compile(r"^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$")
 
 
@@ -426,7 +425,7 @@ class ThemeManagerDialog:
             for child in list(self.list_box.get_children()):
                 self.list_box.remove(child)
             self.preview_buttons = {}
-            for index, theme_id in enumerate(ids):
+            for theme_id in ids:
                 theme = self.library.get(theme_id)
                 if theme is None:
                     continue

@@ -1,8 +1,8 @@
 """Tests for GNOME support installation and extension-backed capabilities."""
 
 import json
-from types import SimpleNamespace
 import zipfile
+from types import SimpleNamespace
 
 from viboard import desktop_gnome
 from viboard.desktop_gnome import GnomeDesktopBackend

@@ -2,8 +2,6 @@
 
 import time
 
-from viboard import window as window_module
-
 from helpers import (
     FakeEvent,
     RecordingBackend,
@@ -11,6 +9,8 @@ from helpers import (
     pump,
 )
 
+from viboard import window as window_module
+from viboard.constants import HOLD_ACTION_ALTERNATIVES, HOLD_ACTION_REPEAT
 from viboard.gtk import Gtk
 
 
@@ -435,7 +435,7 @@ def test_repeat_first_mode_skips_the_alternatives_popup(keyboard, monkeypatch):
     keyboard.input.backend = backend
     patch_timers(monkeypatch, window_module)
     keyboard.header_ui.set_hold_mode("repeat")
-    assert keyboard.input.get_hold_action("O") == window_module.HOLD_ACTION_REPEAT
+    assert keyboard.input.get_hold_action("O") == HOLD_ACTION_REPEAT
 
     press(keyboard, "O")
     assert keyboard.input.show_alternatives_for_press("O") is False
@@ -456,7 +456,7 @@ def test_repeat_off_still_allows_alternatives(keyboard, monkeypatch):
     keyboard.layouts.key_alternatives = {
         "O": keyboard.layouts.get_key_alternatives("O"),
     }
-    assert keyboard.input.get_hold_action("O") == window_module.HOLD_ACTION_ALTERNATIVES
+    assert keyboard.input.get_hold_action("O") == HOLD_ACTION_ALTERNATIVES
     assert keyboard.input.get_hold_action("B") is None
 
     press(keyboard, "O")

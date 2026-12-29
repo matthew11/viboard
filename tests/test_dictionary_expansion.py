@@ -18,7 +18,6 @@ from viboard.dictionaries import (
 from viboard.hunspell_affix import (
     AffixLimitExceeded,
     HunspellAffix,
-    UnsupportedAffixError,
 )
 
 
@@ -778,7 +777,7 @@ def test_stream_dictionary_reports_progress_and_enforces_limit(tmp_path):
     assert progress[-1]["words"] == emitted
     assert all(
         previous["processed"] <= current["processed"]
-        for previous, current in zip(progress, progress[1:])
+        for previous, current in zip(progress, progress[1:], strict=False)
     )
 
     with pytest.raises(AffixLimitExceeded):

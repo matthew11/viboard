@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from .constants import DEFAULT_KEYBOARD_LAYOUT
 from .keymaps import DEFAULT_KEY_MAP
 
-
 KeyAlternative = namedtuple("KeyAlternative", "key_event label")
 
 
-SYSTEM_LAYOUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "languages")
+SYSTEM_LAYOUT_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "languages"
+)
 USER_LAYOUT_DIR = os.path.join(os.path.expanduser("~"), ".config/viboard/languages")
 
 REQUIRED_LAYOUT_FIELDS = ("id", "label", "rows")
@@ -461,7 +462,7 @@ def build_effective_layout(config, hidden_row_ids=()):
 
     all_rows = []
     all_row_settings = []
-    for row, setting in zip(rows, row_settings):
+    for row, setting in zip(rows, row_settings, strict=False):
         filtered = []
         for key in row:
             if not key.isspace():
@@ -477,7 +478,7 @@ def build_effective_layout(config, hidden_row_ids=()):
 
     visible_rows = []
     visible_row_settings = []
-    for row, setting in zip(all_rows, all_row_settings):
+    for row, setting in zip(all_rows, all_row_settings, strict=False):
         if setting.get("id") in hidden_row_ids:
             continue
         visible_rows.append(row)

@@ -7,11 +7,9 @@ from .constants import (
     SHIFTED_VALUES_NON_LETTERS,
     SHIFTED_VALUES_OFF,
 )
+from .context import ControllerBase
 from .gtk import Gdk, GLib, Gtk
 from .widgets import ShrinkableLabel
-
-
-from .context import ControllerBase
 
 
 class KeyButton(Gtk.Button):
@@ -584,7 +582,10 @@ class KeyboardGridController(ControllerBase):
             self._dirty_fit_keys.add(key_event)
 
     def get_key_metrics(self, key_event):
-        widths = {**KEY_WIDTHS, **self.host.layouts.get_layout_config().get("key_widths", {})}
+        widths = {
+            **KEY_WIDTHS,
+            **self.host.layouts.get_layout_config().get("key_widths", {}),
+        }
         heights = self.host.layouts.get_layout_config().get("key_heights", {})
         if key_event.isspace():
             width = widths.get(key_event, max(2, len(key_event)))
@@ -719,9 +720,21 @@ class KeyboardGridController(ControllerBase):
                 | Gdk.EventMask.BUTTON_RELEASE_MASK
                 | Gdk.EventMask.POINTER_MOTION_MASK
             )
-            button.connect("button-press-event", self.host.input.on_key_button_press_event, key_event)
-            button.connect("motion-notify-event", self.host.input.on_key_button_motion_event, key_event)
-            button.connect("button-release-event", self.host.input.on_key_button_release_event, key_event)
+            button.connect(
+                "button-press-event",
+                self.host.input.on_key_button_press_event,
+                key_event,
+            )
+            button.connect(
+                "motion-notify-event",
+                self.host.input.on_key_button_motion_event,
+                key_event,
+            )
+            button.connect(
+                "button-release-event",
+                self.host.input.on_key_button_release_event,
+                key_event,
+            )
             button.connect("clicked", self.host.input.on_key_button_clicked, key_event)
             self.key_parts.setdefault(key_event, []).append(button)
             self.key_button_placements.append((button, placement))
@@ -1230,7 +1243,10 @@ class KeyboardGridController(ControllerBase):
             return key_labels.get(key_event, key_event[:-2])
 
         shifted_map = self.host.layouts.get_active_shifted_map()
-        shift_active = self.host.input.modifiers["Shift_L"] or self.host.input.modifiers["Shift_R"]
+        shift_active = (
+            self.host.input.modifiers["Shift_L"]
+            or self.host.input.modifiers["Shift_R"]
+        )
         key_label = key_labels.get(key_event, key_event)
         altgr_active = self.host.input.modifiers["Alt_R"]
 
@@ -1267,7 +1283,10 @@ class KeyboardGridController(ControllerBase):
         if key_event in MODIFIER_KEYS or key_event == "CapsLock":
             return primary, None, None
 
-        shift_active = self.host.input.modifiers["Shift_L"] or self.host.input.modifiers["Shift_R"]
+        shift_active = (
+            self.host.input.modifiers["Shift_L"]
+            or self.host.input.modifiers["Shift_R"]
+        )
         altgr_active = self.host.input.modifiers["Alt_R"]
         if shift_active or altgr_active:
             # With a character modifier held down the key only shows the

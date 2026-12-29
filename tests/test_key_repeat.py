@@ -1,8 +1,9 @@
 """Tests for the optional key repeat and its configuration."""
 
-from viboard import window as window_module
-
 from helpers import FakeEvent, pump
+
+from viboard.constants import HOLD_ACTION_ALTERNATIVES, HOLD_ACTION_REPEAT
+from viboard.gtk import GLib
 
 
 def test_key_repeat_button_behaviour(keyboard):
@@ -37,11 +38,11 @@ def test_key_repeat_button_behaviour(keyboard):
 def test_disabled_repeat_does_not_schedule_a_delay(keyboard, monkeypatch):
     scheduled = []
     monkeypatch.setattr(
-        window_module.GLib,
+        GLib,
         "timeout_add",
         lambda ms, callback, *args: scheduled.append((ms, callback, args)),
     )
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
+    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
     monkeypatch.setattr(
         keyboard.input, "emit_key",
         lambda key_event, modifiers=None, keep_modifiers=False: None,
@@ -58,11 +59,11 @@ def test_disabled_repeat_does_not_schedule_a_delay(keyboard, monkeypatch):
 def test_enabled_repeat_schedules_the_initial_delay(keyboard, monkeypatch):
     scheduled = []
     monkeypatch.setattr(
-        window_module.GLib,
+        GLib,
         "timeout_add",
         lambda ms, callback, *args: scheduled.append((ms, callback, args)) or 1,
     )
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
+    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
     monkeypatch.setattr(
         keyboard.input, "emit_key",
         lambda key_event, modifiers=None, keep_modifiers=False: None,
@@ -81,11 +82,11 @@ def test_enabled_repeat_schedules_the_initial_delay(keyboard, monkeypatch):
 def test_repeat_uses_the_configured_interval(keyboard, monkeypatch):
     scheduled = []
     monkeypatch.setattr(
-        window_module.GLib,
+        GLib,
         "timeout_add",
         lambda ms, callback, *args: scheduled.append((ms, callback, args)) or 1,
     )
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
+    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
 
     keyboard.input.start_repeat("a")
     assert scheduled[-1][0] == 100
@@ -98,9 +99,9 @@ def test_repeat_uses_the_configured_interval(keyboard, monkeypatch):
 
 def test_disabling_repeat_stops_an_active_repeat(keyboard, monkeypatch):
     monkeypatch.setattr(
-        window_module.GLib, "timeout_add", lambda ms, callback, *args: 1
+        GLib, "timeout_add", lambda ms, callback, *args: 1
     )
-    monkeypatch.setattr(window_module.GLib, "source_remove", lambda source: True)
+    monkeypatch.setattr(GLib, "source_remove", lambda source: True)
 
     keyboard.input.start_repeat("a")
     assert hasattr(keyboard.input, "repeat_source")
@@ -159,21 +160,21 @@ def test_settings_dialog_exposes_hold_controls(keyboard):
 
 def test_hold_action_model_matrix(keyboard):
     assert keyboard.input.get_hold_mode() == "alternatives"
-    assert keyboard.input.get_hold_action("A") == window_module.HOLD_ACTION_REPEAT
+    assert keyboard.input.get_hold_action("A") == HOLD_ACTION_REPEAT
 
     keyboard.layouts.key_alternatives = {"A": ("Á", "À")}
     assert keyboard.layouts.has_key_alternatives("A") is True
-    assert keyboard.input.get_hold_action("A") == window_module.HOLD_ACTION_ALTERNATIVES
-    assert keyboard.input.get_hold_action("B") == window_module.HOLD_ACTION_REPEAT
+    assert keyboard.input.get_hold_action("A") == HOLD_ACTION_ALTERNATIVES
+    assert keyboard.input.get_hold_action("B") == HOLD_ACTION_REPEAT
 
     keyboard.header_ui.set_hold_mode("repeat")
     assert keyboard.input.get_hold_mode() == "repeat"
-    assert keyboard.input.get_hold_action("A") == window_module.HOLD_ACTION_REPEAT
-    assert keyboard.input.get_hold_action("B") == window_module.HOLD_ACTION_REPEAT
+    assert keyboard.input.get_hold_action("A") == HOLD_ACTION_REPEAT
+    assert keyboard.input.get_hold_action("B") == HOLD_ACTION_REPEAT
 
     keyboard.header_ui.set_key_repeat_enabled(False)
     assert keyboard.input.get_hold_mode() == "repeat"
-    assert keyboard.input.get_hold_action("A") == window_module.HOLD_ACTION_ALTERNATIVES
+    assert keyboard.input.get_hold_action("A") == HOLD_ACTION_ALTERNATIVES
     assert keyboard.input.get_hold_action("B") is None
 
     keyboard.input.set_alternatives_enabled(False)
@@ -183,8 +184,8 @@ def test_hold_action_model_matrix(keyboard):
     keyboard.input.set_alternatives_enabled(True)
     keyboard.header_ui.set_key_repeat_enabled(True)
     keyboard.header_ui.set_hold_mode("alternatives")
-    assert keyboard.input.get_hold_action("A") == window_module.HOLD_ACTION_ALTERNATIVES
-    assert keyboard.input.get_hold_action("B") == window_module.HOLD_ACTION_REPEAT
+    assert keyboard.input.get_hold_action("A") == HOLD_ACTION_ALTERNATIVES
+    assert keyboard.input.get_hold_action("B") == HOLD_ACTION_REPEAT
 
 
 def test_hold_priority_is_independent_of_repeat_toggle(keyboard):

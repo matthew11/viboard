@@ -2,9 +2,8 @@ import ctypes
 import ctypes.util
 import os
 
-from .desktop import is_wayland_session
 from .gtk import Gdk
-
+from .session import is_wayland_session
 
 INTERFACE_NAME = "kde_lockscreen_overlay_v1"
 
@@ -36,7 +35,9 @@ GLOBAL_CALLBACK = ctypes.CFUNCTYPE(
     ctypes.c_char_p,
     ctypes.c_uint32,
 )
-REMOVE_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
+REMOVE_CALLBACK = ctypes.CFUNCTYPE(
+    None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32
+)
 
 
 class WlRegistryListener(ctypes.Structure):
@@ -118,7 +119,9 @@ class PlasmaLockscreenOverlay:
         self._gdk.gdk_wayland_window_get_wl_surface.argtypes = [ctypes.c_void_p]
         self._gdk.gdk_wayland_window_get_wl_surface.restype = ctypes.c_void_p
 
-        self.display_ptr = self._gdk.gdk_wayland_display_get_wl_display(_gpointer(display))
+        self.display_ptr = self._gdk.gdk_wayland_display_get_wl_display(
+            _gpointer(display)
+        )
         if not self.display_ptr:
             return None
 
@@ -141,7 +144,9 @@ class PlasmaLockscreenOverlay:
 
         self._global_callback = GLOBAL_CALLBACK(self._on_global)
         self._remove_callback = REMOVE_CALLBACK(lambda _data, _registry, _name: None)
-        self._listener = WlRegistryListener(self._global_callback, self._remove_callback)
+        self._listener = WlRegistryListener(
+            self._global_callback, self._remove_callback
+        )
         self.registry_ptr = self._create_registry()
         if not self.registry_ptr:
             return None

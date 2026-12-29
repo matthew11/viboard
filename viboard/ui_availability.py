@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 AUTO_VISIBILITY_TOOLTIP = (
     "Show and hide the keyboard automatically when the text input focus "
     "changes. Turning this off ignores focus reports until the option is "

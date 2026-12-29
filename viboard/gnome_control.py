@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from .gtk import Gio, GLib
 
-
 CONTROL_BUS_NAME = "io.github.matthew11.Viboard.Control"
 CONTROL_OBJECT_PATH = "/io/github/matthew11/Viboard/Control"
 CONTROL_INTERFACE = "io.github.matthew11.Viboard.Control1"

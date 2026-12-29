@@ -16,7 +16,6 @@ import ctypes.util
 import mmap
 import os
 
-from .desktop import is_wayland_session
 from .gtk import Gdk
 from .plasma_overlay import (
     GLOBAL_CALLBACK,
@@ -26,6 +25,7 @@ from .plasma_overlay import (
     WlRegistryListener,
     _gpointer,
 )
+from .session import is_wayland_session
 
 
 def _interface_ptr(interface):

@@ -327,7 +327,7 @@ def test_kde_keyboard_visibility_syncs_proxy_and_osk_property():
 
     assert calls == ["show", "hide"]
     assert len(backend._connection.calls) == 2
-    for args, kwargs in backend._connection.calls:
+    for args, _kwargs in backend._connection.calls:
         assert args[:4] == (
             "org.kde.KWin",
             "/VirtualKeyboard",

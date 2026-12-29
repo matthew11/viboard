@@ -9,12 +9,20 @@ RGB = tuple[int, int, int]
 MODIFIER_HATCH_ALPHA = 0.15
 
 
+def _clamp_rgb(rgb_values: Sequence[int]) -> RGB:
+    red, green, blue = (
+        max(0, min(255, int(value))) for value in rgb_values
+    )
+    return (red, green, blue)
+
+
 def mix_rgb(first: RGB, second: RGB, amount: float) -> RGB:
     amount = max(0.0, min(1.0, float(amount)))
-    return tuple(
+    channels = [
         int(round(a + (b - a) * amount))
-        for a, b in zip(first, second)
-    )
+        for a, b in zip(first, second, strict=False)
+    ]
+    return (channels[0], channels[1], channels[2])
 
 
 def _linear_channel(value: float | int) -> float:
@@ -44,8 +52,8 @@ def contrast_ratio(first: RGB, second: RGB) -> float:
 def ensure_contrast(
     color: RGB, background: RGB, minimum_ratio: float = 3.0
 ) -> RGB:
-    color = tuple(max(0, min(255, int(value))) for value in color)
-    background = tuple(max(0, min(255, int(value))) for value in background)
+    color = _clamp_rgb(color)
+    background = _clamp_rgb(background)
     if contrast_ratio(color, background) >= minimum_ratio:
         return color
     target = (
@@ -76,11 +84,8 @@ def ensure_contrast_against(
     minimum_ratio: float = 2.5,
 ) -> RGB:
     """Return a colour close to *color* with contrast against all backgrounds."""
-    color = tuple(max(0, min(255, int(value))) for value in color)
-    backgrounds = [
-        tuple(max(0, min(255, int(value))) for value in background)
-        for background in backgrounds
-    ]
+    color = _clamp_rgb(color)
+    backgrounds = [_clamp_rgb(background) for background in backgrounds]
     if not backgrounds:
         return color
     if _minimum_contrast(color, backgrounds) >= minimum_ratio:
@@ -146,16 +151,15 @@ def parse_color_rgb(value: object) -> RGB:
     try:
         parts = [int(component.strip()) for component in str(value).split(",")]
         if len(parts) == 3:
-            return tuple(max(0, min(255, component)) for component in parts)
+            return _clamp_rgb(parts)
     except (AttributeError, TypeError, ValueError):
         pass
     return (0, 0, 0)
 
 
 def adjust_color_rgb(rgb_values: RGB, amount: int) -> RGB:
-    return tuple(
-        max(0, min(255, component + amount))
-        for component in rgb_values
+    return _clamp_rgb(
+        [component + amount for component in rgb_values]
     )
 
 
@@ -187,23 +191,26 @@ def accent_color_rgb(rgb_values: RGB) -> RGB:
         (1, 0, 1 - fraction),
     )
     accent = palette[sector % 6]
-    return tuple(int(component * 255) for component in accent)
+    return (
+        int(accent[0] * 255),
+        int(accent[1] * 255),
+        int(accent[2] * 255),
+    )
 
 
 def parse_rgb_value(value: object) -> RGB:
     try:
         parts = [int(component.strip()) for component in str(value).split(",")]
         if len(parts) == 3:
-            return tuple(max(0, min(255, component)) for component in parts)
+            return _clamp_rgb(parts)
     except (AttributeError, TypeError, ValueError):
         pass
     return (0, 0, 0)
 
 
 def adjust_rgb(rgb_values: RGB, amount: int) -> RGB:
-    return tuple(
-        max(0, min(255, component + amount))
-        for component in rgb_values
+    return _clamp_rgb(
+        [component + amount for component in rgb_values]
     )
 
 

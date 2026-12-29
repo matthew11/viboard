@@ -80,13 +80,13 @@ def test_enable_tray_command_enables_or_recreates_the_icon():
         class FakeTray:
             tray_icon = None
 
-            def set_tray_icon_enabled(self, value):
+            def set_tray_icon_enabled(self, value, calls=calls):
                 calls.append(("enable", value))
 
-            def create_tray_icon(self):
+            def create_tray_icon(self, calls=calls):
                 calls.append("create")
 
-            def update_tray_menu(self):
+            def update_tray_menu(self, calls=calls):
                 calls.append("menu")
 
         class FakeWindow:
@@ -96,7 +96,7 @@ def test_enable_tray_command_enables_or_recreates_the_icon():
         window.tray_icon_enabled = enabled
         app = make_app()
         app.window = None
-        app.get_or_create_normal_window = lambda: window
+        app.get_or_create_normal_window = lambda window=window: window
         command_line = FakeCommandLine(["--enable-tray"])
 
         assert ViboardApplication.do_command_line(app, command_line) == 0

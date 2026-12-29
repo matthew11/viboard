@@ -18,7 +18,6 @@ from .constants import (
 from .gtk import Gio, GLib
 from .widgets import resolve_menu_icon_name
 
-
 STATUS_NOTIFIER_ITEM_XML = """
 <node>
   <interface name="org.kde.StatusNotifierItem">
@@ -294,7 +293,12 @@ class StatusNotifierTrayIcon:
                 "AttentionMovieName": GLib.Variant("s", ""),
                 "ToolTip": GLib.Variant(
                     "(sa(iiay)ss)",
-                    (self.icon_name, icon_pixmap[:1], APP_DISPLAY_NAME, "Virtual Keyboard"),
+                    (
+                        self.icon_name,
+                        icon_pixmap[:1],
+                        APP_DISPLAY_NAME,
+                        "Virtual Keyboard",
+                    ),
                 ),
                 "ItemIsMenu": GLib.Variant("b", False),
                 "Menu": GLib.Variant("o", self.MENU_PATH),
@@ -355,7 +359,7 @@ class StatusNotifierTrayIcon:
             return
 
         if method_name == "EventGroup":
-            for item_id, event_id, data, timestamp in parameters.unpack()[0]:
+            for item_id, event_id, _data, _timestamp in parameters.unpack()[0]:
                 self.handle_menu_event(item_id, event_id)
             invocation.return_value(GLib.Variant("(ai)", ([],)))
             return

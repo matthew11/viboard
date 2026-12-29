@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import ctypes
 import ctypes.util
+from collections.abc import Sequence
 from typing import Any
 
 from .backdrop import BackdropBackend
 from .panel_x11 import X11DisplayConnection
-
 
 BLUR_REGION_PROPERTY = "_KDE_NET_WM_BLUR_BEHIND_REGION"
 WL_MARSHAL_FLAG_DESTROY = 1
@@ -383,7 +382,6 @@ class WaylandBackdropBlur(BackdropBackend):
         if not queue:
             self._failed = True
             return False
-        args = (_WlArgument * 1)()
         registry = abi.marshal(
             display,
             1,  # WL_DISPLAY_GET_REGISTRY
@@ -680,7 +678,7 @@ class WaylandBackdropBlur(BackdropBackend):
         except Exception:
             pass
         abi = self._abi
-        for proxy, name in ((self._manager, "manager"),):
+        for proxy, _name in ((self._manager, "manager"),):
             if proxy:
                 try:
                     abi.lib.wl_proxy_destroy(proxy)

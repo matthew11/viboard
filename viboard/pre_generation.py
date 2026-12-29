@@ -12,12 +12,11 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any, TypedDict
 import unicodedata
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import Any, TypedDict
 
 from .constants import SUPPORTED_WORD_CHARS
-
 
 PRE_GENERATED_CACHE_VERSION = 1
 _CANCEL_CHECK_INTERVAL = 4096
@@ -148,13 +147,13 @@ def write_cache(
     cache_dir: str | None,
     language: str,
     signature: Mapping[str, Any],
-    words: Iterable[str],
+    words: Collection[str],
     cancelled: Callable[[], bool] | None = None,
 ) -> bool:
     directory, words_path, metadata_path = cache_paths(
         cache_dir, language
     )
-    temporary_words = None
+    temporary_words: str | None = None
     try:
         os.makedirs(directory, exist_ok=True)
         descriptor, temporary_words = tempfile.mkstemp(
@@ -181,6 +180,7 @@ def write_cache(
             "signature": signature,
             "word_count": len(words),
         }
+        temporary_metadata: str | None
         descriptor, temporary_metadata = tempfile.mkstemp(
             prefix=".meta-",
             dir=directory,
@@ -287,10 +287,14 @@ def worker_main(argv: Sequence[str] | None = None) -> int:
             "w",
             encoding="utf-8",
         ) as stream:
+
+            def write_word(word: str) -> None:
+                stream.write(f"{word}\n")
+
             expanded_count = affix.stream_dictionary(
                 payload["dictionary_path"],
                 normalize_dictionary_word,
-                lambda word: stream.write(f"{word}\n"),
+                write_word,
                 max_total_words=payload["max_words"],
                 max_forms_per_stem=payload.get(
                     "max_forms_per_stem", DEFAULT_MAX_FORMS_PER_STEM

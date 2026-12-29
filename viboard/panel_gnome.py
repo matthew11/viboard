@@ -6,13 +6,11 @@ from types import SimpleNamespace
 
 from .gtk import Gdk
 from .panel import (
-    DOCK_MONITOR_ACTIVE,
     DOCK_MONITOR_BUILT_IN,
     DOCK_MONITOR_LAST_USED,
     RESIZE_GUIDE_HEIGHT,
     PanelBackend,
 )
-
 
 _INTERNAL_CONNECTOR_PREFIXES = ("edp", "lvds", "dsi")
 

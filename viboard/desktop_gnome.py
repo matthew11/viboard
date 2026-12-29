@@ -10,8 +10,8 @@ support installer can copy/enable the bundled extension per user.
 
 from __future__ import annotations
 
-from dataclasses import replace
 import os
+from dataclasses import replace
 
 from .desktop import (
     DesktopBackend,

@@ -68,7 +68,6 @@ DEFAULT_KEY_MAP = {
     "KP_9": "KEY_KP9",
     "KP_Dot": "KEY_KPDOT",
     "KP_Enter": "KEY_KPENTER",
-    "NumLock": "KEY_NUMLOCK",
     "<": ["KEY_LESS", "KEY_102ND"],
 }
 

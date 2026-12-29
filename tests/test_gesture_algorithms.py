@@ -3,7 +3,6 @@
 import sys
 
 import pytest
-
 from gesture_helpers import make_key, make_layout, trace_for_centers
 
 from viboard.gesture_algorithms import (

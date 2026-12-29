@@ -6,6 +6,24 @@ This page collects development-related notes. See also [GESTURE_TYPING.md](../GE
 
 Development is primarily carried out by large language models (LLMs). Testing is done jointly by the LLM and human contributors: automated tests are written and run with LLM assistance, while human contributors provide review and real-world verification. Human review and testing remain essential parts of the workflow.
 
+## Development tooling
+
+Lint, type checking and coverage tooling lives in a local virtualenv that can reuse the system GTK/PyGObject packages:
+
+```bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+```
+
+Run the checks from the source checkout:
+
+```bash
+.venv/bin/ruff check viboard tests
+.venv/bin/mypy
+```
+
+Ruff configuration and the current mypy scope live in `pyproject.toml`. The mypy gate starts with the typed core modules and is expanded module by module; add newly typed modules to the `files` list when they are clean. CI runs the same two checks in a separate `quality` job and enforces a coverage baseline from the pytest job.
+
 ## What's new since the vboard fork
 
 Viboard started as a fork of vboard and has since grown its own feature set and architecture. The larger additions include:
@@ -68,24 +86,34 @@ is removed.
 
 ## Testing
 
-The test suite lives in `tests/` and uses [pytest](https://pytest.org). Run it from the source checkout:
+The test suite lives in `tests/` and uses [pytest](https://pytest.org). Run the relevant test modules for the change you are working on, for example:
 
 ```bash
-python3 -m pytest
+.venv/bin/python -m pytest tests/test_layouts.py
+.venv/bin/python -m pytest tests/test_alternatives.py
 ```
+
+Run the full suite when the change has a broad blast radius (shared infrastructure, test/build configuration, wide refactors) or when preparing a release; it is also what CI runs.
 
 The GUI tests build a real `VirtualKeyboard` in an isolated `$HOME` and stub out hardware integration (uinput, the tray icon, system language detection), so no root privileges are needed. A display is required for those tests; they are skipped automatically when none is available.
 
 Tests that build a real GTK window are marked `gui` automatically. For a fast feedback loop, run only the unit/controller tests:
 
 ```bash
-python3 -m pytest -m "not gui"
+.venv/bin/python -m pytest -m "not gui"
 ```
 
-The full suite can also run in parallel with [pytest-xdist](https://pytest-xdist.readthedocs.io/) (install it with `sudo apt install python3-pytest-xdist` or in a virtualenv):
+The full suite can also run in parallel with [pytest-xdist](https://pytest-xdist.readthedocs.io/) (installed by `requirements-dev.txt` or available as `python3-pytest-xdist`) when the tests are independent:
 
 ```bash
-python3 -m pytest -n auto
+.venv/bin/python -m pytest -n auto
+```
+
+Coverage is collected by `pytest-cov`. Use a targeted run while iterating, and the full suite when measuring the project baseline:
+
+```bash
+.venv/bin/python -m pytest --cov=viboard --cov-report=term-missing tests/test_layouts.py
+.venv/bin/python -m pytest --cov=viboard --cov-report=term-missing
 ```
 
 GUI tests can run headlessly under Xvfb or an isolated `gnome-shell --headless --wayland --virtual-monitor ... --mode=user` session started with `dbus-run-session`; point `DISPLAY`/`XAUTHORITY` at its XWayland display and set `GDK_BACKEND=x11`. The test helpers in `tests/helpers.py` flush pending GTK container resizes and GDK window updates, so allocation and draw assertions do not depend on a live compositor.

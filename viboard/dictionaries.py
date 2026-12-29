@@ -27,15 +27,15 @@ from .constants import (
     SUGGESTION_DICTIONARY_CACHE_SIZE,
     SUGGESTION_LIMIT,
 )
+from .gesture_model import GestureMorphology
 from .hunspell_affix import (
     DEFAULT_MAX_DEPTH,
     DEFAULT_MAX_FORMS_PER_STEM,
     DEFAULT_MAX_WORD_LENGTH,
+    AffixLimitExceeded,
     HunspellAffix,
     UnsupportedAffixError,
-    AffixLimitExceeded,
 )
-from .gesture_model import GestureMorphology
 from .pre_generation import (
     PRE_GENERATED_CACHE_VERSION,
     cache_dir_for,
@@ -43,7 +43,6 @@ from .pre_generation import (
     read_cache_with_status,
     write_cache,
 )
-
 
 DICTIONARY_SEARCH_DIRS = (
     os.path.expanduser("~/.local/share/hunspell"),

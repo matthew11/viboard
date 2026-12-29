@@ -8,9 +8,9 @@ invariant shape score complements the position-based score.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
 import bisect
 import math
+from collections.abc import Iterable, Mapping, Sequence
 
 from ..gesture_model import (
     GestureLayout,
@@ -42,16 +42,18 @@ GESTURE_CORNER_SAMPLE_WEIGHT = 2.5
 
 class ContourMatchAlgorithm(GestureAlgorithm):
     def __init__(self) -> None:
-        self._layout_source = None
-        self._gesture_key_centers = {}
-        self._gesture_key_rects = {}
+        self._layout_source: GestureLayout | None = None
+        self._gesture_key_centers: dict[str, Point] = {}
+        self._gesture_key_rects: dict[
+            str, tuple[float, float, float, float]
+        ] = {}
         self._gesture_key_pitch = 0.0
-        self._indexed_lexicon = None
-        self._indexed_words = None
-        self.words_by_start_end = {}
-        self.word_route_cache = {}
-        self._subsequence_observed = None
-        self._subsequence_masks = {}
+        self._indexed_lexicon: GestureLexicon | None = None
+        self._indexed_words: Sequence[str] | None = None
+        self.words_by_start_end: dict[tuple[str, str], list[str]] = {}
+        self.word_route_cache: dict[str, Route] = {}
+        self._subsequence_observed: Sequence[str] | None = None
+        self._subsequence_masks: dict[str, int] = {}
 
     def reset(self) -> None:
         self._layout_source = None
@@ -262,7 +264,7 @@ class ContourMatchAlgorithm(GestureAlgorithm):
         key_pitch: float,
         start_char: str | None = None,
     ) -> Route:
-        route = []
+        route: list[str] = []
         for index, sample in enumerate(trace):
             point = (sample.x, sample.y)
             gesture_key = self.find_gesture_key_at_point(
@@ -364,7 +366,7 @@ class ContourMatchAlgorithm(GestureAlgorithm):
     ) -> Route | None:
         cached_route = self.word_route_cache.get(word)
         if cached_route is None:
-            route = []
+            route: list[str] = []
             previous_char = None
             for char in word:
                 if char == previous_char:
@@ -508,7 +510,7 @@ class ContourMatchAlgorithm(GestureAlgorithm):
         if observed_route is not self._subsequence_observed and (
             observed_route != self._subsequence_observed
         ):
-            masks = {}
+            masks: dict[str, int] = {}
             for index, observed_char in enumerate(observed_route):
                 masks[observed_char] = masks.get(observed_char, 0) | (
                     1 << index
@@ -610,7 +612,7 @@ class ContourMatchAlgorithm(GestureAlgorithm):
         if not points_a or not points_b:
             return float("inf")
         total = 0.0
-        for point_a, point_b in zip(points_a, points_b):
+        for point_a, point_b in zip(points_a, points_b, strict=False):
             total += self.distance(point_a, point_b)
         return total / max(1, min(len(points_a), len(points_b)))
 

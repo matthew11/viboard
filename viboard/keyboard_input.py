@@ -1,6 +1,7 @@
 """Key press handling, modifiers and input emission."""
 
 from __future__ import annotations
+
 import importlib
 import time
 
@@ -25,6 +26,7 @@ from .constants import (
     MODIFIER_STATE_CLASSES,
     MODIFIER_STATES,
 )
+from .context import ControllerBase
 from .gesture_algorithms import (
     DEFAULT_GESTURE_ALGORITHM_ID,
     normalize_algorithm_id,
@@ -33,9 +35,6 @@ from .gesture_model import TraceSample
 from .gtk import Gdk, GLib, Gtk
 from .layouts import KeyAlternative
 from .modifier_options import ModifierOptionsPanel
-
-
-from .context import ControllerBase
 
 
 class KeyboardInputController(ControllerBase):
@@ -186,7 +185,8 @@ class KeyboardInputController(ControllerBase):
         self, sync_controls: bool = True, save: bool = True
     ) -> None:
         had_gesture_commit = (
-            self.gesture_controller is not None and self.gesture_controller.has_committed_text()
+            self.gesture_controller is not None
+            and self.gesture_controller.has_committed_text()
         )
 
         if self.gesture_controller is not None:
@@ -993,7 +993,11 @@ class KeyboardInputController(ControllerBase):
     def clear_button_state(self, widget):
         widget.set_state_flags(
             widget.get_state_flags()
-            & ~(Gtk.StateFlags.ACTIVE | Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.FOCUSED),
+            & ~(
+                Gtk.StateFlags.ACTIVE
+                | Gtk.StateFlags.PRELIGHT
+                | Gtk.StateFlags.FOCUSED
+            ),
             True,
         )
         return False

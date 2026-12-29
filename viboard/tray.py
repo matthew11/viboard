@@ -19,6 +19,7 @@ from .constants import (
     MENU_ICON_SHOW_FALLBACKS,
     VERSION,
 )
+from .context import ControllerBase
 from .gtk import (
     APPINDICATOR_AVAILABLE,
     APPINDICATOR_BACKEND,
@@ -31,9 +32,6 @@ from .gtk import (
 )
 from .tray_icon import StatusNotifierTrayIcon
 from .widgets import create_image_menu_item, set_menu_item_icon
-
-
-from .context import ControllerBase
 
 
 class TrayController(ControllerBase):
@@ -148,7 +146,8 @@ class TrayController(ControllerBase):
 
         except Exception as exc:
             self.clear_tray_icon(
-                f"Warning: Could not create native StatusNotifierItem tray icon ({exc})."
+                "Warning: Could not create native StatusNotifierItem tray "
+                f"icon ({exc})."
             )
             return False
 
@@ -245,7 +244,11 @@ class TrayController(ControllerBase):
         self.tray_toggle_item.set_label("Hide" if self.host.get_visible() else "Show")
         set_menu_item_icon(
             self.tray_toggle_item,
-            MENU_ICON_HIDE_FALLBACKS if self.host.get_visible() else MENU_ICON_SHOW_FALLBACKS,
+            (
+                MENU_ICON_HIDE_FALLBACKS
+                if self.host.get_visible()
+                else MENU_ICON_SHOW_FALLBACKS
+            ),
         )
         if hasattr(self.tray_icon, "emit_menu_updated"):
             self.tray_icon.emit_menu_updated()
@@ -301,7 +304,9 @@ class TrayController(ControllerBase):
 
     def popup_tray_menu(self, widget, button, activate_time):
         if self.tray_menu:
-            self.tray_menu.popup(None, None, widget.position_menu, button, activate_time)
+            self.tray_menu.popup(
+                None, None, widget.position_menu, button, activate_time
+            )
 
     def on_tray_toggle(self, widget):
         self.on_tray_activate(None)
@@ -369,9 +374,10 @@ class TrayController(ControllerBase):
 
     def get_tray_layout_choices(self):
         """Layout choices shown in the tray, filtered to the active language."""
-        return self.host.layouts.get_layout_choices_for_language(self.host.language) or list(
-            self.host.layouts.keyboard_layout_choices
+        choices = self.host.layouts.get_layout_choices_for_language(
+            self.host.language
         )
+        return choices or list(self.host.layouts.keyboard_layout_choices)
 
     def create_about_dialog(self):
         about_dialog = Gtk.AboutDialog()

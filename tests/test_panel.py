@@ -6,7 +6,6 @@ import pytest
 
 from viboard import desktop_kde, panel
 
-
 SUPPORT_INFORMATION = """
 KWin tamogatasi informacio:
 ==========================

@@ -120,7 +120,7 @@ def test_suggestion_height_is_monotonic(keyboard):
         for available in range(50, 900)
     ]
 
-    for previous, current in zip(heights, heights[1:]):
+    for previous, current in zip(heights, heights[1:], strict=False):
         assert 0 <= current - previous <= 1
 
 

@@ -14,7 +14,6 @@ import re
 
 from .gtk import Gdk, GLib, Gtk
 from .panel import (
-    DOCK_MONITOR_ACTIVE,
     DOCK_MONITOR_BUILT_IN,
     DOCK_MONITOR_LAST_USED,
     RESIZE_GUIDE_HEIGHT,
@@ -25,7 +24,6 @@ from .panel import (
     _monitor_rect,
     _screen_primary_monitor,
 )
-
 
 try:
     import gi

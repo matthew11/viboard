@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
+
+from .context import ControllerBase
 from .gtk import GLib
 from .panel import (
     DOCK_EDGES,
@@ -15,9 +17,6 @@ from .panel import (
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
 )
-
-
-from .context import ControllerBase
 
 
 class PanelModeController(ControllerBase):

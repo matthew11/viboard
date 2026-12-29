@@ -1,6 +1,5 @@
 """Tests for the X11 EWMH docked-panel backend helpers."""
 
-from types import SimpleNamespace
 
 import pytest
 

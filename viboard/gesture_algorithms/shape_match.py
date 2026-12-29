@@ -7,9 +7,9 @@ interpretation, candidate filtering, caches and tuning constants.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
 import bisect
 import math
+from collections.abc import Iterable, Mapping, Sequence
 
 from ..gesture_model import (
     GestureLayout,
@@ -33,14 +33,16 @@ GESTURE_POINT_SAMPLE_STEP_FACTOR = 0.12
 
 class ShapeMatchAlgorithm(GestureAlgorithm):
     def __init__(self) -> None:
-        self._layout_source = None
-        self._gesture_key_centers = {}
-        self._gesture_key_rects = {}
+        self._layout_source: GestureLayout | None = None
+        self._gesture_key_centers: dict[str, Point] = {}
+        self._gesture_key_rects: dict[
+            str, tuple[float, float, float, float]
+        ] = {}
         self._gesture_key_pitch = 0.0
-        self._indexed_lexicon = None
-        self._indexed_words = None
-        self.words_by_start_end = {}
-        self.word_route_cache = {}
+        self._indexed_lexicon: GestureLexicon | None = None
+        self._indexed_words: Sequence[str] | None = None
+        self.words_by_start_end: dict[tuple[str, str], list[str]] = {}
+        self.word_route_cache: dict[str, Route] = {}
 
     def reset(self) -> None:
         self._layout_source = None
@@ -246,7 +248,7 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
         key_pitch: float,
         start_char: str | None = None,
     ) -> Route:
-        route = []
+        route: list[str] = []
         for index, sample in enumerate(trace):
             point = (sample.x, sample.y)
             gesture_key = self.find_gesture_key_at_point(
@@ -348,7 +350,7 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
     ) -> Route | None:
         cached_route = self.word_route_cache.get(word)
         if cached_route is None:
-            route = []
+            route: list[str] = []
             previous_char = None
             for char in word:
                 if char == previous_char:
@@ -368,7 +370,7 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
         key_centers: KeyCenters,
         key_pitch: float,
     ) -> Route:
-        route = []
+        route: list[str] = []
         max_distance = max(8.0, key_pitch * 0.95)
         for point in points:
             nearest_keys = self.get_nearest_keys(point, key_centers, 1)
@@ -484,7 +486,7 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
         if not points_a or not points_b:
             return float("inf")
         total = 0.0
-        for point_a, point_b in zip(points_a, points_b):
+        for point_a, point_b in zip(points_a, points_b, strict=False):
             total += self.distance(point_a, point_b)
         return total / max(1, min(len(points_a), len(points_b)))
 

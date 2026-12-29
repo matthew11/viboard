@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from helpers import pump
 
 from viboard.gtk import Gdk, Gtk

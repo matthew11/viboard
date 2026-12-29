@@ -3,11 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
-
 from helpers import pump
 
 from viboard.backdrop import BackdropBackend, rounded_region_rects
-from viboard.panel import PanelBackend
 from viboard.backdrop_kde import (
     BLUR_REGION_PROPERTY,
     WaylandBackdropBlur,
@@ -16,7 +14,7 @@ from viboard.backdrop_kde import (
     create_kde_backdrop_blur,
 )
 from viboard.desktop import DesktopCapabilities, GenericDesktopBackend
-from viboard.gtk import Gtk
+from viboard.panel import PanelBackend
 from viboard.panel_x11 import X11DisplayConnection
 from viboard.styles import get_style
 from viboard.theme_library import DEFAULT_THEME_ID
@@ -398,7 +396,6 @@ def test_wayland_protocol_interfaces_have_expected_requests():
 def test_wayland_backend_sends_blur_protocol_sequence(monkeypatch):
     from viboard import backdrop_kde as module
 
-    created_interfaces = []
     calls = []
 
     class FakeLib:

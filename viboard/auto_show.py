@@ -2,7 +2,6 @@
 
 from .gtk import GLib, Gtk
 
-
 SHOW_DELAY_MS = 100
 HIDE_DELAY_MS = 250
 # How long a focus loss keeps being ignored after one of the keyboard's own

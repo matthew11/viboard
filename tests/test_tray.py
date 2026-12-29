@@ -2,7 +2,8 @@
 
 from types import SimpleNamespace
 
-from viboard import window
+from helpers import pump
+
 from viboard.constants import (
     APP_HOMEPAGE_URL,
     APP_ISSUE_TRACKER_URL,
@@ -14,8 +15,7 @@ from viboard.constants import (
     MENU_ICON_SHOW_FALLBACKS,
 )
 from viboard.gtk import GLib, Gtk
-
-from helpers import pump
+from viboard.tray_icon import StatusNotifierTrayIcon
 
 
 def gtk_menu_labels(menu):
@@ -37,7 +37,7 @@ def menu_item_icon_name(item):
 
 
 def make_notifier(keyboard):
-    notifier = window.StatusNotifierTrayIcon.__new__(window.StatusNotifierTrayIcon)
+    notifier = StatusNotifierTrayIcon.__new__(StatusNotifierTrayIcon)
     notifier.window = keyboard
     notifier.menu_revision = 1
     return notifier
@@ -203,11 +203,15 @@ def test_close_hides_window_to_tray(keyboard, monkeypatch):
         monkeypatch.setattr(
             keyboard.settings_io,
             "save_settings",
-            lambda: calls.append("save"),
+            lambda calls=calls: calls.append("save"),
         )
-        monkeypatch.setattr(keyboard, "hide", lambda: calls.append("hide"))
         monkeypatch.setattr(
-            keyboard.tray, "update_tray_menu", lambda: calls.append("update")
+            keyboard, "hide", lambda calls=calls: calls.append("hide")
+        )
+        monkeypatch.setattr(
+            keyboard.tray,
+            "update_tray_menu",
+            lambda calls=calls: calls.append("update"),
         )
 
         assert keyboard.on_delete_event(keyboard, None) is True

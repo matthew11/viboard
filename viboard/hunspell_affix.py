@@ -11,11 +11,10 @@ can fall back safely instead of caching an incorrect word list.
 from __future__ import annotations
 
 import codecs
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 import re
-from typing import Any
 import unicodedata
-
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from typing import Any
 
 Flag = int
 Flags = tuple[Flag, ...]
@@ -112,6 +111,7 @@ class _Condition:
             pattern = f"(?:{condition})$"
         else:
             pattern = f"^(?:{condition})"
+        self.regex: re.Pattern[str]
         try:
             self.regex = re.compile(pattern)
         except re.error:
@@ -122,7 +122,7 @@ class _Condition:
                 pattern = f"(?:{sanitized})$"
             else:
                 pattern = f"^(?:{sanitized})"
-            self.regex: re.Pattern[str] = re.compile(pattern)
+            self.regex = re.compile(pattern)
 
     def search(self, word: str) -> re.Match[str] | None:
         return self.regex.search(word)
@@ -212,7 +212,7 @@ class HunspellAffix:
             self.aliases[int(alias_id)] = _dedupe_flags(flags_raw)
 
     def _parse_rules(self, lines: Sequence[bytes]) -> None:
-        condition_cache = {}
+        condition_cache: dict[tuple[bool, str], _Condition] = {}
         for line in lines:
             if not (line.startswith(b"SFX ") or line.startswith(b"PFX ")):
                 continue
@@ -241,7 +241,7 @@ class HunspellAffix:
             add_raw = parts[3]
             condition_raw = parts[4]
 
-            continuation = ()
+            continuation: tuple[int, ...] = ()
             if b"/" in add_raw:
                 add_raw, continuation_raw = add_raw.rsplit(b"/", 1)
                 if continuation_raw.isdigit():
@@ -303,9 +303,9 @@ class HunspellAffix:
         self._suffix_rule_index = {}
         for flag, rules in self.suffix_rules.items():
             chain_rules = []
-            leaf_by_end = {}
+            leaf_by_end: dict[str, list[_Rule]] = {}
             leaf_unknown = []
-            all_by_end = {}
+            all_by_end: dict[str, list[_Rule]] = {}
             all_unknown = []
             for rule in rules:
                 add = rule.add
@@ -566,7 +566,7 @@ class HunspellAffix:
             if state in seen:
                 continue
             seen.add(state)
-            condition_cache = {}
+            condition_cache: dict[_Condition, bool] = {}
             chaining_allowed = allow_chains and depth < max_depth
             for flag in current_flags:
                 rules = self._suffix_rules_for(
@@ -701,7 +701,7 @@ class HunspellAffix:
         raise_on_limit: bool = True,
         max_steps: int | None = None,
     ) -> set[str]:
-        results = set()
+        results: set[str] = set()
         stack = [(word, flags, 0)]
         seen = set()
         steps = 0
@@ -713,7 +713,7 @@ class HunspellAffix:
             if state in seen:
                 continue
             seen.add(state)
-            condition_cache = {}
+            condition_cache: dict[_Condition, bool] = {}
             for flag in current_flags:
                 rules = self.prefix_rules.get(flag)
                 if not rules:
@@ -853,7 +853,7 @@ class HunspellAffix:
         options = form_options or DEFAULT_FORM_OPTIONS
         total_stems = 0
         total_weight = 0
-        weight_cache = {}
+        weight_cache: dict[tuple[int, ...], int] = {}
         if progress_callback is not None:
             for _word, flags in self._iter_dictionary_entries(
                 dic_path,

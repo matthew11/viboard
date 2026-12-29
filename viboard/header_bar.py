@@ -2,23 +2,24 @@
 
 import copy
 
+from .appearance import APPEARANCE_MODES, is_lockscreen_profile
 from .constants import (
     APP_DISPLAY_NAME,
     HOLD_PRIORITIES,
     LEGACY_MODIFIER_CLASSES,
-    MODIFIER_DIRECT_LOCKED,
-    MODIFIER_KEYS,
-    MODIFIER_LOCKED,
-    MODIFIER_ONESHOT,
-    MODIFIER_STATE_CLASSES,
     MENU_ICON_ABOUT_FALLBACKS,
     MENU_ICON_HOMEPAGE_FALLBACKS,
     MENU_ICON_QUIT_FALLBACKS,
     MENU_ICON_REPORT_BUGS_FALLBACKS,
     MENU_ICON_SETTINGS_FALLBACKS,
+    MODIFIER_DIRECT_LOCKED,
+    MODIFIER_KEYS,
+    MODIFIER_LOCKED,
+    MODIFIER_ONESHOT,
+    MODIFIER_STATE_CLASSES,
 )
+from .context import ControllerBase
 from .gtk import Gdk, GLib, Gtk, Pango
-from .appearance import APPEARANCE_MODES, is_lockscreen_profile
 from .header_layout import (
     HEADER_HEIGHT_DEFAULT,
     HEADER_ITEM_REGISTRY,
@@ -37,7 +38,6 @@ from .panel import (
     WINDOW_MODE_DOCK_TOP,
     WINDOW_MODE_FLOATING,
 )
-from .widgets import ShrinkableLabel, create_image_menu_item
 from .ui_availability import (
     AUTO_VISIBILITY_TOOLTIP,
     AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
@@ -45,9 +45,7 @@ from .ui_availability import (
     auto_visibility_available,
     docking_available,
 )
-
-
-from .context import ControllerBase
+from .widgets import ShrinkableLabel, create_image_menu_item
 
 
 class HeaderController(ControllerBase):
@@ -1410,9 +1408,10 @@ class HeaderController(ControllerBase):
 
     def sync_layout_lock_controls(self):
         self.update_lock_button_appearance()
-        if self.host.settings_ui.settings_layout_lock_check is not None:
-            if self.host.settings_ui.settings_layout_lock_check.get_active() != self.host.layout_lock:
-                self.host.settings_ui.settings_layout_lock_check.set_active(self.host.layout_lock)
+        lock_check = self.host.settings_ui.settings_layout_lock_check
+        if lock_check is not None:
+            if lock_check.get_active() != self.host.layout_lock:
+                lock_check.set_active(self.host.layout_lock)
         self.host.tray.sync_tray_items()
 
     def on_key_repeat_button_press_event(self, widget, event):

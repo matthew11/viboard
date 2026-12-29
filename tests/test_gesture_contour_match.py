@@ -4,7 +4,7 @@ import math
 
 from gesture_helpers import make_key, make_layout, trace_for_centers
 
-from viboard.gesture_model import GestureLayout, GestureLexicon, GestureRequest
+from viboard.gesture_model import GestureLexicon, GestureRequest
 
 
 def contour_algorithm():
@@ -102,7 +102,9 @@ def test_shape_normalization_is_translation_and_scale_invariant():
     normalized_original = algorithm.normalize_shape(original)
     normalized_transformed = algorithm.normalize_shape(transformed)
 
-    for first, second in zip(normalized_original, normalized_transformed):
+    for first, second in zip(
+        normalized_original, normalized_transformed, strict=False
+    ):
         assert math.isclose(first[0], second[0], abs_tol=1e-9)
         assert math.isclose(first[1], second[1], abs_tol=1e-9)
 

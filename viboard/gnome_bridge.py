@@ -12,8 +12,6 @@ import json
 from typing import Callable, Optional
 
 from .gtk import Gio, GLib
-from .gnome_extension import EXTENSION_UUID
-
 
 BUS_NAME = "io.github.matthew11.Viboard.Shell"
 OBJECT_PATH = "/io/github/matthew11/Viboard/Shell"

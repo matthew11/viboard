@@ -6,7 +6,6 @@ from string import Template
 from ...gtk import GLib, Gtk
 from ...styles.colors import rgba
 
-
 _TEMPLATE_DIR = Path(__file__).resolve().parent
 _STYLE_DIR = _TEMPLATE_DIR.parent.parent / "styles"
 

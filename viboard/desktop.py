@@ -8,20 +8,13 @@ controllers and UI code only deal with capabilities and semantic operations.
 
 from __future__ import annotations
 
+import os
 from abc import ABC
 from dataclasses import dataclass, replace
-import os
 from typing import Callable, Optional
 
 from .display_server import create_display_server_backend as _create_display_server
-from .session import (
-    get_desktop_environment,
-    is_gnome_environment,
-    is_kde_environment,
-    is_wayland_session,
-    is_x11_session,
-)
-
+from .session import is_gnome_environment, is_kde_environment
 
 FLATPAK_INFO_FILE = "/.flatpak-info"
 

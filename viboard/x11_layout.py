@@ -20,7 +20,6 @@ from functools import lru_cache
 
 from .xkb_layouts import available_layouts
 
-
 XKB_STATE_LAYOUT_EFFECTIVE = 1 << 7
 
 

@@ -9,7 +9,14 @@ from .constants import (
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
 )
+from .context import ControllerBase
 from .gtk import Gdk, GLib
+from .key_templates import (
+    ARRANGEMENTS,
+    DEFAULT_ARRANGEMENT,
+    normalize_arrangement,
+    validate_arrangement,
+)
 from .keymaps import F_KEYS, merge_key_map
 from .layouts import (
     KeyAlternative,
@@ -20,10 +27,6 @@ from .layouts import (
     get_layout_choices,
     load_keyboard_layout,
 )
-
-
-from .context import ControllerBase
-
 
 KEY_ALTERNATIVE_NAMES = frozenset(F_KEYS) | {
     "Esc",
@@ -261,17 +264,15 @@ class LayoutController(ControllerBase):
         self.reload_current_layout(rediscover=True)
 
     def resolve_xkb_arrangement(self, arrangement=None):
-        from . import xkb_layouts
-
         if arrangement is None:
-            return xkb_layouts.normalize_arrangement(
+            return normalize_arrangement(
                 getattr(
                     self.host,
                     "xkb_arrangement",
-                    xkb_layouts.DEFAULT_ARRANGEMENT,
+                    DEFAULT_ARRANGEMENT,
                 )
             )
-        return xkb_layouts.validate_arrangement(arrangement)
+        return validate_arrangement(arrangement)
 
     def regenerate_current_language(
         self,
@@ -358,7 +359,7 @@ class LayoutController(ControllerBase):
 
         self.reload_layouts()
         noun = "layout" if generated_count == 1 else "layouts"
-        arrangement_label = dict(xkb_layouts.ARRANGEMENTS).get(
+        arrangement_label = dict(ARRANGEMENTS).get(
             arrangement, arrangement
         )
         return (
@@ -970,7 +971,7 @@ class LayoutController(ControllerBase):
                     accent_sources = hidden_keys
                 hidden_accents = {}
                 for hidden_key in accent_sources:
-                    for attribute, mapping in (
+                    for _attribute, mapping in (
                         ("label", labels),
                         ("shifted", shifted_map),
                         ("altgr", self.altgr_map),
@@ -1263,7 +1264,10 @@ class LayoutController(ControllerBase):
     def get_key_alternatives_for_display(self, key_event):
         """Return alternatives with the same case as the key currently shows."""
         chars = self.get_key_alternatives(key_event)
-        shift_active = self.host.input.modifiers["Shift_L"] or self.host.input.modifiers["Shift_R"]
+        shift_active = (
+            self.host.input.modifiers["Shift_L"]
+            or self.host.input.modifiers["Shift_R"]
+        )
         uppercase_active = shift_active != self.host.input.caps_lock_active
 
         display = []

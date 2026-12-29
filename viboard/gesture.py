@@ -19,9 +19,6 @@ from .gesture_algorithms import (
 )
 from .gesture_algorithms.base import GestureAlgorithm
 from .gesture_algorithms.loader import evict_algorithm_module, load_algorithm
-Point = tuple[float, float]
-Route = tuple[str, ...]
-
 from .gesture_model import (
     GestureLayout,
     GestureLexicon,
@@ -32,6 +29,9 @@ from .gesture_model import (
 )
 from .gtk import GLib, Gtk
 from .styles.base import DEFAULT_FEEDBACK_STYLE, FeedbackStyle
+
+Point = tuple[float, float]
+Route = tuple[str, ...]
 
 GESTURE_FEEDBACK_CLEAR_DELAY_MS = 180
 GESTURE_FEEDBACK_FRAME_DELAY_MS = 100
@@ -55,14 +55,14 @@ class GestureTypingController:
     def __init__(self, keyboard: Any, grid_overlay: Any) -> None:
         self.keyboard = keyboard
         self.grid_overlay = grid_overlay
-        self.algorithm = None
-        self.algorithm_id = None
+        self.algorithm: GestureAlgorithm | None = None
+        self.algorithm_id: str | None = None
         self.lexicon = getattr(
             keyboard.suggestions_ui, "suggestion_engine", None
         )
-        self.active_gesture = None
-        self.visible_gesture_points = []
-        self._layout_snapshot = None
+        self.active_gesture: dict[str, Any] | None = None
+        self.visible_gesture_points: list[Point] = []
+        self._layout_snapshot: GestureLayout | None = None
         self._layout_dirty = True
         self._layout_revision = 0
         self.gesture_key_pitch = float(
@@ -70,7 +70,7 @@ class GestureTypingController:
         )
         self._gesture_feedback_clear_source = None
         self._feedback_draw_source = None
-        self._pending_gesture_points = []
+        self._pending_gesture_points: list[Point] = []
         self.gesture_committed_text = ""
         self.auto_space_pending = False
         self._committed_leading_space = False
@@ -130,17 +130,19 @@ class GestureTypingController:
         old_id = self.algorithm_id
         self.algorithm = new_algorithm
         self.algorithm_id = new_id
-        if old_algorithm is not None:
+        if old_algorithm is not None and old_id is not None:
             self._close_algorithm(old_algorithm)
             evict_algorithm_module(old_id)
         return True
 
     def _close_algorithm(self, algorithm: GestureAlgorithm | None) -> None:
+        if algorithm is None:
+            return
         try:
             algorithm.close()
         except Exception as exc:
             print(
-                "Warning: Could not close gesture algorithm ({exc})."
+                f"Warning: Could not close gesture algorithm ({exc})."
             )
 
     def _reset_algorithm(self) -> None:
@@ -150,7 +152,7 @@ class GestureTypingController:
             self.algorithm.reset()
         except Exception as exc:
             print(
-                "Warning: Could not reset gesture algorithm ({exc})."
+                f"Warning: Could not reset gesture algorithm ({exc})."
             )
 
     def set_lexicon(self, engine: Any) -> None:
@@ -199,7 +201,7 @@ class GestureTypingController:
         algorithm_id = self.algorithm_id
         self.algorithm = None
         self.algorithm_id = None
-        if algorithm is not None:
+        if algorithm is not None and algorithm_id is not None:
             self._close_algorithm(algorithm)
             evict_algorithm_module(algorithm_id)
         if self.gesture_overlay is not None:
@@ -363,14 +365,15 @@ class GestureTypingController:
             return
         self.cancel_gesture_feedback_clear()
         layout = self._ensure_layout_snapshot()
+        sample_list = list(samples)
         self.active_gesture = {
             "widget": widget,
-            "samples": list(samples),
+            "samples": sample_list,
             "start_char": self.gesture_char_for_key(key_event),
             "layout": layout,
         }
         self.show_gesture_feedback(
-            self._sample_points(self.active_gesture["samples"]),
+            self._sample_points(sample_list),
             immediate=True,
         )
 
@@ -537,7 +540,8 @@ class GestureTypingController:
         return [word for word in result if isinstance(word, str)]
 
     def apply_word_case(self, word: str) -> str:
-        if self.keyboard.input.modifiers["Shift_L"] or self.keyboard.input.modifiers["Shift_R"]:
+        modifiers = self.keyboard.input.modifiers
+        if modifiers["Shift_L"] or modifiers["Shift_R"]:
             return word[:1].upper() + word[1:]
         return word
 
@@ -590,7 +594,9 @@ class GestureTypingController:
         if suggestion == self.gesture_committed_text:
             return True
 
-        empty_modifiers = {modifier: False for modifier in self.keyboard.input.modifiers}
+        empty_modifiers = {
+            modifier: False for modifier in self.keyboard.input.modifiers
+        }
         for _ in self.gesture_committed_text:
             self.keyboard.input.backend.emit_key("Backspace", empty_modifiers)
 
@@ -599,7 +605,9 @@ class GestureTypingController:
         self.gesture_committed_text = suggestion
         if self.keyboard.suggestions_ui.suggestion_override is not None:
             remaining = [
-                word for word in self.keyboard.suggestions_ui.suggestion_override if word != suggestion
+                word
+                for word in self.keyboard.suggestions_ui.suggestion_override
+                if word != suggestion
             ]
             self.keyboard.suggestions_ui.suggestion_override = [suggestion] + remaining
         self.keyboard.suggestions_ui.update_suggestions()
@@ -623,22 +631,31 @@ class GestureTypingController:
         if not points:
             return []
 
-        feedback_points = [tuple(points[0])]
-        min_distance = max(6.0, self.gesture_key_pitch * GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR)
+        first_point: Point = (points[0][0], points[0][1])
+        feedback_points: list[Point] = [first_point]
+        min_distance = max(
+            6.0,
+            self.gesture_key_pitch * GESTURE_FEEDBACK_SAMPLE_DISTANCE_FACTOR,
+        )
         min_distance_sq = min_distance * min_distance
         for point in points[1:]:
-            point = tuple(point)
-            if self.distance_squared(feedback_points[-1], point) >= min_distance_sq:
-                feedback_points.append(point)
+            current_point: Point = (point[0], point[1])
+            if (
+                self.distance_squared(feedback_points[-1], current_point)
+                >= min_distance_sq
+            ):
+                feedback_points.append(current_point)
 
-        last_point = tuple(points[-1])
+        last_point: Point = (points[-1][0], points[-1][1])
         if feedback_points[-1] != last_point:
             feedback_points.append(last_point)
         return feedback_points
 
     def flush_feedback_draw(self) -> bool:
         self._feedback_draw_source = None
-        self.visible_gesture_points = self.build_feedback_points(self._pending_gesture_points)
+        self.visible_gesture_points = self.build_feedback_points(
+            self._pending_gesture_points
+        )
         self.queue_overlay_draw()
         return False
 
@@ -648,7 +665,7 @@ class GestureTypingController:
         if not self.visual_feedback_enabled:
             return
 
-        self._pending_gesture_points = points
+        self._pending_gesture_points = list(points)
         if immediate:
             self.cancel_feedback_draw()
             self.flush_feedback_draw()

@@ -5,7 +5,6 @@ import json
 import os
 
 import pytest
-
 from helpers import pump, pump_until, visible_border_box
 
 from viboard import xkb_layouts

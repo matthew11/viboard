@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import shutil
 import tempfile
 import zipfile
-
+from pathlib import Path
 
 EXTENSION_UUID = "viboard@matthew11.github.io"
 EXTENSION_IGNORED_NAMES = {"README.md", "__pycache__", ".DS_Store"}

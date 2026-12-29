@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-import math
 from typing import Any
 
 from .gtk import GLib
 from .styles.base import StyleSpec
-
 
 BackdropRect = tuple[int, int, int, int]
 

@@ -13,7 +13,6 @@ from dataclasses import dataclass
 
 from .styles import DEFAULT_STYLE_ID, get_style
 
-
 DEFAULT_THEME_ID = "onboard"
 SYSTEM_THEMES_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),

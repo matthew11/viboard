@@ -6,9 +6,6 @@ import os
 
 from .gtk import Gdk, Gtk
 from .panel import (
-    DOCK_MONITOR_ACTIVE,
-    DOCK_MONITOR_BUILT_IN,
-    DOCK_MONITOR_LAST_USED,
     EDGE_BOTTOM,
     EDGE_LEFT,
     EDGE_RIGHT,
@@ -20,7 +17,6 @@ from .panel import (
     PanelBackend,
     PanelOutputProvider,
     _display,
-    _screen_primary_monitor,
 )
 
 
@@ -39,7 +35,6 @@ class LayerShellPanelBackend(PanelBackend):
     """Thin ctypes wrapper around the parts of gtk-layer-shell we need."""
 
     name = "gtk-layer-shell"
-    available = False
 
     def __init__(self, output_provider=None):
         self._output_provider = output_provider or PanelOutputProvider()

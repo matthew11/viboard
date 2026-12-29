@@ -1,6 +1,5 @@
 import os
 
-
 APP_DISPLAY_NAME = "Viboard"
 BASE_APP_ID = "io.github.matthew11.viboard"
 # Development launchers override this to use a separate Wayland/DBus identity.

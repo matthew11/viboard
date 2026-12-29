@@ -1,7 +1,7 @@
 """Onboard Droid style: fixed dark blue palette, no parameters."""
 
 from .base import StyleSpec
-from .colors import rgba, modifier_tokens
+from .colors import modifier_tokens, rgba
 
 
 def normalize_params(raw):

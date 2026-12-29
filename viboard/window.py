@@ -3,39 +3,23 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from .appearance import AppearanceController
+from .backdrop import BackdropController
 from .constants import (
     APP_DISPLAY_NAME,
-    HOLD_ACTION_ALTERNATIVES,
-    HOLD_ACTION_REPEAT,
     HOLD_PRIORITY_ALTERNATIVES,
-    MODIFIER_ACTION_LABELS,
-    MODIFIER_ACTION_LOCKED,
-    MODIFIER_ACTION_OFF,
-    MODIFIER_ACTION_ONESHOT,
-    MODIFIER_ACTION_PANEL,
-    MODIFIER_ACTIONS,
-    MODIFIER_DIRECT,
-    MODIFIER_DIRECT_LOCKED,
-    MODIFIER_DOUBLE_CLICK_FALLBACK_MS,
     MODIFIER_GESTURE_DEFAULTS,
-    MODIFIER_LOCKED,
-    MODIFIER_OFF,
-    MODIFIER_ONESHOT,
-    SHIFTED_VALUES_ALL,
-    SHIFTED_VALUES_NON_LETTERS,
-    SHIFTED_VALUES_OFF,
 )
 from .desktop import create_desktop_backend
 from .dictionaries import DictionaryService
 from .dock_resize import DockResizeHandle
 from .gtk import Gdk, GLib, Gtk, Pango
+from .header_bar import HeaderController
 from .input_backends import (
     InputBackendUnavailable,
     NullInputBackend,
     UInputBackend,
 )
-from .appearance import AppearanceController
-from .header_bar import HeaderController
 from .keyboard_grid import KeyboardGridController
 from .keyboard_input import KeyboardInputController
 from .language_detection import LanguageDetectionController
@@ -50,17 +34,10 @@ from .panel_mode import PanelModeController
 from .settings import KeyboardSettings, shared_setting
 from .settings_dialog import SettingsDialogController
 from .settings_io import SettingsIOController
-from .backdrop import BackdropController
 from .suggestion_bar import SuggestionBarController
 from .theme import ThemeController
 from .tray import TrayController
-from .tray_icon import StatusNotifierTrayIcon
 from .warning_banner import WarningBanner
-from .widgets import ShrinkableLabel
-
-
-
-
 
 
 class VirtualKeyboard(Gtk.Window):
@@ -287,9 +264,10 @@ class VirtualKeyboard(Gtk.Window):
         self.layouts.keyboard_layout = self.layouts.resolve_layout_for_orientation(
             self.language, self.layouts.current_orientation
         )
-        self.layouts.layout_variant = self.layouts.keyboard_layouts[self.layouts.keyboard_layout].get(
-            "variant", "default"
-        )
+        active_layout = self.layouts.keyboard_layouts[
+            self.layouts.keyboard_layout
+        ]
+        self.layouts.layout_variant = active_layout.get("variant", "default")
         if self.lockscreen_mode:
             self.suggestions_ui.text_prediction_enabled = False
             self.input.gesture_enabled = False
@@ -417,7 +395,9 @@ class VirtualKeyboard(Gtk.Window):
         if self.suggestions_ui.text_prediction_enabled:
             self.suggestions_ui.schedule_suggestion_bar_scale_update()
 
-        self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(self.layouts.keyboard_layout)
+        self.layouts.keyboard_layout = self.layouts.normalize_keyboard_layout(
+            self.layouts.keyboard_layout
+        )
         self.layouts.sync_hidden_rows_from_state()
         self.layouts.refresh_layout_character_lookup()
         self.layouts.apply_backend_key_map()
@@ -981,7 +961,10 @@ class VirtualKeyboard(Gtk.Window):
                 pass
             self.panel_mode._monitors_signal_id = None
         self.input.cancel_press_session()
-        panel = self.input.modifier_options_popover or self.input._modifier_options_panel
+        panel = (
+            self.input.modifier_options_popover
+            or self.input._modifier_options_panel
+        )
         if panel is not None:
             panel.destroy()
         self.input.modifier_options_popover = None

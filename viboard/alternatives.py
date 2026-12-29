@@ -14,7 +14,6 @@ from collections import namedtuple
 from .gtk import Gtk, Pango
 from .layouts import KeyAlternative
 
-
 PopupOption = namedtuple("PopupOption", "label value icon show_label")
 
 POPUP_MARGIN = 6

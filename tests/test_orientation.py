@@ -1,8 +1,8 @@
 """Tests for orientation-driven layout selection and the layout lock."""
 
 import pytest
-
 from helpers import FakeEvent, write_test_language_package
+
 from viboard.language_detection import LanguageDetectionController
 from viboard.layout_controller import LayoutController
 

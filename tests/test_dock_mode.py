@@ -9,7 +9,6 @@ from viboard.panel import (
     WINDOW_MODE_FLOATING,
 )
 
-
 DOCK_CONFIG = """\
 [DEFAULT]
 bg_color = 0,0,0

@@ -232,6 +232,7 @@ class ThemeController:
     def get_color_index_for(
         self, style_variant: str, bg_color: str
     ) -> int:
+        theme_id: str | None
         if style_variant == "onboard":
             theme_id = DEFAULT_THEME_ID
         elif style_variant == "enhanced":

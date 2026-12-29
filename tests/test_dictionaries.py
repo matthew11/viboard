@@ -5,13 +5,13 @@ import threading
 
 import pytest
 
+from viboard.constants import SUGGESTION_DICTIONARY_CACHE_SIZE
 from viboard.dictionaries import (
     DictionaryEngine,
     DictionaryService,
     DictionaryStore,
     HunspellDictionary,
 )
-from viboard.constants import SUGGESTION_DICTIONARY_CACHE_SIZE
 
 
 def write_dictionary(directory, name, words):

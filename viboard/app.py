@@ -5,9 +5,8 @@ from .auto_show import AutoShowController
 from .constants import APP_DISPLAY_NAME, APP_ID
 from .desktop import DesktopCallbacks, create_desktop_backend
 from .dictionaries import DictionaryService
-from .gtk import GLib, Gio, Gtk
+from .gtk import Gio, GLib, Gtk
 from .window import VirtualKeyboard
-
 
 USAGE = f"""Usage: viboard [OPTION]
 

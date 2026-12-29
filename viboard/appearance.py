@@ -16,6 +16,7 @@ from .constants import (
     SHIFTED_VALUES_MODES,
     SHIFTED_VALUES_OFF,
 )
+from .context import ControllerBase
 from .header_layout import (
     HEADER_LAYOUT_DOCKED,
     HEADER_LAYOUT_FLOATING,
@@ -27,12 +28,8 @@ from .panel import (
     WINDOW_MODE_DOCK_TOP,
     WINDOW_MODE_FLOATING,
 )
-
-
-from .context import ControllerBase
 from .styles import get_style
 from .theme_library import DEFAULT_THEME_ID, ThemeLibraryError
-
 
 # Legacy window-mode keys used by older settings.json files and migrated on
 # read into the four orientation-aware profiles below.

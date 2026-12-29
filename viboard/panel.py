@@ -13,7 +13,6 @@ from typing import Any
 
 from .gtk import Gdk
 
-
 WINDOW_MODE_FLOATING = "floating"
 WINDOW_MODE_DOCK_TOP = "dock_top"
 WINDOW_MODE_DOCK_BOTTOM = "dock_bottom"

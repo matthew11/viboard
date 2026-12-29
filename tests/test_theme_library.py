@@ -87,7 +87,7 @@ def test_duplicate_names_and_bad_style_are_rejected(tmp_path):
         library.create_theme("  ", "enhanced", {})
     with pytest.raises(ThemeLibraryError):
         library.create_theme("bad", "missing", {})
-    theme = library.create_theme("Unique", "enhanced", {})
+    library.create_theme("Unique", "enhanced", {})
     with pytest.raises(ThemeLibraryError):
         library.create_theme("unique", "onboard", {})
     with pytest.raises(ThemeLibraryError):

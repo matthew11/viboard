@@ -11,7 +11,6 @@ from viboard.panel_gnome import (
     GnomeShellResizeGuide,
 )
 
-
 MONITORS = [
     {
         "index": 0,

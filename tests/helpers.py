@@ -4,7 +4,6 @@ import json
 import time
 from pathlib import Path
 
-
 TEST_LANGUAGE = "qq"
 TEST_COMPACT_LAYOUT = "qq-compact"
 TEST_FULL_LAYOUT = "qq-full"

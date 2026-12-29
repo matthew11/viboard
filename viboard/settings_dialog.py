@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import os
+from collections.abc import Mapping
 from typing import Any
 
+from .appearance import (
+    APPEARANCE_DOCKED_LANDSCAPE,
+    APPEARANCE_DOCKED_PORTRAIT,
+    APPEARANCE_FLOATING_LANDSCAPE,
+    APPEARANCE_FLOATING_PORTRAIT,
+    APPEARANCE_LOCKSCREEN_LANDSCAPE,
+    APPEARANCE_LOCKSCREEN_PORTRAIT,
+    APPEARANCE_MODES,
+    is_lockscreen_profile,
+)
 from .constants import (
     APP_DISPLAY_NAME,
     HOLD_PRIORITY_ALTERNATIVES,
@@ -17,46 +27,7 @@ from .constants import (
     SHIFTED_VALUES_LABELS,
     SHIFTED_VALUES_MODES,
 )
-from .gtk import GLib, Gtk, Pango
-from .ui_availability import (
-    AUTO_HIDE_TOOLTIP,
-    AUTO_SHOW_TOOLTIP,
-    AUTO_VISIBILITY_TOOLTIP,
-    AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
-    DOCKING_TOOLTIP,
-    DOCKING_UNAVAILABLE_TOOLTIP,
-    GNOME_INDICATOR_TOOLTIP,
-    GNOME_INDICATOR_UNAVAILABLE_TOOLTIP,
-    LOCKSCREEN_HEIGHT_TOOLTIP,
-    LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP,
-    SUPPORT_EXPORT_TOOLTIP,
-    SUPPORT_INSTALL_TOOLTIP,
-    SUPPORT_UNAVAILABLE_TOOLTIP,
-    VISUAL_FEEDBACK_TOOLTIP,
-    VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP,
-    docking_available,
-)
-from .appearance import (
-    APPEARANCE_DOCKED_LANDSCAPE,
-    APPEARANCE_DOCKED_PORTRAIT,
-    APPEARANCE_FLOATING_LANDSCAPE,
-    APPEARANCE_FLOATING_PORTRAIT,
-    APPEARANCE_LOCKSCREEN_LANDSCAPE,
-    APPEARANCE_LOCKSCREEN_PORTRAIT,
-    APPEARANCE_MODES,
-    is_lockscreen_profile,
-)
-from .header_layout import (
-    HEADER_HEIGHT_MAX,
-    HEADER_HEIGHT_MIN,
-    HEADER_HEIGHT_STEP,
-    HEADER_ITEM_REGISTRY,
-    HEADER_SECTION_LEFT,
-    HEADER_SECTION_RIGHT,
-    HEADER_SECTIONS,
-    get_item_option,
-    header_item_lockscreen_allowed,
-)
+from .context import ControllerBase
 from .dictionaries import (
     DICTIONARY_GENERATION_NEVER,
     DICTIONARY_GENERATION_ON_DEMAND,
@@ -79,6 +50,19 @@ from .gesture_algorithms import (
     get_algorithm_spec,
     has_algorithm,
 )
+from .gtk import GLib, Gtk, Pango
+from .header_layout import (
+    HEADER_HEIGHT_MAX,
+    HEADER_HEIGHT_MIN,
+    HEADER_HEIGHT_STEP,
+    HEADER_ITEM_REGISTRY,
+    HEADER_SECTION_LEFT,
+    HEADER_SECTION_RIGHT,
+    HEADER_SECTIONS,
+    get_item_option,
+    header_item_lockscreen_allowed,
+)
+from .key_templates import ARRANGEMENTS, normalize_arrangement
 from .keymaps import DEFAULT_KEY_MAP
 from .panel import (
     DOCK_HEIGHT_MAX,
@@ -89,22 +73,34 @@ from .panel import (
     DOCK_RESIZE_HANDLE_HEIGHT_MAX,
     DOCK_RESIZE_HANDLE_HEIGHT_MIN,
     DOCK_RESIZE_HANDLE_HEIGHT_STEP,
-    WINDOW_MODES,
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
     WINDOW_MODE_FLOATING,
+    WINDOW_MODES,
 )
-
-
-from .context import ControllerBase
+from .ui_availability import (
+    AUTO_HIDE_TOOLTIP,
+    AUTO_SHOW_TOOLTIP,
+    AUTO_VISIBILITY_TOOLTIP,
+    AUTO_VISIBILITY_UNAVAILABLE_TOOLTIP,
+    DOCKING_TOOLTIP,
+    DOCKING_UNAVAILABLE_TOOLTIP,
+    GNOME_INDICATOR_TOOLTIP,
+    GNOME_INDICATOR_UNAVAILABLE_TOOLTIP,
+    LOCKSCREEN_HEIGHT_TOOLTIP,
+    LOCKSCREEN_HEIGHT_UNAVAILABLE_TOOLTIP,
+    SUPPORT_EXPORT_TOOLTIP,
+    SUPPORT_INSTALL_TOOLTIP,
+    SUPPORT_UNAVAILABLE_TOOLTIP,
+    VISUAL_FEEDBACK_TOOLTIP,
+    VISUAL_FEEDBACK_UNAVAILABLE_TOOLTIP,
+    docking_available,
+)
 from .xkb_layouts import (
-    ARRANGEMENTS,
     DEFAULT_ARRANGEMENT,
     DEFAULT_STYLE,
     STYLES,
-    normalize_arrangement,
 )
-
 
 GENERATION_LIMITS_RESET_RESPONSE = 101
 
@@ -2934,9 +2930,6 @@ class SettingsDialogController(ControllerBase):
         current = self._selected_dictionary_language()
         combo = self.settings_dictionary_language_combo
         if not combo.get_active_id():
-            metadata = getattr(
-                self.host.layouts, "language_metadata", {}
-            ) or {}
             if current == self.host.language:
                 self.populate_dictionary_language_combo(combo)
         self.update_dictionary_controls()
@@ -3191,7 +3184,7 @@ class SettingsDialogController(ControllerBase):
             return
         buttons = switcher.get_children()
         for button, (profile, _label) in zip(
-            buttons, APPEARANCE_PROFILE_PAGES
+            buttons, APPEARANCE_PROFILE_PAGES, strict=False
         ):
             button.set_tooltip_text(APPEARANCE_PROFILE_LABELS[profile])
 
@@ -4171,13 +4164,18 @@ class SettingsDialogController(ControllerBase):
         self._syncing_layout_items = True
         try:
             combo.remove_all()
-            choices = self.host.layouts.get_layout_choices_for_language(self.host.language)
+            choices = self.host.layouts.get_layout_choices_for_language(
+                self.host.language
+            )
             if not choices:
                 choices = self.host.layouts.keyboard_layout_choices
             for layout_key, layout_name in choices:
                 combo.append(layout_key, layout_name)
 
-            target = self.host.layout_preferences.get(self.host.language, {}).get(orientation)
+            language_preferences = self.host.layout_preferences.get(
+                self.host.language, {}
+            )
+            target = language_preferences.get(orientation)
             if target not in self.host.layouts.keyboard_layouts:
                 target = self.host.layouts.resolve_layout_for_orientation(
                     self.host.language, orientation

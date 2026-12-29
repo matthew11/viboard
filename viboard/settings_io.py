@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import json
 import os
+from collections.abc import Mapping
 from typing import Any
 
+from .appearance import (
+    appearance_mode,
+    dump_appearance,
+    parse_appearance,
+)
 from .constants import (
     HOLD_PRIORITIES,
     HOLD_PRIORITY_ALTERNATIVES,
@@ -15,11 +20,7 @@ from .constants import (
     ORIENTATION_LANDSCAPE,
     ORIENTATION_PORTRAIT,
 )
-from .appearance import (
-    appearance_mode,
-    dump_appearance,
-    parse_appearance,
-)
+from .context import ControllerBase
 from .dictionaries import normalize_dictionary_config
 from .gesture_algorithms import (
     DEFAULT_GESTURE_ALGORITHM_ID,
@@ -35,13 +36,9 @@ from .panel import (
     DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT,
     DOCK_RESIZE_HANDLE_HEIGHT_MAX,
     DOCK_RESIZE_HANDLE_HEIGHT_MIN,
-    WINDOW_MODES,
     WINDOW_MODE_FLOATING,
+    WINDOW_MODES,
 )
-
-
-from .context import ControllerBase
-
 
 CONFIG_VERSION = 1
 

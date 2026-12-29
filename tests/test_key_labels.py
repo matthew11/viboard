@@ -1,16 +1,23 @@
 """Tests for the primary, shifted and AltGr key labels."""
 
-from viboard.gtk import Gtk
-from viboard import window as window_module
-
 from helpers import pump
+
+from viboard.constants import (
+    MODIFIER_OFF,
+    MODIFIER_ONESHOT,
+    SHIFTED_VALUES_ALL,
+    SHIFTED_VALUES_NON_LETTERS,
+    SHIFTED_VALUES_OFF,
+)
+from viboard.gtk import Gtk
+from viboard.widgets import ShrinkableLabel
 
 
 def test_altgr_hint_is_hidden_while_a_character_modifier_is_held(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.layouts.altgr_shift_map = {"Q": "|"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
+    keyboard.show_shifted_values = SHIFTED_VALUES_OFF
 
     assert keyboard.grid_ui.get_key_label_spec("Q") == ("q", None, "\\")
 
@@ -24,23 +31,23 @@ def test_altgr_hint_is_hidden_while_a_character_modifier_is_held(keyboard):
 def test_shifted_hint_modes(keyboard):
     keyboard.layouts.discovered_shifted_map = {"1": "!", "A": "A"}
     keyboard.show_altgr_values = False
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_shifted_values = SHIFTED_VALUES_ALL
 
     assert keyboard.grid_ui.get_key_label_spec("1") == ("1", "!", None)
     assert keyboard.grid_ui.get_key_label_spec("A") == ("a", "A", None)
 
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_NON_LETTERS
+    keyboard.show_shifted_values = SHIFTED_VALUES_NON_LETTERS
     assert keyboard.grid_ui.get_key_label_spec("1") == ("1", "!", None)
     assert keyboard.grid_ui.get_key_label_spec("A") == ("a", None, None)
 
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
+    keyboard.show_shifted_values = SHIFTED_VALUES_OFF
     assert keyboard.grid_ui.get_key_label_spec("1") == ("1", None, None)
 
 
 def test_shifted_hint_is_hidden_when_it_matches_the_primary(keyboard):
     keyboard.layouts.discovered_shifted_map = {"1": "!"}
     keyboard.show_altgr_values = False
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_shifted_values = SHIFTED_VALUES_ALL
 
     keyboard.input.modifiers["Shift_L"] = True
     assert keyboard.grid_ui.get_button_label("1") == "!"
@@ -52,7 +59,7 @@ def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\", "W": "|"}
     keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_shifted_values = SHIFTED_VALUES_ALL
 
     keyboard.grid_ui.update_key_labels()
     pump()
@@ -87,7 +94,7 @@ def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
     assert altgr_only_labels["w"].get_xalign() == 0.0
     assert altgr_only_labels["w"].get_yalign() == 0.0
     assert altgr_only_labels["w"]._min_fit_scale == (
-        window_module.ShrinkableLabel.MIN_FIT_SCALE
+        ShrinkableLabel.MIN_FIT_SCALE
     )
     assert altgr_only_labels["|"]._min_fit_scale == 0.0
 
@@ -95,7 +102,7 @@ def test_secondary_labels_are_rendered_below_and_above_the_primary(keyboard):
 def test_secondary_font_stays_proportional_to_the_primary(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
+    keyboard.show_shifted_values = SHIFTED_VALUES_OFF
 
     keyboard.grid_ui.update_key_labels()
     keyboard.show_all()
@@ -127,7 +134,7 @@ def test_key_labels_follow_configured_font_family(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_shifted_values = SHIFTED_VALUES_ALL
     keyboard.show_all()
     pump()
     keyboard.grid_ui.update_key_labels()
@@ -140,7 +147,7 @@ def test_key_labels_follow_configured_font_family(keyboard):
         return [
             label
             for label in child.get_children()
-            if isinstance(label, window_module.ShrinkableLabel)
+            if isinstance(label, ShrinkableLabel)
         ]
 
     labels = q_labels()
@@ -174,13 +181,13 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_shifted_values = SHIFTED_VALUES_ALL
 
     keyboard.grid_ui.update_key_labels()
     keyboard.show_all()
     pump()
 
-    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_ONESHOT)
+    keyboard.input.set_modifier_state("Shift_L", MODIFIER_ONESHOT)
     pump()
 
     draw_states = []
@@ -192,7 +199,7 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
         labels = [
             label
             for label in child.get_children()
-            if isinstance(label, window_module.ShrinkableLabel)
+            if isinstance(label, ShrinkableLabel)
         ]
         draw_states.append(
             bool(labels)
@@ -201,7 +208,7 @@ def test_modifier_release_fits_labels_before_the_next_draw(keyboard):
         return False
 
     keyboard.connect("draw", on_draw)
-    keyboard.input.set_modifier_state("Shift_L", window_module.MODIFIER_OFF)
+    keyboard.input.set_modifier_state("Shift_L", MODIFIER_OFF)
     pump()
 
     assert draw_states
@@ -214,13 +221,13 @@ def test_overlapping_key_labels_are_shrunk(keyboard):
     overlay = Gtk.Overlay()
     overlay.set_size_request(40, 20)
 
-    primary = window_module.ShrinkableLabel()
+    primary = ShrinkableLabel()
     primary.set_label_text("MMMM")
     primary.set_xalign(0.0)
     primary.set_margin_start(4)
     primary._key_label_role = "primary"
 
-    secondary = window_module.ShrinkableLabel(
+    secondary = ShrinkableLabel(
         font_scale=0.7, min_fit_scale=0.0
     )
     secondary.set_label_text("MMMM")
@@ -259,7 +266,7 @@ def test_caps_lock_updates_key_labels_in_place(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.layouts.discovered_shifted_map = {"Q": "Q"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_ALL
+    keyboard.show_shifted_values = SHIFTED_VALUES_ALL
     keyboard.grid_ui.update_key_labels()
 
     q_child = keyboard.grid_ui.key_buttons["Q"].get_child()
@@ -267,10 +274,10 @@ def test_caps_lock_updates_key_labels_in_place(keyboard):
     q_labels = {
         label.get_text(): label
         for label in q_child.get_children()
-        if isinstance(label, window_module.ShrinkableLabel)
+        if isinstance(label, ShrinkableLabel)
     }
     w_child = keyboard.grid_ui.key_buttons["W"].get_child()
-    assert isinstance(w_child, window_module.ShrinkableLabel)
+    assert isinstance(w_child, ShrinkableLabel)
 
     keyboard.input.set_caps_lock_active(True, update_system=False)
 
@@ -292,27 +299,27 @@ def test_caps_lock_updates_key_labels_in_place(keyboard):
 def test_modifier_toggle_reuses_cached_key_labels(keyboard):
     keyboard.layouts.altgr_map = {"Q": "\\"}
     keyboard.show_altgr_values = True
-    keyboard.show_shifted_values = window_module.SHIFTED_VALUES_OFF
+    keyboard.show_shifted_values = SHIFTED_VALUES_OFF
     keyboard.grid_ui.update_key_labels()
 
     overlay = keyboard.grid_ui.key_buttons["Q"].get_child()
     assert isinstance(overlay, Gtk.Overlay)
 
     keyboard.input.set_modifier_state(
-        "Shift_L", window_module.MODIFIER_ONESHOT
+        "Shift_L", MODIFIER_ONESHOT
     )
     simple = keyboard.grid_ui.key_buttons["Q"].get_child()
-    assert isinstance(simple, window_module.ShrinkableLabel)
+    assert isinstance(simple, ShrinkableLabel)
     assert simple.get_text() == "Q"
 
     keyboard.input.set_modifier_state(
-        "Shift_L", window_module.MODIFIER_OFF
+        "Shift_L", MODIFIER_OFF
     )
     assert keyboard.grid_ui.key_buttons["Q"].get_child() is overlay
     labels = {
         label.get_text(): label
         for label in overlay.get_children()
-        if isinstance(label, window_module.ShrinkableLabel)
+        if isinstance(label, ShrinkableLabel)
     }
     assert labels["q"].get_text() == "q"
     assert labels["\\"].get_visible()

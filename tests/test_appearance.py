@@ -2,8 +2,6 @@
 
 import pytest
 
-from helpers import pump
-
 from viboard.appearance import (
     APPEARANCE_DOCKED_LANDSCAPE,
     APPEARANCE_DOCKED_PORTRAIT,
@@ -19,8 +17,8 @@ from viboard.appearance import (
     parse_appearance,
 )
 from viboard.constants import SHIFTED_VALUES_OFF
-from viboard.theme_library import DEFAULT_THEME_ID, ThemeLibrary
 from viboard.header_layout import HEADER_HEIGHT_DEFAULT
+from viboard.theme_library import DEFAULT_THEME_ID, ThemeLibrary
 
 
 def test_default_appearance_contains_visual_and_header_defaults():

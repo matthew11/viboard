@@ -6,9 +6,7 @@ from types import SimpleNamespace
 from helpers import pump, pump_until
 
 from viboard.appearance import (
-    APPEARANCE_DOCKED_LANDSCAPE,
     APPEARANCE_DOCKED_PORTRAIT,
-    APPEARANCE_FLOATING_LANDSCAPE,
     APPEARANCE_FLOATING_PORTRAIT,
     APPEARANCE_MODES,
     default_appearance,
@@ -241,7 +239,7 @@ def test_reload_layout_button_reloads_and_optionally_rediscovers(
 
 
 def test_header_item_registry_metadata_is_complete():
-    for item_id, spec in HEADER_ITEM_REGISTRY.items():
+    for _item_id, spec in HEADER_ITEM_REGISTRY.items():
         assert spec["label"]
         assert spec["sections"]
         assert isinstance(spec["allow_multiple"], bool)

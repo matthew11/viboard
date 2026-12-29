@@ -7,8 +7,8 @@ import pytest
 from viboard.gnome_bridge import (
     API_VERSION,
     BUS_NAME,
-    OBJECT_PATH,
     INTERFACE,
+    OBJECT_PATH,
     GnomeBridge,
 )
 from viboard.gtk import GLib

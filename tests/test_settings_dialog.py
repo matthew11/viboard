@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import pytest
-
 from helpers import pump
 
 from viboard.gtk import Gtk

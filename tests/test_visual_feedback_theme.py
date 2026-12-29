@@ -1,10 +1,8 @@
 """Tests for theme-derived gesture visual feedback colours."""
 
 import pytest
-
 from helpers import pump
 
-from viboard.desktop import GenericDesktopBackend
 from viboard.gesture import GestureTypingController
 from viboard.styles import get_style
 from viboard.styles.base import FeedbackStyle

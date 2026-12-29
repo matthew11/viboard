@@ -21,12 +21,8 @@ from functools import lru_cache
 
 from .constants import KEY_WIDTHS
 from .key_templates import (
-    ARRANGEMENTS,
-    ARRANGEMENT_ANSI104,
-    ARRANGEMENT_ISO105,
     DEFAULT_ARRANGEMENT,
     get_template,
-    normalize_arrangement,
     render_template,
     validate_arrangement,
 )
@@ -50,8 +46,12 @@ DEFAULT_STYLE = "compact"
 
 FUNCTION_KEY_NAMES = tuple(f"F{index}" for index in range(1, 13))
 FUNCTION_KEY_HOSTS = {
-    "compact": tuple(zip("1234567890-=", FUNCTION_KEY_NAMES)),
-    "mini": tuple(zip("QWERTYUIOP", FUNCTION_KEY_NAMES[:10]))
+    "compact": tuple(
+        zip("1234567890-=", FUNCTION_KEY_NAMES, strict=False)
+    ),
+    "mini": tuple(
+        zip("QWERTYUIOP", FUNCTION_KEY_NAMES[:10], strict=False)
+    )
     + (("Tab", "F11"), ("Backspace", "F12")),
 }
 
@@ -697,14 +697,14 @@ def _character_attributes(key, keymap, force_label=False):
     if not label and not force_label and key:
         attributes["label"] = key
     seen = {label} if label else set()
-    for field, value in (
+    for attribute_name, value in (
         ("shifted", shifted),
         ("altgr", altgr),
         ("altgr_shift", altgr_shift),
     ):
         if not value or value in seen:
             continue
-        attributes[field] = value
+        attributes[attribute_name] = value
         seen.add(value)
     return attributes
 
@@ -917,7 +917,9 @@ def generate_layouts(
             # not the digit row on every layout (Hungarian puts 0 on the grave
             # key, AZERTY makes digits shifted), so look the character up in
             # the hidden keys instead of relying on physical positions.
-            for visible, digit in zip("QWERTYUIOP", "1234567890"):
+            for visible, digit in zip(
+                "QWERTYUIOP", "1234567890", strict=False
+            ):
                 host = _find_hidden_key_for_char(
                     keys, template.hidden, digit
                 )

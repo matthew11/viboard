@@ -7,11 +7,11 @@ alternatives and gesture commits use the feature controllers instead of the
 old monolithic window API.
 """
 
+from helpers import FakeEvent, RecordingBackend, patch_timers, pump
+
 from viboard import window as window_module
 from viboard.gesture import GestureTypingController
 from viboard.gesture_model import GestureLayout, TraceSample
-
-from helpers import FakeEvent, RecordingBackend, patch_timers, pump
 
 
 def install_gesture_controller(keyboard):

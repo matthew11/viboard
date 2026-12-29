@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 from typing import Any
+
 from .constants import COMMAND_MODIFIER_KEYS, SUGGESTION_LIMIT
+from .context import ControllerBase
 from .dictionaries import DICTIONARY_GENERATION_PRE_GENERATE
 from .gtk import GLib, Gtk
 from .widgets import ShrinkableLabel, SuggestionHeightSpacer
-
-
-from .context import ControllerBase
-
 
 # Give the spinner one frame before the loader thread starts competing for the
 # GIL. Without this delay the dictionary can finish before the first paint.
@@ -833,8 +831,10 @@ class SuggestionBarController(ControllerBase):
         self.update_suggestions()
 
     def clear_suggestion_override(self, update=False):
+        gesture_controller = self.host.input.gesture_controller
         has_gesture_commit = (
-            self.host.input.gesture_controller is not None and self.host.input.gesture_controller.has_committed_text()
+            gesture_controller is not None
+            and gesture_controller.has_committed_text()
         )
         if self.suggestion_override is None and not has_gesture_commit:
             return
@@ -875,13 +875,25 @@ class SuggestionBarController(ControllerBase):
             self.update_suggestions()
             return
 
-        if key_event in {"Space", "Tab", "Enter", "Esc", "CapsLock", "←", "→", "↑", "↓"}:
+        if key_event in {
+            "Space",
+            "Tab",
+            "Enter",
+            "Esc",
+            "CapsLock",
+            "←",
+            "→",
+            "↑",
+            "↓",
+        }:
             self.current_word = ""
             self.update_suggestions()
             return
 
         typed_char = self.key_event_to_character(key_event, active_modifiers)
-        if typed_char and all(char.isalpha() or char in {"'", "-"} for char in typed_char):
+        if typed_char and all(
+            char.isalpha() or char in {"'", "-"} for char in typed_char
+        ):
             self.current_word += typed_char
         else:
             self.current_word = ""

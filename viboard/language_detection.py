@@ -1,8 +1,6 @@
 """System language and keyboard layout detection."""
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
-
-
 from .context import ControllerBase
 
 

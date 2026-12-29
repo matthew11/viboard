@@ -1,6 +1,5 @@
 """Tests for the shared physical keyboard geometry templates."""
 
-import json
 
 import pytest
 
