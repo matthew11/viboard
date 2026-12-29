@@ -5,11 +5,24 @@ interface unchanged in scoring behaviour.  It owns all of its geometry
 interpretation, candidate filtering, caches and tuning constants.
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
 import bisect
 import math
 
-from ..gesture_model import GestureRequest
+from ..gesture_model import (
+    GestureLayout,
+    GestureLexicon,
+    GestureRequest,
+    TraceSample,
+)
 from .base import GestureAlgorithm
+
+Point = tuple[float, float]
+Route = tuple[str, ...]
+KeyCenters = Mapping[str, Point]
+KeyRects = Mapping[str, tuple[float, float, float, float]]
 
 GESTURE_NEAREST_KEY_COUNT = 3
 GESTURE_SAMPLE_POINTS = 24
@@ -19,7 +32,7 @@ GESTURE_POINT_SAMPLE_STEP_FACTOR = 0.12
 
 
 class ShapeMatchAlgorithm(GestureAlgorithm):
-    def __init__(self):
+    def __init__(self) -> None:
         self._layout_source = None
         self._gesture_key_centers = {}
         self._gesture_key_rects = {}
@@ -175,7 +188,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             word for _score, _length, word in scored_candidates[: request.limit]
         ]
 
-    def prepare_layout(self, layout):
+    def prepare_layout(
+        self, layout: GestureLayout
+    ) -> tuple[dict[str, Point], dict[str, tuple[float, float, float, float]], float]:
         if layout is self._layout_source:
             return (
                 self._gesture_key_centers,
@@ -207,7 +222,7 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
         )
         return centers, rects, self._gesture_key_pitch
 
-    def ensure_index(self, lexicon):
+    def ensure_index(self, lexicon: GestureLexicon) -> None:
         words = lexicon.words
         if words is self._indexed_words:
             return
@@ -225,12 +240,12 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
 
     def trace_to_route(
         self,
-        trace,
-        centers,
-        rects,
-        key_pitch,
-        start_char=None,
-    ):
+        trace: Sequence[TraceSample],
+        centers: KeyCenters,
+        rects: KeyRects,
+        key_pitch: float,
+        start_char: str | None = None,
+    ) -> Route:
         route = []
         for index, sample in enumerate(trace):
             point = (sample.x, sample.y)
@@ -245,7 +260,13 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
                 route.append(gesture_key)
         return tuple(route)
 
-    def find_gesture_key_at_point(self, point, centers, rects, key_pitch):
+    def find_gesture_key_at_point(
+        self,
+        point: Point,
+        centers: KeyCenters,
+        rects: KeyRects,
+        key_pitch: float,
+    ) -> str | None:
         if not centers:
             return None
 
@@ -279,7 +300,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
                 best_distance = distance
         return best_key
 
-    def collect_gesture_candidates(self, start_keys, end_keys):
+    def collect_gesture_candidates(
+        self, start_keys: Iterable[str], end_keys: Iterable[str]
+    ) -> list[str]:
         candidates = []
         seen = set()
         for start_key in start_keys:
@@ -292,7 +315,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
                         candidates.append(word)
         return candidates
 
-    def collect_relaxed_gesture_candidates(self, start_keys, end_keys):
+    def collect_relaxed_gesture_candidates(
+        self, start_keys: Iterable[str], end_keys: Iterable[str]
+    ) -> list[str]:
         candidates = []
         seen = set()
         for start_key in start_keys:
@@ -318,7 +343,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
                         candidates.append(word)
         return candidates
 
-    def word_to_gesture_route(self, word, key_centers):
+    def word_to_gesture_route(
+        self, word: str, key_centers: KeyCenters
+    ) -> Route | None:
         cached_route = self.word_route_cache.get(word)
         if cached_route is None:
             route = []
@@ -335,7 +362,12 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             return None
         return cached_route
 
-    def points_to_route(self, points, key_centers, key_pitch):
+    def points_to_route(
+        self,
+        points: Sequence[Point],
+        key_centers: KeyCenters,
+        key_pitch: float,
+    ) -> Route:
         route = []
         max_distance = max(8.0, key_pitch * 0.95)
         for point in points:
@@ -349,14 +381,21 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
                 route.append(nearest_key)
         return tuple(route)
 
-    def get_nearest_keys(self, point, key_centers, count):
+    def get_nearest_keys(
+        self, point: Point, key_centers: KeyCenters, count: int
+    ) -> list[str]:
         distances = []
         for key, center in key_centers.items():
             distances.append((self.distance(point, center), key))
         distances.sort(key=lambda item: (item[0], item[1]))
         return [key for _distance, key in distances[:count]]
 
-    def build_template_points(self, route, key_centers, sample_count):
+    def build_template_points(
+        self,
+        route: Sequence[str],
+        key_centers: KeyCenters,
+        sample_count: int,
+    ) -> list[Point]:
         centers = [key_centers[char] for char in route if char in key_centers]
         if not centers:
             return []
@@ -364,7 +403,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             return [centers[0]] * sample_count
         return self.resample_path(centers, sample_count)
 
-    def compact_path_points(self, points, min_step):
+    def compact_path_points(
+        self, points: Sequence[Point], min_step: float
+    ) -> list[Point]:
         if not points or min_step <= 0:
             return list(points)
         compacted = [points[0]]
@@ -376,7 +417,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
                 compacted[-1] = point
         return compacted
 
-    def normalize_path_points(self, points, min_distance):
+    def normalize_path_points(
+        self, points: Sequence[Point], min_distance: float
+    ) -> list[Point]:
         if min_distance <= 0:
             return list(points)
 
@@ -389,7 +432,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             normalized.append(points[-1])
         return normalized
 
-    def resample_path(self, points, sample_count):
+    def resample_path(
+        self, points: Sequence[Point], sample_count: int
+    ) -> list[Point]:
         if not points:
             return []
         if len(points) == 1 or sample_count <= 1:
@@ -433,7 +478,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             )
         return resampled
 
-    def average_point_distance(self, points_a, points_b):
+    def average_point_distance(
+        self, points_a: Sequence[Point], points_b: Sequence[Point]
+    ) -> float:
         if not points_a or not points_b:
             return float("inf")
         total = 0.0
@@ -441,7 +488,9 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             total += self.distance(point_a, point_b)
         return total / max(1, min(len(points_a), len(points_b)))
 
-    def route_edit_distance(self, first_route, second_route):
+    def route_edit_distance(
+        self, first_route: Sequence[str], second_route: Sequence[str]
+    ) -> int:
         if first_route == second_route:
             return 0
         if not first_route:
@@ -464,19 +513,23 @@ class ShapeMatchAlgorithm(GestureAlgorithm):
             previous_row = current_row
         return previous_row[-1]
 
-    def path_length(self, points):
+    def path_length(self, points: Sequence[Point]) -> float:
         total = 0.0
         for index in range(1, len(points)):
             total += self.distance(points[index - 1], points[index])
         return total
 
-    def distance(self, first_point, second_point):
+    def distance(
+        self, first_point: Point, second_point: Point
+    ) -> float:
         return math.hypot(
             first_point[0] - second_point[0],
             first_point[1] - second_point[1],
         )
 
-    def distance_squared(self, first_point, second_point):
+    def distance_squared(
+        self, first_point: Point, second_point: Point
+    ) -> float:
         return (
             (first_point[0] - second_point[0]) ** 2
             + (first_point[1] - second_point[1]) ** 2

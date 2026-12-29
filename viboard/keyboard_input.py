@@ -1,5 +1,6 @@
 """Key press handling, modifiers and input emission."""
 
+from __future__ import annotations
 import importlib
 import time
 
@@ -90,23 +91,22 @@ class KeyboardInputController(ControllerBase):
         except (AttributeError, TypeError, RuntimeError):
             return
 
-    def get_input_warning(self):
+    def get_input_warning(self) -> tuple[str, str | None] | None:
         """Return ``(message, detail)`` when the keyboard cannot emit keys."""
         backend = self.backend
 
-        if not getattr(backend, "available", True):
+        if not backend.available:
             reason = (
-                getattr(backend, "status_message", None)
+                backend.status_message
                 or "the input backend is unavailable"
             )
-            detail = getattr(backend, "hint", None)
+            detail = backend.hint
             return f"Key output is disabled: {reason}", detail
 
         # A layout error already replaces the grid with its own message; do
         # not stack a second, less specific warning on top of it.
         if (
             self.host.layouts.current_layout_error is None
-            and hasattr(backend, "key_map")
             and backend.key_map == {}
         ):
             return (
@@ -119,6 +119,7 @@ class KeyboardInputController(ControllerBase):
         return None
 
     def update_input_warning(self):
+        # The banner widget is created after the input controller.
         banner = getattr(self.host, "warning_banner", None)
         if banner is None:
             return
@@ -131,7 +132,9 @@ class KeyboardInputController(ControllerBase):
         message, detail = warning
         banner.show_warning(message, detail=detail, dismissible=False)
 
-    def set_gesture_visual_feedback_enabled(self, enabled, sync_controls=True):
+    def set_gesture_visual_feedback_enabled(
+        self, enabled: bool, sync_controls: bool = True
+    ) -> None:
         self.gesture_visual_feedback_enabled = bool(enabled)
         if self.gesture_controller is not None:
             self.gesture_controller.set_visual_feedback_enabled(
@@ -141,7 +144,9 @@ class KeyboardInputController(ControllerBase):
             self.host.settings_ui.sync_visual_feedback_controls()
         self.host.settings_io.save_settings()
 
-    def enable_gesture_typing(self, sync_controls=True, save=True):
+    def enable_gesture_typing(
+        self, sync_controls: bool = True, save: bool = True
+    ) -> None:
         if self.host.lockscreen_mode:
             return
         if not self.host.suggestions_ui.text_prediction_enabled:
@@ -177,7 +182,9 @@ class KeyboardInputController(ControllerBase):
         if save:
             self.host.settings_io.save_settings()
 
-    def disable_gesture_typing(self, sync_controls=True, save=True):
+    def disable_gesture_typing(
+        self, sync_controls: bool = True, save: bool = True
+    ) -> None:
         had_gesture_commit = (
             self.gesture_controller is not None and self.gesture_controller.has_committed_text()
         )
@@ -199,8 +206,11 @@ class KeyboardInputController(ControllerBase):
             self.host.settings_io.save_settings()
 
     def set_gesture_algorithm(
-        self, algorithm_id, sync_controls=True, save=True
-    ):
+        self,
+        algorithm_id: str,
+        sync_controls: bool = True,
+        save: bool = True,
+    ) -> bool:
         normalized_id = normalize_algorithm_id(algorithm_id)
         if self.gesture_controller is not None:
             if not self.gesture_controller.set_algorithm(normalized_id):
@@ -368,7 +378,7 @@ class KeyboardInputController(ControllerBase):
             self._apply_modifier_classes(key_event, state_class)
             button.set_tooltip_text(self.get_modifier_tooltip(key_event))
 
-        header_ui = getattr(self.host, "header_ui", None)
+        header_ui = self.host.header_ui
         if header_ui is not None:
             update_header = getattr(
                 header_ui, "update_header_key_modifier_state", None
@@ -858,7 +868,7 @@ class KeyboardInputController(ControllerBase):
         self._press_custom = False
         self._press_alternatives = ()
 
-    def can_start_gesture(self, key_event):
+    def can_start_gesture(self, key_event: str) -> bool:
         return (
             self.gesture_controller is not None
             and self.host.suggestions_ui.text_prediction_enabled
@@ -872,28 +882,18 @@ class KeyboardInputController(ControllerBase):
             translated = (allocation.x, allocation.y)
         return (translated[0] + event.x, translated[1] + event.y)
 
-    def get_gesture_elapsed_ms(self, now=None):
+    def get_gesture_elapsed_ms(
+        self, now: float | None = None
+    ) -> float | None:
         if self._press_started_at is None:
             return None
         if now is None:
             now = time.monotonic()
         return max(0.0, (now - self._press_started_at) * 1000.0)
 
-    def get_gesture_start_distance(self):
+    def get_gesture_start_distance(self) -> float:
         if self.gesture_controller is not None:
-            get_pitch = getattr(
-                self.gesture_controller,
-                "get_reference_key_pitch",
-                None,
-            )
-            if get_pitch is not None:
-                pitch = get_pitch()
-            else:
-                pitch = getattr(
-                    self.gesture_controller,
-                    "gesture_key_pitch",
-                    self.host.BASE_KEY_HEIGHT,
-                )
+            pitch = self.gesture_controller.get_reference_key_pitch()
         else:
             pitch = self.host.BASE_KEY_HEIGHT
         return max(

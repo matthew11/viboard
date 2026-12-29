@@ -26,7 +26,10 @@ dock_monitor = built_in
 """
 
 
-class FakePanelBackend:
+from viboard.panel import PanelBackend
+
+
+class FakePanelBackend(PanelBackend):
     available = True
     reason = None
 
@@ -986,3 +989,18 @@ def test_header_dock_buttons_are_disabled_without_available_panel_backend(
 
     assert keyboard.window_mode == WINDOW_MODE_FLOATING
     assert application.rebuilds == 0
+
+
+def test_panel_backends_follow_the_abstract_contract():
+    import pytest
+
+    from viboard.panel import NoopPanelBackend, PanelBackend
+
+    assert issubclass(FakePanelBackend, PanelBackend)
+    assert issubclass(NoopPanelBackend, PanelBackend)
+
+    class IncompletePanelBackend(PanelBackend):
+        pass
+
+    with pytest.raises(TypeError):
+        IncompletePanelBackend()

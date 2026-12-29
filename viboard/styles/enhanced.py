@@ -1,6 +1,10 @@
 """Enhanced style: derives a complete palette from one background colour."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 import re
+from typing import Any
 
 from .base import FeedbackStyle, ParamSpec, StyleSpec
 from .colors import (
@@ -24,7 +28,9 @@ _COLOR_RE = re.compile(r"^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$")
 DEFAULT_COMPONENT_OPACITY = 1.0
 
 
-def normalize_opacity_param(value, default=DEFAULT_COMPONENT_OPACITY):
+def normalize_opacity_param(
+    value: Any, default: float = DEFAULT_COMPONENT_OPACITY
+) -> float:
     if isinstance(value, bool):
         return default
     try:
@@ -36,7 +42,7 @@ def normalize_opacity_param(value, default=DEFAULT_COMPONENT_OPACITY):
     return round(max(0.0, min(1.0, number)), 2)
 
 
-def normalize_bool(value, default=False):
+def normalize_bool(value: Any, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -48,7 +54,7 @@ def normalize_bool(value, default=False):
     return default
 
 
-def normalize_bg_color(value):
+def normalize_bg_color(value: Any) -> str:
     if isinstance(value, str):
         match = _COLOR_RE.match(value)
         if match:
@@ -58,7 +64,7 @@ def normalize_bg_color(value):
     return DEFAULT_BG_COLOR
 
 
-def normalize_params(raw):
+def normalize_params(raw: Any) -> dict[str, Any]:
     params = dict(raw) if isinstance(raw, dict) else {}
     params["bg_color"] = normalize_bg_color(
         params.get("bg_color", DEFAULT_BG_COLOR)
@@ -73,7 +79,7 @@ def normalize_params(raw):
     return params
 
 
-def resolve_effects(params):
+def resolve_effects(params: Mapping[str, Any]) -> dict[str, bool]:
     return {
         "backdrop_blur": normalize_bool(
             params.get("backdrop_blur", False)
@@ -81,7 +87,7 @@ def resolve_effects(params):
     }
 
 
-def resolve_feedback(params):
+def resolve_feedback(params: Mapping[str, Any]) -> FeedbackStyle:
     """Derive a gesture-trail colour visible on the theme's key surfaces."""
     base_rgb = parse_rgb_value(params.get("bg_color", DEFAULT_BG_COLOR))
     key_rgb = adjust_rgb(base_rgb, 30)
@@ -104,7 +110,9 @@ def resolve_feedback(params):
     )
 
 
-def resolve_tokens(params, opacity=0.90):
+def resolve_tokens(
+    params: Mapping[str, Any], opacity: float = 0.90
+) -> dict[str, str]:
     opacity = max(0.0, min(1.0, float(opacity)))
     background_opacity = normalize_opacity_param(
         params.get("background_opacity", DEFAULT_COMPONENT_OPACITY)

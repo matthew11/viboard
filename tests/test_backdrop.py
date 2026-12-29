@@ -7,6 +7,7 @@ import pytest
 from helpers import pump
 
 from viboard.backdrop import BackdropBackend, rounded_region_rects
+from viboard.panel import PanelBackend
 from viboard.backdrop_kde import (
     BLUR_REGION_PROPERTY,
     WaylandBackdropBlur,
@@ -601,8 +602,11 @@ def test_backdrop_size_allocate_uses_callback_allocation(
 def test_dock_height_change_refreshes_backdrop_region(
     make_keyboard, monkeypatch
 ):
-    class DummyPanelBackend:
+    class DummyPanelBackend(PanelBackend):
         manages_window_geometry = False
+
+        def resolve_monitor(self, policy, last_output=None):
+            return None, None
 
         def set_height(self, host, height):
             return True

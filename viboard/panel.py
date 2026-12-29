@@ -6,6 +6,11 @@ Concrete protocol implementations live in dedicated modules (for example
 be supplied through a composable :class:`PanelOutputProvider`.
 """
 
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Any
+
 from .gtk import Gdk
 
 
@@ -140,48 +145,61 @@ class PanelOutputProvider:
         return False
 
 
-class PanelBackend:
+class PanelBackend(ABC):
     """Interface every docked-panel backend implements."""
 
-    name = "none"
-    available = False
-    reason = None
-    manages_window_geometry = False
+    name: str = "none"
+    available: bool = False
+    reason: str | None = None
+    manages_window_geometry: bool = False
 
-    def attach(self, window, edge, height, monitor=None):
+    def attach(
+        self,
+        window: Any,
+        edge: str,
+        height: int,
+        monitor: Any = None,
+    ) -> bool:
         return False
 
-    def set_monitor(self, window, monitor):
+    def set_monitor(self, window: Any, monitor: Any) -> bool:
         return False
 
-    def set_height(self, window, height):
+    def set_height(self, window: Any, height: int) -> bool:
         return False
 
-    def create_resize_guide(self, monitor=None, edge="bottom"):
+    def create_resize_guide(
+        self, monitor: Any = None, edge: str = "bottom"
+    ) -> Any:
         return None
 
-    def show_resize_guide(self, guide, margin_top, monitor=None):
+    def show_resize_guide(
+        self, guide: Any, margin_top: int, monitor: Any = None
+    ) -> bool:
         return False
 
-    def hide_resize_guide(self, guide):
+    def hide_resize_guide(self, guide: Any) -> bool:
         return False
 
-    def destroy_resize_guide(self, guide):
+    def destroy_resize_guide(self, guide: Any) -> bool:
         return False
 
-    def resolve_monitor(self, policy, last_output=None):
-        return None, None
+    @abstractmethod
+    def resolve_monitor(
+        self, policy: str, last_output: str | None = None
+    ) -> tuple[Any | None, str | None]:
+        """Resolve the requested monitor policy to a monitor and connector."""
 
-    def refresh_outputs(self):
+    def refresh_outputs(self) -> bool:
         return False
 
-    def start_active_tracking(self, callback):
+    def start_active_tracking(self, callback: Any) -> bool:
         return False
 
-    def stop_active_tracking(self):
+    def stop_active_tracking(self) -> bool:
         return False
 
-    def close(self):
+    def close(self) -> None:
         pass
 
 
@@ -191,8 +209,10 @@ class NoopPanelBackend(PanelBackend):
     name = "none"
     available = False
 
-    def __init__(self, reason=None):
+    def __init__(self, reason: str | None = None) -> None:
         self.reason = reason
 
-    def resolve_monitor(self, policy, last_output=None):
+    def resolve_monitor(
+        self, policy: str, last_output: str | None = None
+    ) -> tuple[Any | None, str | None]:
         return _screen_primary_monitor(_display()), None

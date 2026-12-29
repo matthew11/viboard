@@ -126,10 +126,12 @@ def test_capabilities_change_swaps_panel_backend():
     from viboard.panel import PanelBackend
 
     class OldBackend(PanelBackend):
-        pass
+        def resolve_monitor(self, policy, last_output=None):
+            return None, None
 
     class NewBackend(PanelBackend):
-        pass
+        def resolve_monitor(self, policy, last_output=None):
+            return None, None
 
     class CapabilityWindow(FakeWindow):
         def __init__(self):

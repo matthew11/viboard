@@ -1,13 +1,15 @@
 """Lazy import and eviction of swipe algorithm implementations."""
 
+from __future__ import annotations
+
 import importlib
 import sys
 
-from . import get_algorithm_spec, normalize_algorithm_id
+from . import GestureAlgorithmSpec, get_algorithm_spec, normalize_algorithm_id
 from .base import GestureAlgorithm
 
 
-def _remove_module(spec):
+def _remove_module(spec: GestureAlgorithmSpec) -> None:
     module = sys.modules.pop(spec.module, None)
     if module is None:
         return
@@ -17,7 +19,7 @@ def _remove_module(spec):
         delattr(parent, attribute)
 
 
-def load_algorithm(algorithm_id) -> tuple[str, GestureAlgorithm]:
+def load_algorithm(algorithm_id: str) -> tuple[str, GestureAlgorithm]:
     """Import and instantiate one registered algorithm.
 
     Returns ``(algorithm_id, instance)``.  On failure the partially imported
@@ -45,7 +47,7 @@ def load_algorithm(algorithm_id) -> tuple[str, GestureAlgorithm]:
     return normalized_id, instance
 
 
-def evict_algorithm_module(algorithm_id):
+def evict_algorithm_module(algorithm_id: str) -> None:
     """Best-effort removal of an algorithm module from memory.
 
     The instance must already have been closed and dropped by the caller.

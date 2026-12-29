@@ -7,7 +7,12 @@ import pytest
 from viboard import input_backends
 from viboard.desktop import DesktopCapabilities, GenericDesktopBackend
 from viboard.gtk import Gtk
-from viboard.input_backends import InputBackendUnavailable, NullInputBackend
+from viboard.input_backends import (
+    InputBackend,
+    InputBackendUnavailable,
+    NullInputBackend,
+    UInputBackend,
+)
 from viboard.warning_banner import WarningBanner
 
 
@@ -239,3 +244,15 @@ def test_keyboard_warns_when_it_receives_keyboard_focus(keyboard):
     # A later focus gain shows the warning again.
     keyboard.on_window_focus_in(keyboard, None)
     assert banner.is_showing() is True
+
+
+def test_input_backends_follow_the_abstract_contract():
+    assert issubclass(NullInputBackend, InputBackend)
+    assert issubclass(UInputBackend, InputBackend)
+    assert issubclass(input_backends.NullInputBackend, InputBackend)
+
+    class IncompleteBackend(InputBackend):
+        pass
+
+    with pytest.raises(TypeError):
+        IncompleteBackend()

@@ -1,5 +1,8 @@
 """Suggestion strip UI and current-word tracking."""
 
+from __future__ import annotations
+
+from typing import Any
 from .constants import COMMAND_MODIFIER_KEYS, SUGGESTION_LIMIT
 from .dictionaries import DICTIONARY_GENERATION_PRE_GENERATE
 from .gtk import GLib, Gtk
@@ -89,11 +92,11 @@ class SuggestionBarController(ControllerBase):
         undo_button.hide()
         self.suggestion_undo_button = undo_button
 
-    def sync_suggestion_undo_button(self):
+    def sync_suggestion_undo_button(self) -> None:
         button = self.suggestion_undo_button
         if button is None:
             return
-        controller = getattr(self.host.input, "gesture_controller", None)
+        controller = self.host.input.gesture_controller
         visible = bool(
             controller is not None
             and controller.has_committed_text()
@@ -104,8 +107,8 @@ class SuggestionBarController(ControllerBase):
         else:
             button.hide()
 
-    def on_suggestion_undo_clicked(self, widget):
-        controller = getattr(self.host.input, "gesture_controller", None)
+    def on_suggestion_undo_clicked(self, widget: Any) -> None:
+        controller = self.host.input.gesture_controller
         if controller is None:
             return
         if controller.undo_committed_gesture():
@@ -122,7 +125,7 @@ class SuggestionBarController(ControllerBase):
         return bool(
             self.text_prediction_enabled
             and not self._suggestions_unavailable
-            and getattr(self.host.layouts, "current_layout_error", None) is None
+            and self.host.layouts.current_layout_error is None
         )
 
     def update_suggestion_bar_visibility(self):
@@ -139,14 +142,12 @@ class SuggestionBarController(ControllerBase):
         self.schedule_suggestion_bar_scale_update()
         self._apply_suggestion_display_state()
 
-    def set_text_prediction_enabled(self, enabled):
+    def set_text_prediction_enabled(self, enabled: bool) -> None:
         if self.host.lockscreen_mode:
             return
         enabled = bool(enabled)
-        input_controller = getattr(self.host, "input", None)
-        gesture_enabled = bool(
-            getattr(input_controller, "gesture_enabled", False)
-        )
+        input_controller = self.host.input
+        gesture_enabled = bool(input_controller.gesture_enabled)
         if enabled == self.text_prediction_enabled and (
             enabled or not gesture_enabled
         ):
@@ -163,7 +164,7 @@ class SuggestionBarController(ControllerBase):
         self.update_suggestions()
         self.refresh_dictionary_needs()
         self.host.tray.sync_tray_items()
-        settings_ui = getattr(self.host, "settings_ui", None)
+        settings_ui = self.host.settings_ui
         if settings_ui is not None:
             sync_prediction = getattr(
                 settings_ui, "sync_prediction_controls", None
@@ -183,25 +184,25 @@ class SuggestionBarController(ControllerBase):
 
         self.host.settings_io.save_settings()
 
-    def schedule_preload(self):
+    def schedule_preload(self) -> None:
         """Start loading after the window is visible, without blocking it."""
         if self._disposed or self._preload_scheduled:
             return
         self._preload_scheduled = True
         GLib.idle_add(self._preload_after_show, priority=GLib.PRIORITY_DEFAULT)
 
-    def _preload_after_show(self):
+    def _preload_after_show(self) -> bool:
         self._preload_scheduled = False
         if not self._disposed and self._needs_dictionary():
             self.preload_suggestions()
         return False
 
-    def preload_suggestions(self):
+    def preload_suggestions(self) -> bool:
         if self._disposed:
             return False
         if self.suggestion_engine is None:
             self.set_language(
-                getattr(self.host, "language", None) or "en",
+                self.host.language or "en",
                 preload=False,
             )
         if self.suggestion_engine is not None and self._needs_dictionary():
@@ -214,7 +215,7 @@ class SuggestionBarController(ControllerBase):
             return
 
         if system_codes is None:
-            metadata = getattr(self.host.layouts, "language_metadata", {})
+            metadata = self.host.layouts.language_metadata
             system_codes = metadata.get(language, {}).get("system_codes", ())
 
         dictionary_settings = getattr(
@@ -261,7 +262,7 @@ class SuggestionBarController(ControllerBase):
         elif preload and self._needs_dictionary():
             self.preload_suggestions()
 
-    def refresh_dictionary_needs(self):
+    def refresh_dictionary_needs(self) -> None:
         """React to text prediction / gesture typing being toggled."""
         if not self._needs_dictionary():
             self._dictionary_loading = False
@@ -273,12 +274,14 @@ class SuggestionBarController(ControllerBase):
         if self.suggestion_engine is not None and self.host.get_visible():
             self.preload_suggestions()
 
-    def _cancel_pending_load_start(self):
+    def _cancel_pending_load_start(self) -> None:
         if self._load_start_source_id is not None:
             GLib.source_remove(self._load_start_source_id)
             self._load_start_source_id = None
 
-    def _start_dictionary_load(self, engine, retry=False):
+    def _start_dictionary_load(
+        self, engine: Any, retry: bool = False
+    ) -> None:
         if self._disposed or engine is not self.suggestion_engine:
             return
         if not self._needs_dictionary():
@@ -313,20 +316,18 @@ class SuggestionBarController(ControllerBase):
                 engine,
             )
 
-    def _attach_pre_generation_listener(self, engine):
+    def _attach_pre_generation_listener(self, engine: Any) -> None:
         if engine is self._pregen_listener_engine:
             return
         self._pregen_listener_engine = engine
-        add_listener = getattr(
-            engine, "add_pre_generated_listener", None
+        engine.add_pre_generated_listener(
+            self._on_pre_generation_changed_from_thread
         )
-        if add_listener is not None:
-            add_listener(self._on_pre_generation_changed_from_thread)
 
-    def _on_pre_generation_changed_from_thread(self, engine):
+    def _on_pre_generation_changed_from_thread(self, engine: Any) -> None:
         GLib.idle_add(self._on_pre_generation_changed, engine)
 
-    def _on_pre_generation_changed(self, engine):
+    def _on_pre_generation_changed(self, engine: Any) -> bool:
         if (
             self._disposed
             or engine is not self.suggestion_engine
@@ -336,7 +337,7 @@ class SuggestionBarController(ControllerBase):
         self._apply_dictionary_state(engine)
         return False
 
-    def _start_engine_load(self, engine):
+    def _start_engine_load(self, engine: Any) -> int:
         self._load_start_source_id = None
         if self._disposed or engine is not self.suggestion_engine:
             return GLib.SOURCE_REMOVE
@@ -347,7 +348,7 @@ class SuggestionBarController(ControllerBase):
     def _on_dictionary_loaded_from_thread(self, engine):
         GLib.idle_add(self._on_dictionary_loaded, engine)
 
-    def _on_dictionary_loaded(self, engine):
+    def _on_dictionary_loaded(self, engine: Any) -> bool:
         if self._disposed or engine is not self.suggestion_engine:
             return False
         if self._dictionary_listener_engine is engine:
@@ -356,7 +357,7 @@ class SuggestionBarController(ControllerBase):
         self._apply_dictionary_state(engine)
         return False
 
-    def _apply_dictionary_state(self, engine):
+    def _apply_dictionary_state(self, engine: Any) -> None:
         if self._disposed or engine is not self.suggestion_engine:
             return
         if not engine.loaded:
@@ -383,11 +384,9 @@ class SuggestionBarController(ControllerBase):
         self.update_suggestions()
         self._sync_dictionary_settings_ui()
 
-    def _sync_dictionary_settings_ui(self):
-        settings_ui = getattr(self.host, "settings_ui", None)
-        if settings_ui is not None and hasattr(
-            settings_ui, "sync_dictionary_controls"
-        ):
+    def _sync_dictionary_settings_ui(self) -> None:
+        settings_ui = self.host.settings_ui
+        if settings_ui is not None:
             settings_ui.sync_dictionary_controls()
 
     def _show_dictionary_warning(self, engine):
@@ -398,7 +397,7 @@ class SuggestionBarController(ControllerBase):
             self._hide_dictionary_warning(immediate=True)
             return
 
-        banner = getattr(self.host, "dictionary_warning", None)
+        banner = self.host.dictionary_warning
         if banner is None:
             return
 
@@ -425,13 +424,10 @@ class SuggestionBarController(ControllerBase):
             ),
         )
 
-    def _show_pre_generation_warning(self, engine):
-        if (
-            getattr(engine, "generation_mode", None)
-            != DICTIONARY_GENERATION_PRE_GENERATE
-        ):
+    def _show_pre_generation_warning(self, engine: Any) -> None:
+        if engine.generation_mode != DICTIONARY_GENERATION_PRE_GENERATE:
             return
-        status = getattr(engine, "pre_generate_status", None)
+        status = engine.pre_generate_status
         if status not in {
             "missing",
             "limit",
@@ -446,11 +442,11 @@ class SuggestionBarController(ControllerBase):
         ):
             self._hide_dictionary_warning(immediate=True)
             return
-        banner = getattr(self.host, "dictionary_warning", None)
+        banner = self.host.dictionary_warning
         if banner is None:
             return
         label = self._language_label(engine.language)
-        reason = getattr(engine, "pre_generate_error", None)
+        reason = engine.pre_generate_error
         if status == "missing":
             message = (
                 f"Pre-generated dictionary for {label} is not built yet"
@@ -498,12 +494,12 @@ class SuggestionBarController(ControllerBase):
         self._hide_dictionary_warning()
 
     def _hide_dictionary_warning(self, immediate=False):
-        banner = getattr(self.host, "dictionary_warning", None)
+        banner = self.host.dictionary_warning
         if banner is not None:
             banner.hide_warning(immediate=immediate)
 
     def _language_label(self, language):
-        metadata = getattr(self.host.layouts, "language_metadata", {})
+        metadata = self.host.layouts.language_metadata
         return metadata.get(language, {}).get("label", language)
 
     def _apply_suggestion_display_state(self):
@@ -533,21 +529,15 @@ class SuggestionBarController(ControllerBase):
         if self.suggestion_spinner is not None:
             self.suggestion_spinner.stop()
 
-    def _needs_dictionary(self):
+    def _needs_dictionary(self) -> bool:
         # Text Prediction is the master switch for the dictionary. Touch
         # Typing is a sub-feature and can only be active while prediction is
         # enabled, so no dictionary needs to be loaded otherwise.
         return bool(self.text_prediction_enabled)
 
-    def _sync_gesture_engine(self, engine):
-        gesture_controller = getattr(
-            getattr(self.host, "input", None),
-            "gesture_controller",
-            None,
-        )
-        if gesture_controller is not None and hasattr(
-            gesture_controller, "set_lexicon"
-        ):
+    def _sync_gesture_engine(self, engine: Any) -> None:
+        gesture_controller = self.host.input.gesture_controller
+        if gesture_controller is not None:
             gesture_controller.set_lexicon(engine)
 
     def compute_suggestion_bar_height(

@@ -15,29 +15,33 @@ window: opacity is forced to 1.0, and text prediction and swipe typing are
 forced off.  Those must not modify the user's normal-window preference.
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 from .appearance import default_appearance
 
 
 class KeyboardSettings:
     """Live settings shared by all keyboard windows."""
 
-    def __init__(self):
-        self.config = {}
-        self.layout_preferences = {}
-        self.layout_states = {}
-        self.dictionary_settings = {}
-        self.appearance = default_appearance()
-        self.theme_id = "onboard"
-        self.theme_library = None
+    def __init__(self) -> None:
+        self.config: dict[str, Any] = {}
+        self.layout_preferences: dict[str, Any] = {}
+        self.layout_states: dict[str, Any] = {}
+        self.dictionary_settings: dict[str, Any] = {}
+        self.appearance: dict[str, Any] = default_appearance()
+        self.theme_id: str = "onboard"
+        self.theme_library: Any = None
 
 
-def shared_setting(name):
+def shared_setting(name: str) -> property:
     """Return a property that proxies one setting to ``keyboard_settings``."""
 
-    def getter(instance):
+    def getter(instance: Any) -> Any:
         return getattr(instance.keyboard_settings, name)
 
-    def setter(instance, value):
+    def setter(instance: Any, value: Any) -> None:
         setattr(instance.keyboard_settings, name, value)
 
     return property(getter, setter)

@@ -232,7 +232,7 @@ class BackdropController:
             return False
 
     def _should_apply(self) -> bool:
-        if getattr(self.host, "lockscreen_mode", False):
+        if self.host.lockscreen_mode:
             return False
         # Global opacity below 1 temporarily suspends blur; it is restored
         # when the global opacity returns to 1.00.
@@ -246,6 +246,7 @@ class BackdropController:
         if self._warned:
             return
         self._warned = True
+        # Warning banners are created later in the window construction order.
         banner = getattr(self.host, "theme_warning_banner", None)
         if banner is not None:
             banner.show_warning(

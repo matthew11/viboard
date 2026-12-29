@@ -1,7 +1,11 @@
 """Reading and writing settings.json."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 import json
 import os
+from typing import Any
 
 from .constants import (
     HOLD_PRIORITIES,
@@ -45,10 +49,10 @@ CONFIG_VERSION = 1
 class SettingsIOController(ControllerBase):
     """Settings persistence and normalization."""
 
-    def _empty_config(self):
+    def _empty_config(self) -> dict[str, Any]:
         return {"version": CONFIG_VERSION, "settings": {}, "languages": {}}
 
-    def read_settings(self):
+    def read_settings(self) -> None:
         try:
             os.makedirs(self.host.CONFIG_DIR, exist_ok=True)
         except PermissionError:
@@ -84,7 +88,7 @@ class SettingsIOController(ControllerBase):
                 "Using default values."
             )
 
-    def _apply_config_data(self, data):
+    def _apply_config_data(self, data: Mapping[str, Any]) -> None:
         settings = data.get("settings", {})
         if not isinstance(settings, dict):
             settings = {}
@@ -158,7 +162,7 @@ class SettingsIOController(ControllerBase):
                 appearance_raw = json.loads(appearance_raw)
             except (TypeError, ValueError):
                 appearance_raw = {}
-        library = getattr(self.host, "theme_library", None)
+        library = self.host.theme_library
         warnings = list(getattr(library, "warnings", [])) if library else []
         appearance = parse_appearance(
             appearance_raw,
@@ -234,7 +238,9 @@ class SettingsIOController(ControllerBase):
         )
         self.read_window_local_settings()
 
-    def _read_dictionary_settings(self, languages):
+    def _read_dictionary_settings(
+        self, languages: Mapping[str, Any]
+    ) -> dict[str, dict[str, Any]]:
         settings = {}
         for language, entry in languages.items():
             if (
@@ -248,7 +254,9 @@ class SettingsIOController(ControllerBase):
                 settings[language] = normalize_dictionary_config(raw)
         return settings
 
-    def _read_str(self, settings, key, default):
+    def _read_str(
+        self, settings: Mapping[str, Any], key: str, default: str
+    ) -> str:
         value = settings.get(key, default)
         if isinstance(value, str):
             return value
@@ -256,7 +264,9 @@ class SettingsIOController(ControllerBase):
             return str(value)
         return default
 
-    def _read_bool(self, settings, key, default):
+    def _read_bool(
+        self, settings: Mapping[str, Any], key: str, default: bool
+    ) -> bool:
         value = settings.get(key, default)
         if isinstance(value, bool):
             return value
@@ -268,7 +278,9 @@ class SettingsIOController(ControllerBase):
                 return False
         return default
 
-    def _read_int(self, settings, key, default):
+    def _read_int(
+        self, settings: Mapping[str, Any], key: str, default: int
+    ) -> int:
         value = settings.get(key, default)
         if isinstance(value, bool):
             return default
@@ -277,7 +289,9 @@ class SettingsIOController(ControllerBase):
         except (TypeError, ValueError):
             return default
 
-    def _read_layout_preferences(self, languages):
+    def _read_layout_preferences(
+        self, languages: Mapping[str, Any]
+    ) -> dict[str, Any]:
         preferences = {}
         for language, entry in languages.items():
             if (
@@ -302,7 +316,9 @@ class SettingsIOController(ControllerBase):
                 preferences[language] = layout_preferences
         return preferences
 
-    def _read_layout_states(self, languages):
+    def _read_layout_states(
+        self, languages: Mapping[str, Any]
+    ) -> dict[str, Any]:
         states = {}
         for language, entry in languages.items():
             if (
@@ -358,7 +374,7 @@ class SettingsIOController(ControllerBase):
                 states[language] = language_states
         return states
 
-    def read_window_local_settings(self):
+    def read_window_local_settings(self) -> None:
         """Read per-window state from the already loaded configuration."""
         settings = self.host.config.get("settings", {})
         if not isinstance(settings, dict):
@@ -400,21 +416,23 @@ class SettingsIOController(ControllerBase):
         self.host.config_pos_x = self.host.pos_x
         self.host.config_pos_y = self.host.pos_y
 
-    def read_modifier_action(self, settings, key, default):
+    def read_modifier_action(
+        self, settings: Mapping[str, Any], key: str, default: str
+    ) -> str:
         value = self._read_str(settings, key, default).strip().lower()
         return value if value in MODIFIER_ACTIONS else default
 
-    def clamp_lockscreen_height(self, height):
+    def clamp_lockscreen_height(self, height: Any) -> int:
         return max(
             self.host.LOCKSCREEN_HEIGHT_MIN,
             min(self.host.LOCKSCREEN_HEIGHT_MAX, int(round(float(height)))),
         )
 
-    def normalize_window_mode(self, value):
+    def normalize_window_mode(self, value: Any) -> str:
         value = str(value).strip().lower().replace("-", "_")
         return value if value in WINDOW_MODES else WINDOW_MODE_FLOATING
 
-    def normalize_dock_monitor(self, value):
+    def normalize_dock_monitor(self, value: Any) -> str:
         value = str(value).strip().lower().replace("-", "_")
         return (
             value
@@ -422,13 +440,13 @@ class SettingsIOController(ControllerBase):
             else DOCK_MONITOR_BUILT_IN
         )
 
-    def clamp_dock_height(self, height):
+    def clamp_dock_height(self, height: Any) -> int:
         return max(
             DOCK_HEIGHT_MIN,
             min(DOCK_HEIGHT_MAX, int(round(float(height)))),
         )
 
-    def clamp_dock_resize_handle_height(self, height):
+    def clamp_dock_resize_handle_height(self, height: Any) -> int:
         return max(
             DOCK_RESIZE_HANDLE_HEIGHT_MIN,
             min(
@@ -437,7 +455,7 @@ class SettingsIOController(ControllerBase):
             ),
         )
 
-    def _build_settings_data(self):
+    def _build_settings_data(self) -> dict[str, Any]:
         return {
             "appearance": dump_appearance(self.host.appearance),
             "text_prediction_enabled": self.host.suggestions_ui.text_prediction_enabled,
@@ -484,7 +502,7 @@ class SettingsIOController(ControllerBase):
             ),
         }
 
-    def _build_languages_data(self):
+    def _build_languages_data(self) -> dict[str, Any]:
         languages = {}
 
         for language, preferences in self.host.layout_preferences.items():
@@ -563,7 +581,7 @@ class SettingsIOController(ControllerBase):
 
         return languages
 
-    def save_settings(self):
+    def save_settings(self) -> None:
         if self.host.lockscreen_mode:
             # The overlay shares live settings with the normal window but
             # must not persist its own full-screen height/position as the

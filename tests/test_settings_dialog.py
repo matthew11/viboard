@@ -207,9 +207,9 @@ def test_generation_limits_dialog_reset_cancel_and_running_lock(keyboard):
     keyboard.suggestions_ui.suggestion_engine = SimpleNamespace(
         language="en",
         loaded=True,
+        dictionary_config=None,
+        pre_generation_running=True,
         pre_generate_status="running",
-        _pre_generate_active=True,
-        _pre_generate_requested=False,
         pre_generate_progress=None,
     )
     ui.settings_dictionary_advanced_limits_button.emit("clicked")
@@ -272,8 +272,9 @@ def test_dictionary_generate_button_starts_and_cancels_pre_generation(
         pre_generate_progress=None,
         affix_available=True,
         dictionary_config=config,
-        _pre_generate_active=False,
-        _pre_generate_requested=False,
+        generation_mode="pre_generate",
+        load_error=None,
+        pre_generation_running=False,
         start_pre_generation=lambda: events.append("start") or True,
         cancel_pre_generation=lambda: events.append("cancel") or True,
     )
@@ -290,7 +291,7 @@ def test_dictionary_generate_button_starts_and_cancels_pre_generation(
     assert events == ["start"]
     assert button.get_label() == "Generate"
 
-    engine._pre_generate_active = True
+    engine.pre_generation_running = True
     engine.pre_generate_status = "running"
     engine.pre_generate_progress = {
         "phase": "generate",
@@ -318,7 +319,7 @@ def test_dictionary_generate_button_starts_and_cancels_pre_generation(
     ui.on_settings_dictionary_generate_clicked(button)
     assert events == ["start", "cancel"]
 
-    engine._pre_generate_active = False
+    engine.pre_generation_running = False
     engine.pre_generate_status = "cancelled"
     ui.update_dictionary_controls()
     assert button.get_label() == "Generate"

@@ -6,6 +6,8 @@ their implementation modules.  The active algorithm is imported lazily by
 the algorithm is unloaded.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 
@@ -46,22 +48,22 @@ GESTURE_ALGORITHMS = (
 _SPECS_BY_ID = {spec.id: spec for spec in GESTURE_ALGORITHMS}
 
 
-def algorithm_specs():
+def algorithm_specs() -> tuple[GestureAlgorithmSpec, ...]:
     return GESTURE_ALGORITHMS
 
 
-def get_algorithm_spec(algorithm_id):
+def get_algorithm_spec(algorithm_id: str) -> GestureAlgorithmSpec:
     spec = _SPECS_BY_ID.get(algorithm_id)
     if spec is None:
         raise KeyError(algorithm_id)
     return spec
 
 
-def has_algorithm(algorithm_id):
+def has_algorithm(algorithm_id: str) -> bool:
     return algorithm_id in _SPECS_BY_ID
 
 
-def normalize_algorithm_id(value):
+def normalize_algorithm_id(value: object) -> str:
     if isinstance(value, str):
         value = value.strip().lower().replace("_", "-")
     if value in _SPECS_BY_ID:

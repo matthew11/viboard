@@ -30,12 +30,15 @@ class FakeEvent:
         self.y_root = y if y_root is None else y_root
 
 
-class RecordingBackend:
+from viboard.input_backends import InputBackend
+
+
+class RecordingBackend(InputBackend):
     """Input backend that records emitted keys."""
 
-    def __init__(self):
+    def __init__(self) -> None:
+        super().__init__()
         self.events = []
-        self.key_map = {}
 
     def set_key_map(self, key_map):
         self.key_map = key_map

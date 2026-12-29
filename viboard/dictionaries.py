@@ -18,8 +18,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+from abc import ABC, abstractmethod
 from collections import OrderedDict
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from .constants import (
@@ -100,7 +101,7 @@ SUGGESTION_LIMIT_RANGES = {
 }
 
 
-def default_dictionary_forms():
+def default_dictionary_forms() -> dict[str, bool]:
     return {
         "prefixes": True,
         "suffixes": True,
@@ -109,7 +110,7 @@ def default_dictionary_forms():
     }
 
 
-def default_generation_limits():
+def default_generation_limits() -> dict[str, int]:
     return {
         "max_depth": DEFAULT_MAX_DEPTH,
         "max_forms_per_stem": DEFAULT_MAX_FORMS_PER_STEM,
@@ -117,7 +118,7 @@ def default_generation_limits():
     }
 
 
-def default_gesture_limits():
+def default_gesture_limits() -> dict[str, int]:
     return {
         "max_words": GESTURE_MORPHOLOGY_MAX_WORDS,
         "max_stems": GESTURE_MORPHOLOGY_MAX_STEMS,
@@ -126,7 +127,7 @@ def default_gesture_limits():
     }
 
 
-def default_suggestion_limits():
+def default_suggestion_limits() -> dict[str, int]:
     return {
         "max_stems": GESTURE_SUGGESTION_MAX_STEMS,
         "max_prefix_stems": GESTURE_SUGGESTION_MAX_PREFIX_STEMS,
@@ -137,7 +138,7 @@ def default_suggestion_limits():
     }
 
 
-def default_dictionary_config():
+def default_dictionary_config() -> dict[str, Any]:
     return {
         "source": DICTIONARY_SOURCE_AUTO,
         "dic_path": "",
@@ -151,7 +152,7 @@ def default_dictionary_config():
     }
 
 
-def clamp_pre_generate_limit(value):
+def clamp_pre_generate_limit(value: Any) -> int:
     if isinstance(value, bool):
         return PRE_GENERATE_DEFAULT_LIMIT
     try:
@@ -161,7 +162,9 @@ def clamp_pre_generate_limit(value):
     return max(PRE_GENERATE_MIN_LIMIT, numeric)
 
 
-def _clamp_limit_int(value, default, minimum, maximum):
+def _clamp_limit_int(
+    value: Any, default: int, minimum: int, maximum: int
+) -> int:
     if isinstance(value, bool):
         return default
     try:
@@ -171,7 +174,11 @@ def _clamp_limit_int(value, default, minimum, maximum):
     return max(minimum, min(maximum, numeric))
 
 
-def _normalize_limit_group(raw, defaults, ranges):
+def _normalize_limit_group(
+    raw: Any,
+    defaults: Mapping[str, int],
+    ranges: Mapping[str, tuple[int, int]],
+) -> dict[str, int]:
     result = dict(defaults)
     if not isinstance(raw, dict):
         return result
@@ -188,7 +195,7 @@ def _normalize_limit_group(raw, defaults, ranges):
     return result
 
 
-def normalize_dictionary_config(raw):
+def normalize_dictionary_config(raw: Any) -> dict[str, Any]:
     config = default_dictionary_config()
     if not isinstance(raw, dict):
         return config
@@ -233,7 +240,7 @@ def normalize_dictionary_config(raw):
     return config
 
 
-def pre_generate_python_executable():
+def pre_generate_python_executable() -> str:
     candidate = sys.executable or ""
     basename = os.path.basename(candidate).lower()
     if candidate and "python" in basename:
@@ -245,7 +252,7 @@ def pre_generate_python_executable():
     return candidate or "python3"
 
 
-def _diagnostic_summary(diagnostics):
+def _diagnostic_summary(diagnostics: Sequence[str]) -> str:
     if not diagnostics:
         return ""
     text = " | ".join(diagnostics)
@@ -254,7 +261,7 @@ def _diagnostic_summary(diagnostics):
     return text
 
 
-def dictionary_config_signature(config):
+def dictionary_config_signature(config: Any) -> tuple[Any, ...]:
     normalized = normalize_dictionary_config(config)
     forms = normalized["forms"]
     generation = normalized["generation_limits"]
@@ -286,17 +293,124 @@ def dictionary_config_signature(config):
     )
 
 
-class HunspellDictionary(GestureMorphology):
+class DictionaryEngine(GestureMorphology, ABC):
+    """Contract exposed by a dictionary engine to UI and gesture controllers."""
+
+    language: str | None
+    loaded: bool
+    load_error: str | None
+    dictionary_path: str | None
+    words: list[str]
+    dictionary_config: dict[str, Any] | None
+    generation_mode: str
+    affix_available: bool
+    pre_generate_status: str | None
+    pre_generate_error: str | None
+    pre_generate_progress: dict[str, Any] | None
+    pre_generate_from_cache: bool
+
+    @property
+    @abstractmethod
+    def pre_generation_running(self) -> bool:
+        """Whether a pre-generation request or worker is currently active."""
+
+    @abstractmethod
+    def start_loading(self) -> None:
+        """Begin loading the dictionary in the background."""
+
+    @abstractmethod
+    def ensure_loaded(self) -> None:
+        """Block until loading completes."""
+
+    @abstractmethod
+    def retry(self) -> bool:
+        """Restart a failed load."""
+
+    @abstractmethod
+    def dispose(self) -> None:
+        """Release loaded words and affinity data."""
+
+    @abstractmethod
+    def add_loaded_listener(
+        self, callback: Callable[[DictionaryEngine], None]
+    ) -> bool:
+        """Register a load-finished callback."""
+
+    @abstractmethod
+    def add_pre_generated_listener(
+        self, callback: Callable[[DictionaryEngine], None]
+    ) -> None:
+        """Register a pre-generation state callback."""
+
+    @abstractmethod
+    def get_suggestions(
+        self, prefix: str, limit: int = SUGGESTION_LIMIT
+    ) -> list[str]:
+        """Return word suggestions for a typed prefix."""
+
+    @abstractmethod
+    def start_pre_generation(self) -> bool:
+        """Start manual cache pre-generation."""
+
+    @abstractmethod
+    def cancel_pre_generation(self) -> bool:
+        """Cancel an active or pending pre-generation."""
+
+
+class DictionaryStore(ABC):
+    """Contract for the application-wide dictionary engine store."""
+
+    @abstractmethod
+    def get(
+        self,
+        language: str | None,
+        system_codes: Sequence[str] = (),
+        dictionary_config: Any = None,
+    ) -> DictionaryEngine:
+        """Return or create the engine for a language and config."""
+
+    @abstractmethod
+    def peek(
+        self, language: str | None, dictionary_config: Any = None
+    ) -> DictionaryEngine | None:
+        """Return an existing engine without creating a new one."""
+
+    @abstractmethod
+    def invalidate(self, language: str | None = None) -> None:
+        """Dispose and forget cached engines."""
+
+    @abstractmethod
+    def dispose(self) -> None:
+        """Dispose all engines and stop accepting new requests."""
+
+    @abstractmethod
+    def dismiss_warning(
+        self, language: str | None, error_kind: str
+    ) -> None:
+        """Remember a dismissed dictionary warning."""
+
+    @abstractmethod
+    def warning_dismissed(
+        self, language: str | None, error_kind: str
+    ) -> bool:
+        """Return whether a warning was dismissed."""
+
+    @abstractmethod
+    def clear_dismissed_warning(self, language: str | None) -> None:
+        """Clear dismissed warnings for one language."""
+
+
+class HunspellDictionary(DictionaryEngine):
     """One Hunspell ``.dic`` word list for a single keyboard language."""
 
     def __init__(
         self,
-        language=None,
-        system_codes=(),
-        search_dirs=None,
-        dictionary_config=None,
-        cache_dir=None,
-    ):
+        language: str | None = None,
+        system_codes: Sequence[str] = (),
+        search_dirs: Sequence[str] | None = None,
+        dictionary_config: Mapping[str, Any] | None = None,
+        cache_dir: str | None = None,
+    ) -> None:
         self.language = language
         self.system_codes = tuple(system_codes or ())
         self.dictionary_config = normalize_dictionary_config(
@@ -354,7 +468,7 @@ class HunspellDictionary(GestureMorphology):
         self._suggestion_prefix_rules = ()
 
     @property
-    def disposed(self):
+    def disposed(self) -> bool:
         return self._stop.is_set()
 
     @property
@@ -374,7 +488,9 @@ class HunspellDictionary(GestureMorphology):
                 or self.pre_generate_status == "running"
             )
 
-    def add_loaded_listener(self, callback):
+    def add_loaded_listener(
+        self, callback: Callable[[DictionaryEngine], None]
+    ) -> bool:
         """Register ``callback`` for the end of the current load.
 
         Returns ``True`` when the dictionary is already loaded; in that case
@@ -386,7 +502,7 @@ class HunspellDictionary(GestureMorphology):
             self._loaded_listeners.append(callback)
             return False
 
-    def _notify_loaded(self):
+    def _notify_loaded(self) -> None:
         with self._state_lock:
             listeners = self._loaded_listeners
             self._loaded_listeners = []
@@ -396,13 +512,15 @@ class HunspellDictionary(GestureMorphology):
             except Exception as exc:  # pragma: no cover - defensive
                 print(f"Warning: dictionary load listener failed ({exc}).")
 
-    def add_pre_generated_listener(self, callback):
+    def add_pre_generated_listener(
+        self, callback: Callable[[DictionaryEngine], None]
+    ) -> None:
         with self._state_lock:
             if self._stop.is_set():
                 return
             self._pre_generated_listeners.append(callback)
 
-    def _notify_pre_generated(self):
+    def _notify_pre_generated(self) -> None:
         with self._state_lock:
             listeners = list(self._pre_generated_listeners)
         for callback in listeners:
@@ -512,7 +630,7 @@ class HunspellDictionary(GestureMorphology):
             self._pre_generate_process = None
         self._terminate_process(process)
 
-    def _load_in_background(self):
+    def _load_in_background(self) -> None:
         try:
             self._load_dictionary()
         finally:
@@ -526,7 +644,7 @@ class HunspellDictionary(GestureMorphology):
                 self._pre_generate_requested = False
                 self.start_pre_generation()
 
-    def _load_dictionary(self):
+    def _load_dictionary(self) -> None:
         self.load_error = None
         self.affix_available = False
         if self._stop.is_set():
@@ -662,7 +780,9 @@ class HunspellDictionary(GestureMorphology):
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
 
-    def _load_pre_generated_cache(self, words):
+    def _load_pre_generated_cache(
+        self, words: Iterable[str]
+    ) -> set[str]:
         self.pre_generate_from_cache = False
         self.pre_generate_error = None
         self.pre_generate_progress = None
@@ -695,7 +815,7 @@ class HunspellDictionary(GestureMorphology):
         self.pre_generate_status = "missing"
         return words
 
-    def _run_pre_generation_job(self):
+    def _run_pre_generation_job(self) -> None:
         try:
             with self._state_lock:
                 affix = self._affix
@@ -766,7 +886,9 @@ class HunspellDictionary(GestureMorphology):
             if not self._stop.is_set():
                 self._notify_pre_generated()
 
-    def _run_pre_generate_worker(self, affix_path, signature):
+    def _run_pre_generate_worker(
+        self, affix_path: str, signature: Mapping[str, Any]
+    ) -> tuple[str, str, set[str] | None]:
         cache_dir = cache_dir_for(self._cache_dir)
         try:
             os.makedirs(cache_dir, exist_ok=True)
@@ -876,7 +998,7 @@ class HunspellDictionary(GestureMorphology):
             except OSError:
                 pass
 
-    def _spawn_pre_generate_worker(self):
+    def _spawn_pre_generate_worker(self) -> subprocess.Popen[str]:
         package_root = os.path.dirname(
             os.path.dirname(os.path.abspath(__file__))
         )
@@ -901,7 +1023,9 @@ class HunspellDictionary(GestureMorphology):
             env=environment,
         )
 
-    def _read_pre_generate_stream(self, stream_path):
+    def _read_pre_generate_stream(
+        self, stream_path: str
+    ) -> tuple[set[str] | None, str]:
         expanded = set()
         try:
             with open(stream_path, "r", encoding="utf-8") as handle:
@@ -924,7 +1048,9 @@ class HunspellDictionary(GestureMorphology):
         return expanded, "complete"
 
     @staticmethod
-    def _terminate_process(process):
+    def _terminate_process(
+        process: subprocess.Popen[str] | None,
+    ) -> None:
         if process is None or process.poll() is not None:
             return
         try:
@@ -936,7 +1062,7 @@ class HunspellDictionary(GestureMorphology):
             except OSError:
                 pass
 
-    def _finish_pre_generated_morphology(self):
+    def _finish_pre_generated_morphology(self) -> None:
         self._gesture_entries = ()
         self._gesture_entries_by_first = {}
         self._prefix_gesture_entries = ()
@@ -947,8 +1073,12 @@ class HunspellDictionary(GestureMorphology):
         self._suggestion_prefix_rules = ()
         self._affix = None
 
-    def _pre_generate_signature(self, affix_path):
-        def stat_fields(path):
+    def _pre_generate_signature(
+        self, affix_path: str | None
+    ) -> dict[str, Any]:
+        def stat_fields(
+            path: str | None,
+        ) -> tuple[int | None, int | None]:
             if not path:
                 return None, None
             try:
@@ -971,7 +1101,7 @@ class HunspellDictionary(GestureMorphology):
             "generation_limits": dict(self.generation_limits),
         }
 
-    def _parse_dictionary_file(self):
+    def _parse_dictionary_file(self) -> set[str]:
         words = set()
         with open(
             self.dictionary_path,
@@ -993,7 +1123,7 @@ class HunspellDictionary(GestureMorphology):
                     words.add(word)
         return words
 
-    def _find_affix_path(self):
+    def _find_affix_path(self) -> str | None:
         if not self.dictionary_path:
             return None
         if self.dictionary_config["source"] == DICTIONARY_SOURCE_CUSTOM:
@@ -1009,7 +1139,7 @@ class HunspellDictionary(GestureMorphology):
                 return candidate
         return None
 
-    def _load_gesture_morphology(self):
+    def _load_gesture_morphology(self) -> None:
         self.affix_available = False
         self._affix = None
         self._gesture_entries = ()
@@ -1074,7 +1204,11 @@ class HunspellDictionary(GestureMorphology):
         self._prefix_gesture_entries = tuple(prefix_entries)
         self._build_suggestion_indexes(entries, affix)
 
-    def _build_suggestion_indexes(self, entries, affix):
+    def _build_suggestion_indexes(
+        self,
+        entries: Mapping[str, tuple[str, tuple[int, ...]]],
+        affix: HunspellAffix,
+    ) -> None:
         stem_items = sorted(
             (word, flags)
             for word, (_route, flags) in entries.items()
@@ -1108,7 +1242,7 @@ class HunspellDictionary(GestureMorphology):
         )
 
     @staticmethod
-    def _collapsed_route(word):
+    def _collapsed_route(word: str) -> str:
         route = []
         previous = None
         for char in word:
@@ -1119,7 +1253,7 @@ class HunspellDictionary(GestureMorphology):
         return "".join(route)
 
     @staticmethod
-    def _route_match_end(route, observed):
+    def _route_match_end(route: str, observed: str) -> int | None:
         position = 0
         for char in route:
             index = observed.find(char, position)
@@ -1129,7 +1263,9 @@ class HunspellDictionary(GestureMorphology):
         return position
 
     @classmethod
-    def _route_is_subsequence(cls, route, observed):
+    def _route_is_subsequence(
+        cls, route: str, observed: str
+    ) -> bool:
         return cls._route_match_end(route, observed) is not None
 
     def gesture_candidates(
@@ -1162,7 +1298,7 @@ class HunspellDictionary(GestureMorphology):
         observed_length = len(observed)
         allowed_local = allowed
 
-        def route_filter(word):
+        def route_filter(word: str) -> bool:
             previous = None
             position = 0
             for char in word:
@@ -1177,7 +1313,7 @@ class HunspellDictionary(GestureMorphology):
                 previous = char
             return True
 
-        def normalize_generated(word):
+        def normalize_generated(word: str) -> str | None:
             if len(word) < 2:
                 return None
             return word
@@ -1295,12 +1431,12 @@ class HunspellDictionary(GestureMorphology):
 
     def _prefix_route_matches(
         self,
-        word,
-        prefix_rules,
-        route_filter,
-        starts,
-        normalize_generated,
-    ):
+        word: str,
+        prefix_rules: Sequence[Any],
+        route_filter: Callable[[str], bool],
+        starts: Collection[str],
+        normalize_generated: Callable[[str], str | None],
+    ) -> bool:
         for rule in prefix_rules:
             if rule.strip and not word.startswith(rule.strip):
                 continue
@@ -1353,7 +1489,7 @@ class HunspellDictionary(GestureMorphology):
         matches.sort(key=lambda word: (len(word), word))
         return matches[:limit]
 
-    def _derived_suggestions(self, prefix, limit):
+    def _derived_suggestions(self, prefix: str, limit: int) -> list[str]:
         affix = self._affix
         if affix is None or not prefix:
             return []
@@ -1368,7 +1504,7 @@ class HunspellDictionary(GestureMorphology):
         min_prefix_length = suggestion_limits["min_prefix_length"]
         derived = set()
 
-        def add_forms(forms):
+        def add_forms(forms: Iterable[str]) -> None:
             for form in forms:
                 if form and form != prefix and form.startswith(prefix):
                     derived.add(form)
@@ -1522,7 +1658,9 @@ class HunspellDictionary(GestureMorphology):
             key=lambda word: (len(word), word),
         )
 
-    def find_dictionary_path(self, search_dirs=None):
+    def find_dictionary_path(
+        self, search_dirs: Sequence[str] | None = None
+    ) -> str | None:
         search_dirs = (
             self._search_dirs if search_dirs is None else tuple(search_dirs)
         )
@@ -1571,7 +1709,7 @@ class HunspellDictionary(GestureMorphology):
             return None
         return fallback
 
-    def get_dictionary_candidates(self):
+    def get_dictionary_candidates(self) -> list[str]:
         if self.language:
             candidates = []
             for code in (self.language, *self.system_codes):
@@ -1599,7 +1737,7 @@ class HunspellDictionary(GestureMorphology):
         return self._locale_candidates()
 
     @staticmethod
-    def _locale_candidates():
+    def _locale_candidates() -> list[str]:
         candidates = []
         for value in (
             os.environ.get("LC_ALL", ""),
@@ -1632,7 +1770,7 @@ class HunspellDictionary(GestureMorphology):
                 seen.add(candidate)
         return ordered
 
-    def parse_dictionary_line(self, line):
+    def parse_dictionary_line(self, line: str) -> str | None:
         token = line.strip()
         if not token:
             return None
@@ -1661,35 +1799,46 @@ class HunspellDictionary(GestureMorphology):
         return normalize_dictionary_word(word)
 
 
-class DictionaryService:
+class DictionaryService(DictionaryStore):
     """Application-wide LRU cache of language dictionaries."""
 
-    def __init__(self, max_entries=SUGGESTION_DICTIONARY_CACHE_SIZE):
+    def __init__(
+        self, max_entries: int = SUGGESTION_DICTIONARY_CACHE_SIZE
+    ) -> None:
         self.max_entries = max(1, int(max_entries))
         self._entries = OrderedDict()
         self._dismissed_warnings = set()
         self._disposed = False
 
     @property
-    def disposed(self):
+    def disposed(self) -> bool:
         return self._disposed
 
     @staticmethod
-    def _cache_key(language, dictionary_config):
+    def _cache_key(
+        language: str | None, dictionary_config: Any
+    ) -> tuple[str, tuple[Any, ...]]:
         normalized_config = normalize_dictionary_config(dictionary_config)
         return (
             (language or "").strip().lower(),
             dictionary_config_signature(normalized_config),
         )
 
-    def peek(self, language, dictionary_config=None):
+    def peek(
+        self, language: str | None, dictionary_config: Any = None
+    ) -> HunspellDictionary | None:
         if self._disposed:
             return None
         return self._entries.get(
             self._cache_key(language, dictionary_config)
         )
 
-    def get(self, language, system_codes=(), dictionary_config=None):
+    def get(
+        self,
+        language: str | None,
+        system_codes: Sequence[str] = (),
+        dictionary_config: Any = None,
+    ) -> HunspellDictionary:
         """Return the dictionary for ``language`` and its configuration."""
         normalized_config = normalize_dictionary_config(dictionary_config)
         key = self._cache_key(language, normalized_config)
@@ -1713,7 +1862,7 @@ class DictionaryService:
             old_engine.dispose()
         return engine
 
-    def invalidate(self, language=None):
+    def invalidate(self, language: str | None = None) -> None:
         if language is None:
             for engine in self._entries.values():
                 engine.dispose()
@@ -1728,25 +1877,29 @@ class DictionaryService:
         for key in removed:
             self._entries.pop(key).dispose()
 
-    def dispose(self):
+    def dispose(self) -> None:
         self._disposed = True
         self._dismissed_warnings.clear()
         for engine in self._entries.values():
             engine.dispose()
         self._entries.clear()
 
-    def dismiss_warning(self, language, error_kind):
+    def dismiss_warning(
+        self, language: str | None, error_kind: str
+    ) -> None:
         self._dismissed_warnings.add(
             ((language or "").strip().lower(), error_kind)
         )
 
-    def warning_dismissed(self, language, error_kind):
+    def warning_dismissed(
+        self, language: str | None, error_kind: str
+    ) -> bool:
         return (
             (language or "").strip().lower(),
             error_kind,
         ) in self._dismissed_warnings
 
-    def clear_dismissed_warning(self, language):
+    def clear_dismissed_warning(self, language: str | None) -> None:
         key = (language or "").strip().lower()
         self._dismissed_warnings = {
             item for item in self._dismissed_warnings if item[0] != key

@@ -6,11 +6,24 @@ sharp turns in the traced path receive extra weight, and a translation/scale
 invariant shape score complements the position-based score.
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
 import bisect
 import math
 
-from ..gesture_model import GestureRequest
+from ..gesture_model import (
+    GestureLayout,
+    GestureLexicon,
+    GestureRequest,
+    TraceSample,
+)
 from .base import GestureAlgorithm
+
+Point = tuple[float, float]
+Route = tuple[str, ...]
+KeyCenters = Mapping[str, Point]
+KeyRects = Mapping[str, tuple[float, float, float, float]]
 
 GESTURE_NEAREST_KEY_COUNT = 3
 GESTURE_SAMPLE_POINTS = 32
@@ -28,7 +41,7 @@ GESTURE_CORNER_SAMPLE_WEIGHT = 2.5
 
 
 class ContourMatchAlgorithm(GestureAlgorithm):
-    def __init__(self):
+    def __init__(self) -> None:
         self._layout_source = None
         self._gesture_key_centers = {}
         self._gesture_key_rects = {}
@@ -191,7 +204,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             word for _score, _length, word in scored_candidates[: request.limit]
         ]
 
-    def prepare_layout(self, layout):
+    def prepare_layout(
+        self, layout: GestureLayout
+    ) -> tuple[dict[str, Point], dict[str, tuple[float, float, float, float]], float]:
         if layout is self._layout_source:
             return (
                 self._gesture_key_centers,
@@ -223,7 +238,7 @@ class ContourMatchAlgorithm(GestureAlgorithm):
         )
         return centers, rects, self._gesture_key_pitch
 
-    def ensure_index(self, lexicon):
+    def ensure_index(self, lexicon: GestureLexicon) -> None:
         words = lexicon.words
         if words is self._indexed_words:
             return
@@ -241,12 +256,12 @@ class ContourMatchAlgorithm(GestureAlgorithm):
 
     def trace_to_route(
         self,
-        trace,
-        centers,
-        rects,
-        key_pitch,
-        start_char=None,
-    ):
+        trace: Sequence[TraceSample],
+        centers: KeyCenters,
+        rects: KeyRects,
+        key_pitch: float,
+        start_char: str | None = None,
+    ) -> Route:
         route = []
         for index, sample in enumerate(trace):
             point = (sample.x, sample.y)
@@ -261,7 +276,13 @@ class ContourMatchAlgorithm(GestureAlgorithm):
                 route.append(gesture_key)
         return tuple(route)
 
-    def find_gesture_key_at_point(self, point, centers, rects, key_pitch):
+    def find_gesture_key_at_point(
+        self,
+        point: Point,
+        centers: KeyCenters,
+        rects: KeyRects,
+        key_pitch: float,
+    ) -> str | None:
         if not centers:
             return None
 
@@ -295,7 +316,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
                 best_distance = distance
         return best_key
 
-    def collect_gesture_candidates(self, start_keys, end_keys):
+    def collect_gesture_candidates(
+        self, start_keys: Iterable[str], end_keys: Iterable[str]
+    ) -> list[str]:
         candidates = []
         seen = set()
         for start_key in start_keys:
@@ -308,7 +331,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
                         candidates.append(word)
         return candidates
 
-    def collect_relaxed_gesture_candidates(self, start_keys, end_keys):
+    def collect_relaxed_gesture_candidates(
+        self, start_keys: Iterable[str], end_keys: Iterable[str]
+    ) -> list[str]:
         candidates = []
         seen = set()
         for start_key in start_keys:
@@ -334,7 +359,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
                         candidates.append(word)
         return candidates
 
-    def word_to_gesture_route(self, word, key_centers):
+    def word_to_gesture_route(
+        self, word: str, key_centers: KeyCenters
+    ) -> Route | None:
         cached_route = self.word_route_cache.get(word)
         if cached_route is None:
             route = []
@@ -351,14 +378,21 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             return None
         return cached_route
 
-    def get_nearest_keys(self, point, key_centers, count):
+    def get_nearest_keys(
+        self, point: Point, key_centers: KeyCenters, count: int
+    ) -> list[str]:
         distances = []
         for key, center in key_centers.items():
             distances.append((self.distance(point, center), key))
         distances.sort(key=lambda item: (item[0], item[1]))
         return [key for _distance, key in distances[:count]]
 
-    def build_template_points(self, route, key_centers, sample_count):
+    def build_template_points(
+        self,
+        route: Sequence[str],
+        key_centers: KeyCenters,
+        sample_count: int,
+    ) -> list[Point]:
         centers = [key_centers[char] for char in route if char in key_centers]
         if not centers:
             return []
@@ -366,11 +400,15 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             return [centers[0]] * sample_count
         return self.resample_path(centers, sample_count)
 
-    def route_length(self, route, key_centers):
+    def route_length(
+        self, route: Sequence[str], key_centers: KeyCenters
+    ) -> float:
         centers = [key_centers[char] for char in route if char in key_centers]
         return self.path_length(centers)
 
-    def is_path_length_plausible(self, user_length, ideal_length):
+    def is_path_length_plausible(
+        self, user_length: float, ideal_length: float
+    ) -> bool:
         if ideal_length <= 0:
             return False
         ratio = user_length / ideal_length
@@ -380,7 +418,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             <= GESTURE_PATH_LENGTH_MAX_RATIO
         )
 
-    def compute_turning_weights(self, points):
+    def compute_turning_weights(
+        self, points: Sequence[Point]
+    ) -> list[float]:
         count = len(points)
         if count == 0:
             return []
@@ -417,8 +457,11 @@ class ContourMatchAlgorithm(GestureAlgorithm):
         return weights
 
     def weighted_average_point_distance(
-        self, points_a, points_b, weights
-    ):
+        self,
+        points_a: Sequence[Point],
+        points_b: Sequence[Point],
+        weights: Sequence[float],
+    ) -> float:
         if not points_a or not points_b:
             return float("inf")
         count = min(len(points_a), len(points_b), len(weights))
@@ -434,7 +477,7 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             return float("inf")
         return total / total_weight
 
-    def normalize_shape(self, points):
+    def normalize_shape(self, points: Sequence[Point]) -> list[Point]:
         if not points:
             return []
         center_x = sum(point[0] for point in points) / len(points)
@@ -455,7 +498,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             for point in centered
         ]
 
-    def subsequence_miss_ratio(self, candidate_route, observed_route):
+    def subsequence_miss_ratio(
+        self, candidate_route: Sequence[str], observed_route: Sequence[str]
+    ) -> float:
         if not candidate_route:
             return 0.0
         if not observed_route:
@@ -484,7 +529,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
         matched = state.bit_count()
         return (len(candidate_route) - matched) / len(candidate_route)
 
-    def compact_path_points(self, points, min_step):
+    def compact_path_points(
+        self, points: Sequence[Point], min_step: float
+    ) -> list[Point]:
         if not points or min_step <= 0:
             return list(points)
         compacted = [points[0]]
@@ -496,7 +543,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
                 compacted[-1] = point
         return compacted
 
-    def normalize_path_points(self, points, min_distance):
+    def normalize_path_points(
+        self, points: Sequence[Point], min_distance: float
+    ) -> list[Point]:
         if min_distance <= 0:
             return list(points)
 
@@ -509,7 +558,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             normalized.append(points[-1])
         return normalized
 
-    def resample_path(self, points, sample_count):
+    def resample_path(
+        self, points: Sequence[Point], sample_count: int
+    ) -> list[Point]:
         if not points:
             return []
         if len(points) == 1 or sample_count <= 1:
@@ -553,7 +604,9 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             )
         return resampled
 
-    def average_point_distance(self, points_a, points_b):
+    def average_point_distance(
+        self, points_a: Sequence[Point], points_b: Sequence[Point]
+    ) -> float:
         if not points_a or not points_b:
             return float("inf")
         total = 0.0
@@ -561,19 +614,23 @@ class ContourMatchAlgorithm(GestureAlgorithm):
             total += self.distance(point_a, point_b)
         return total / max(1, min(len(points_a), len(points_b)))
 
-    def path_length(self, points):
+    def path_length(self, points: Sequence[Point]) -> float:
         total = 0.0
         for index in range(1, len(points)):
             total += self.distance(points[index - 1], points[index])
         return total
 
-    def distance(self, first_point, second_point):
+    def distance(
+        self, first_point: Point, second_point: Point
+    ) -> float:
         return math.hypot(
             first_point[0] - second_point[0],
             first_point[1] - second_point[1],
         )
 
-    def distance_squared(self, first_point, second_point):
+    def distance_squared(
+        self, first_point: Point, second_point: Point
+    ) -> float:
         return (
             (first_point[0] - second_point[0]) ** 2
             + (first_point[1] - second_point[1]) ** 2

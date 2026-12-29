@@ -1,3 +1,9 @@
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from typing import Any
+
 from .constants import MODIFIER_KEYS
 
 try:
@@ -13,44 +19,59 @@ class InputBackendUnavailable(RuntimeError):
     remediation step (usually a command to run and a restart reminder).
     """
 
-    def __init__(self, reason, hint=None):
+    def __init__(
+        self, reason: str, hint: str | None = None
+    ) -> None:
         super().__init__(reason)
-        self.reason = reason
-        self.hint = hint
+        self.reason: str = reason
+        self.hint: str | None = hint
 
 
-class InputBackend:
-    name = "unknown"
-    available = True
-    status_message = None
-    hint = None
+class InputBackend(ABC):
+    name: str = "unknown"
+    available: bool = True
+    status_message: str | None = None
+    hint: str | None = None
+    key_map: dict[str, Any] = {}
 
-    def set_key_map(self, key_map):
-        pass
+    def __init__(self) -> None:
+        self.key_map = {}
 
-    def emit_key(self, key_label, modifiers):
-        raise NotImplementedError
+    def set_key_map(self, key_map: Mapping[str, Any]) -> None:
+        """Apply a resolved key-symbol map; unsupported backends may ignore it."""
+
+    @abstractmethod
+    def emit_key(
+        self, key_label: str, modifiers: Mapping[str, bool]
+    ) -> None:
+        """Emit one key press/release pair with active modifiers."""
 
 
 class NullInputBackend(InputBackend):
     name = "disabled"
     available = False
 
-    def __init__(self, reason=None, hint=None):
-        self.reason = reason
+    def __init__(
+        self, reason: str | None = None, hint: str | None = None
+    ) -> None:
+        super().__init__()
+        self.reason: str | None = reason
         self.status_message = reason
         self.hint = hint
         if reason:
             print(f"Warning: {reason}")
 
-    def emit_key(self, key_label, modifiers):
+    def emit_key(
+        self, key_label: str, modifiers: Mapping[str, bool]
+    ) -> None:
         return
 
 
 class UInputBackend(InputBackend):
     name = "uinput"
 
-    def __init__(self):
+    def __init__(self) -> None:
+        super().__init__()
         if uinput is None:
             raise InputBackendUnavailable(
                 "python-uinput is not installed",
@@ -58,9 +79,8 @@ class UInputBackend(InputBackend):
                 "Then restart viboard.",
             )
 
-        self.key_map = {}
-        self._warned_symbols = set()
-        self.modifier_order = list(MODIFIER_KEYS)
+        self._warned_symbols: set[str] = set()
+        self.modifier_order: list[str] = list(MODIFIER_KEYS)
 
         event_type = uinput.KEY_MAX[0]
         max_code = uinput.KEY_MAX[1]
@@ -77,7 +97,7 @@ class UInputBackend(InputBackend):
             ) from exc
 
     @staticmethod
-    def _uinput_key(symbol):
+    def _uinput_key(symbol: str) -> tuple[Any, ...] | None:
         key = getattr(uinput, symbol, None)
         if isinstance(key, tuple) and len(key) == 2 and all(
             isinstance(item, int) for item in key
@@ -85,7 +105,7 @@ class UInputBackend(InputBackend):
             return key
         return None
 
-    def _resolve_symbol(self, symbol):
+    def _resolve_symbol(self, symbol: Any) -> tuple[Any, ...] | None:
         if isinstance(symbol, (list, tuple)):
             candidates = symbol
         else:
@@ -102,7 +122,7 @@ class UInputBackend(InputBackend):
             print(f"Warning: Unknown input event symbol: {label}")
         return None
 
-    def set_key_map(self, key_map):
+    def set_key_map(self, key_map: Mapping[str, Any]) -> None:
         resolved = {}
         for key_label, symbol in key_map.items():
             key_event = self._resolve_symbol(symbol)
@@ -110,7 +130,9 @@ class UInputBackend(InputBackend):
                 resolved[key_label] = key_event
         self.key_map = resolved
 
-    def emit_key(self, key_label, modifiers):
+    def emit_key(
+        self, key_label: str, modifiers: Mapping[str, bool]
+    ) -> None:
         key_event = self.key_map.get(key_label)
         if key_event is None:
             return

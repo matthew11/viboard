@@ -17,6 +17,11 @@ class KeyboardHost(Protocol):
     keyboard_settings: Any
     config: Any
     desktop: Any
+    language: str
+    dictionary_settings: dict[str, Any]
+    theme_id: str
+    lockscreen_mode: bool
+    exiting: bool
 
     tray: Any
     theme: Any
@@ -34,6 +39,9 @@ class KeyboardHost(Protocol):
     warning_banner: Any
     dictionary_warning: Any
     generated_layout_warning: Any
+    theme_warning_banner: Any
+    backdrop_ui: Any
+    dock_resize_handle: Any
 
     # GTK window / lifecycle methods used by controllers.
     def get_application(self) -> Any: ...

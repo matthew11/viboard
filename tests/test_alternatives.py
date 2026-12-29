@@ -28,6 +28,9 @@ class FakeGestureController:
     def get_reference_key_pitch(self):
         return self.gesture_key_pitch
 
+    def set_lexicon(self, engine):
+        self.lexicon = engine
+
     def begin_gesture_with_samples(self, widget, key_event, samples):
         first = samples[0] if samples else None
         start_point = (first.x, first.y) if first is not None else (0, 0)

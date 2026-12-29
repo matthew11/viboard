@@ -1,5 +1,8 @@
 """Docked-panel mode and always-on-top behavior."""
 
+from __future__ import annotations
+
+from typing import Any
 from .gtk import GLib
 from .panel import (
     DOCK_EDGES,
@@ -69,7 +72,7 @@ class PanelModeController(ControllerBase):
         self.host.resize(self.host.width, self.host.height)
         self.host.move(self.host.pos_x, self.host.pos_y)
 
-    def setup_panel_mode(self):
+    def setup_panel_mode(self) -> None:
         """Attach the normal window to a screen edge when docked mode is set."""
         if self.host.lockscreen_mode:
             return
@@ -85,8 +88,8 @@ class PanelModeController(ControllerBase):
 
         self.dock_edge = DOCK_EDGES.get(self.host.window_mode, "bottom")
         backend = self.panel_backend
-        if backend is None or not getattr(backend, "available", False):
-            reason = getattr(backend, "reason", None) if backend else None
+        if backend is None or not backend.available:
+            reason = backend.reason if backend else None
             self.show_dock_warning(reason)
             self.is_docked = False
             return
@@ -97,7 +100,7 @@ class PanelModeController(ControllerBase):
         if not backend.attach(
             self.host, self.dock_edge, self.host.dock_height, monitor
         ):
-            self.show_dock_warning(getattr(backend, "reason", None))
+            self.show_dock_warning(backend.reason)
             self.is_docked = False
             return
 
@@ -105,7 +108,7 @@ class PanelModeController(ControllerBase):
         self.current_monitor = monitor
         self.host.set_size_request(-1, self.host.dock_height)
         self.manages_window_geometry = bool(
-            getattr(backend, "manages_window_geometry", False)
+            backend.manages_window_geometry
         )
         self.host.set_resizable(self.manages_window_geometry)
         self._initial_dock_geometry_pending = self.manages_window_geometry
@@ -124,7 +127,7 @@ class PanelModeController(ControllerBase):
 
     def install_resize_handle(self):
         """Place the resize handle on the inner edge of the docked panel."""
-        handle = getattr(self.host, "dock_resize_handle", None)
+        handle = self.host.dock_resize_handle
         content = self.host.get_child()
         if handle is None or content is None:
             return
@@ -198,64 +201,54 @@ class PanelModeController(ControllerBase):
         delta = int(round(float(target_height) - base_height))
         return delta - RESIZE_GUIDE_HEIGHT // 2
 
-    def ensure_resize_guide(self):
+    def ensure_resize_guide(self) -> Any:
         if self._resize_guide is not None:
             return self._resize_guide
         if self.panel_backend is None:
             return None
-        creator = getattr(self.panel_backend, "create_resize_guide", None)
-        if creator is None:
-            return None
         try:
-            self._resize_guide = creator(
+            self._resize_guide = self.panel_backend.create_resize_guide(
                 self.current_monitor, self.dock_edge
             )
         except Exception:
             self._resize_guide = None
         return self._resize_guide
 
-    def update_resize_guide(self, target_height):
+    def update_resize_guide(self, target_height: int) -> bool:
         guide = self.ensure_resize_guide()
         if guide is None or self.panel_backend is None:
             return False
         margin = self.get_resize_guide_margin(target_height)
         if margin is None:
             return False
-        show = getattr(
-            self.panel_backend, "show_resize_guide", None
-        )
-        if show is None:
-            return False
         try:
-            return bool(show(guide, margin, self.current_monitor))
+            return bool(
+                self.panel_backend.show_resize_guide(
+                    guide, margin, self.current_monitor
+                )
+            )
         except Exception:
             return False
 
-    def hide_resize_guide(self):
+    def hide_resize_guide(self) -> bool:
         guide = self._resize_guide
         if guide is None or self.panel_backend is None:
             return False
-        hide = getattr(self.panel_backend, "hide_resize_guide", None)
-        if hide is None:
-            return False
         try:
-            return bool(hide(guide))
+            return bool(self.panel_backend.hide_resize_guide(guide))
         except Exception:
             return False
 
-    def destroy_resize_guide(self):
+    def destroy_resize_guide(self) -> bool:
         self._cancel_pending_dock_commit()
         guide = self._resize_guide
         self._resize_guide = None
         if guide is None or self.panel_backend is None:
             return False
-        destroy = getattr(
-            self.panel_backend, "destroy_resize_guide", None
-        )
-        if destroy is None:
-            return False
         try:
-            return bool(destroy(guide))
+            return bool(
+                self.panel_backend.destroy_resize_guide(guide)
+            )
         except Exception:
             return False
 
@@ -490,7 +483,7 @@ class PanelModeController(ControllerBase):
             height = self.clamp_dock_height(height)
             self.host.dock_height = height
         target_height = self.host.dock_height
-        grid_ui = getattr(self.host, "grid_ui", None)
+        grid_ui = self.host.grid_ui
         prepare = getattr(grid_ui, "prepare_for_window_height", None)
         if prepare is not None:
             prepare(target_height)
@@ -521,8 +514,8 @@ class PanelModeController(ControllerBase):
             self.host.settings_io.save_settings()
         return True
 
-    def _refresh_backdrop_after_layout(self):
-        backdrop = getattr(self.host, "backdrop_ui", None)
+    def _refresh_backdrop_after_layout(self) -> None:
+        backdrop = self.host.backdrop_ui
         if backdrop is not None:
             backdrop.refresh()
         return False

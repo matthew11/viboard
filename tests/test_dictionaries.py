@@ -3,7 +3,14 @@
 import os
 import threading
 
-from viboard.dictionaries import DictionaryService, HunspellDictionary
+import pytest
+
+from viboard.dictionaries import (
+    DictionaryEngine,
+    DictionaryService,
+    DictionaryStore,
+    HunspellDictionary,
+)
 from viboard.constants import SUGGESTION_DICTIONARY_CACHE_SIZE
 
 
@@ -160,3 +167,23 @@ def test_service_tracks_dismissed_warnings_per_language():
 
     service.clear_dismissed_warning("fr")
     assert service.warning_dismissed("fr", "missing") is False
+
+
+def test_dictionary_engine_and_store_follow_the_abstract_contract():
+    assert issubclass(HunspellDictionary, DictionaryEngine)
+    assert issubclass(DictionaryService, DictionaryStore)
+
+    class IncompleteEngine(DictionaryEngine):
+        def gesture_candidates(
+            self, observed_route, start_keys, end_keys, allowed_chars
+        ):
+            return ()
+
+    with pytest.raises(TypeError):
+        IncompleteEngine()
+
+    class IncompleteStore(DictionaryStore):
+        pass
+
+    with pytest.raises(TypeError):
+        IncompleteStore()

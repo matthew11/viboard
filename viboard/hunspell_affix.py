@@ -8,9 +8,19 @@ parser for now: unsupported files raise ``UnsupportedAffixError`` so callers
 can fall back safely instead of caching an incorrect word list.
 """
 
+from __future__ import annotations
+
 import codecs
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 import re
+from typing import Any
 import unicodedata
+
+
+Flag = int
+Flags = tuple[Flag, ...]
+WordNormalizer = Callable[[str], str | None]
+ProgressCallback = Callable[[dict[str, Any]], None]
 
 
 class UnsupportedAffixError(ValueError):
@@ -35,7 +45,7 @@ DEFAULT_FORM_OPTIONS = {
 _AF_LINE = re.compile(rb"^(.*?)\s+#\s*(\d+)\s*$")
 
 
-def _codec_name(setting):
+def _codec_name(setting: str) -> str:
     normalized = setting.strip().lower().replace("_", "-")
     if normalized in {"utf-8", "utf8"}:
         return "utf-8"
@@ -50,7 +60,7 @@ def _codec_name(setting):
     return normalized
 
 
-def _decode(raw, encoding):
+def _decode(raw: bytes, encoding: str) -> str:
     try:
         return raw.decode(encoding)
     except UnicodeDecodeError as exc:
@@ -59,11 +69,11 @@ def _decode(raw, encoding):
         ) from exc
 
 
-def _dedupe_flags(raw_flags):
+def _dedupe_flags(raw_flags: Sequence[int] | bytes) -> Flags:
     return tuple(dict.fromkeys(raw_flags))
 
 
-def _sanitize_character_classes(pattern):
+def _sanitize_character_classes(pattern: str) -> str:
     result = []
     index = 0
     inside_class = False
@@ -96,8 +106,8 @@ def _sanitize_character_classes(pattern):
 class _Condition:
     __slots__ = ("text", "regex")
 
-    def __init__(self, condition, suffix):
-        self.text = condition
+    def __init__(self, condition: str, suffix: bool) -> None:
+        self.text: str = condition
         if suffix:
             pattern = f"(?:{condition})$"
         else:
@@ -112,43 +122,50 @@ class _Condition:
                 pattern = f"(?:{sanitized})$"
             else:
                 pattern = f"^(?:{sanitized})"
-            self.regex = re.compile(pattern)
+            self.regex: re.Pattern[str] = re.compile(pattern)
 
-    def search(self, word):
+    def search(self, word: str) -> re.Match[str] | None:
         return self.regex.search(word)
 
-    def match(self, word):
+    def match(self, word: str) -> re.Match[str] | None:
         return self.regex.match(word)
 
 
-def _compile_condition(condition, suffix):
+def _compile_condition(condition: str, suffix: bool) -> _Condition:
     return _Condition(condition, suffix)
 
 
 class _Rule:
     __slots__ = ("strip", "add", "condition", "continuation")
 
-    def __init__(self, strip, add, condition, continuation):
-        self.strip = strip
-        self.add = add
-        self.condition = condition
-        self.continuation = continuation
+    def __init__(
+        self,
+        strip: str,
+        add: str,
+        condition: _Condition,
+        continuation: Flags,
+    ) -> None:
+        self.strip: str = strip
+        self.add: str = add
+        self.condition: _Condition = condition
+        self.continuation: Flags = continuation
 
 
 class HunspellAffix:
     """Parsed PFX/SFX rules and AF aliases from one ``.aff`` file."""
 
-    def __init__(self, affix_path):
-        self.affix_path = affix_path
-        self.encoding = "utf-8"
-        self.aliases = {}
-        self.suffix_rules = {}
-        self.prefix_rules = {}
-        self.suffix_cross = {}
-        self.prefix_cross = {}
+    def __init__(self, affix_path: str) -> None:
+        self.affix_path: str = affix_path
+        self.encoding: str = "utf-8"
+        self.aliases: dict[int, Flags] = {}
+        self.suffix_rules: dict[Flag, list[_Rule]] = {}
+        self.prefix_rules: dict[Flag, list[_Rule]] = {}
+        self.suffix_cross: dict[Flag, bool] = {}
+        self.prefix_cross: dict[Flag, bool] = {}
+        self._suffix_rule_index: dict[Flag, tuple[Any, ...]] = {}
         self._parse()
 
-    def _parse(self):
+    def _parse(self) -> None:
         with open(self.affix_path, "rb") as handle:
             lines = handle.read().splitlines()
 
@@ -156,7 +173,7 @@ class HunspellAffix:
         self._parse_aliases(lines)
         self._parse_rules(lines)
 
-    def _detect_directives(self, lines):
+    def _detect_directives(self, lines: Sequence[bytes]) -> None:
         detected = False
         for line in lines[:20000]:
             if line.startswith(b"SET "):
@@ -184,7 +201,7 @@ class HunspellAffix:
         if not detected:
             self.encoding = "utf-8"
 
-    def _parse_aliases(self, lines):
+    def _parse_aliases(self, lines: Sequence[bytes]) -> None:
         for line in lines:
             if not line.startswith(b"AF "):
                 continue
@@ -194,7 +211,7 @@ class HunspellAffix:
             flags_raw, alias_id = match.groups()
             self.aliases[int(alias_id)] = _dedupe_flags(flags_raw)
 
-    def _parse_rules(self, lines):
+    def _parse_rules(self, lines: Sequence[bytes]) -> None:
         condition_cache = {}
         for line in lines:
             if not (line.startswith(b"SFX ") or line.startswith(b"PFX ")):
@@ -275,7 +292,7 @@ class HunspellAffix:
                 self.prefix_rules.setdefault(flag, []).append(rule)
         self._build_suffix_rule_index()
 
-    def _build_suffix_rule_index(self):
+    def _build_suffix_rule_index(self) -> None:
         """Index suffix rules by fixed ending for fast end-character pruning.
 
         A rule whose ``add`` part is non-empty (and does not end in a combining
@@ -312,7 +329,12 @@ class HunspellAffix:
                 tuple(all_unknown),
             )
 
-    def _suffix_rules_for(self, flag, end_chars, chaining_allowed):
+    def _suffix_rules_for(
+        self,
+        flag: Flag,
+        end_chars: Collection[str] | None,
+        chaining_allowed: bool,
+    ) -> Sequence[_Rule]:
         rules = self.suffix_rules.get(flag)
         if not rules:
             return ()
@@ -342,12 +364,12 @@ class HunspellAffix:
             selected.extend(all_unknown)
         return selected
 
-    def dictionary_encoding(self):
+    def dictionary_encoding(self) -> str:
         if self.encoding == "utf-8":
             return "utf-8-sig"
         return self.encoding
 
-    def _resolve_dictionary_flags(self, raw_flags):
+    def _resolve_dictionary_flags(self, raw_flags: bytes | None) -> Flags:
         if raw_flags is None:
             return ()
         if self.aliases and raw_flags.isdigit():
@@ -359,7 +381,12 @@ class HunspellAffix:
             return self.aliases[alias_id]
         return _dedupe_flags(raw_flags)
 
-    def _iter_dictionary_entries(self, dic_path, normalize_word, cancelled):
+    def _iter_dictionary_entries(
+        self,
+        dic_path: str,
+        normalize_word: WordNormalizer,
+        cancelled: Callable[[], bool] | None,
+    ) -> Iterator[tuple[str, Flags]]:
         with open(dic_path, "rb") as handle:
             for line_number, raw_line in enumerate(handle):
                 if line_number % 4096 == 0 and cancelled is not None:
@@ -388,7 +415,7 @@ class HunspellAffix:
                 yield normalized, self._resolve_dictionary_flags(flags_raw)
 
     @staticmethod
-    def _split_word_and_flags(token):
+    def _split_word_and_flags(token: bytes) -> tuple[bytes, bytes | None]:
         word_bytes = bytearray()
         escaped = False
         for index, byte in enumerate(token):
@@ -406,22 +433,22 @@ class HunspellAffix:
 
     def expand_word(
         self,
-        word,
-        flags,
-        normalize_word,
-        max_depth=DEFAULT_MAX_DEPTH,
-        max_forms=DEFAULT_MAX_FORMS_PER_STEM,
-        max_word_length=DEFAULT_MAX_WORD_LENGTH,
-        cancelled=None,
-        word_filter=None,
-        include_prefixes=True,
-        form_options=None,
-        start_chars=None,
-        end_chars=None,
-        result_prefix=None,
-        raise_on_limit=True,
-        max_steps=None,
-    ):
+        word: str,
+        flags: Sequence[Flag],
+        normalize_word: WordNormalizer | None,
+        max_depth: int = DEFAULT_MAX_DEPTH,
+        max_forms: int = DEFAULT_MAX_FORMS_PER_STEM,
+        max_word_length: int = DEFAULT_MAX_WORD_LENGTH,
+        cancelled: Callable[[], bool] | None = None,
+        word_filter: Callable[[str], bool] | None = None,
+        include_prefixes: bool = True,
+        form_options: Mapping[str, bool] | None = None,
+        start_chars: Collection[str] | None = None,
+        end_chars: Collection[str] | None = None,
+        result_prefix: str | None = None,
+        raise_on_limit: bool = True,
+        max_steps: int | None = None,
+    ) -> set[str]:
         options = form_options or DEFAULT_FORM_OPTIONS
         allow_prefixes = bool(options.get("prefixes", True))
         allow_suffixes = bool(options.get("suffixes", True))
@@ -511,22 +538,22 @@ class HunspellAffix:
 
     def _suffix_forms(
         self,
-        word,
-        flags,
-        normalize_word,
-        max_depth,
-        max_forms,
-        max_word_length,
-        cancelled,
-        word_filter=None,
-        allow_chains=True,
-        start_chars=None,
-        end_chars=None,
-        prefix_cross=False,
-        result_prefix=None,
-        raise_on_limit=True,
-        max_steps=None,
-    ):
+        word: str,
+        flags: Sequence[Flag],
+        normalize_word: WordNormalizer | None,
+        max_depth: int,
+        max_forms: int,
+        max_word_length: int,
+        cancelled: Callable[[], bool] | None,
+        word_filter: Callable[[str], bool] | None = None,
+        allow_chains: bool = True,
+        start_chars: Collection[str] | None = None,
+        end_chars: Collection[str] | None = None,
+        prefix_cross: bool = False,
+        result_prefix: str | None = None,
+        raise_on_limit: bool = True,
+        max_steps: int | None = None,
+    ) -> dict[str, bool]:
         results = {word: True}
         stack = [(word, flags, True, 0)]
         seen = set()
@@ -659,21 +686,21 @@ class HunspellAffix:
 
     def _prefix_forms(
         self,
-        word,
-        flags,
-        normalize_word,
-        only_cross,
-        max_depth,
-        max_forms,
-        max_word_length,
-        cancelled,
-        word_filter=None,
-        start_chars=None,
-        end_chars=None,
-        result_prefix=None,
-        raise_on_limit=True,
-        max_steps=None,
-    ):
+        word: str,
+        flags: Sequence[Flag],
+        normalize_word: WordNormalizer | None,
+        only_cross: bool,
+        max_depth: int,
+        max_forms: int,
+        max_word_length: int,
+        cancelled: Callable[[], bool] | None,
+        word_filter: Callable[[str], bool] | None = None,
+        start_chars: Collection[str] | None = None,
+        end_chars: Collection[str] | None = None,
+        result_prefix: str | None = None,
+        raise_on_limit: bool = True,
+        max_steps: int | None = None,
+    ) -> set[str]:
         results = set()
         stack = [(word, flags, 0)]
         seen = set()
@@ -798,7 +825,9 @@ class HunspellAffix:
                         return results
         return results
 
-    def _stem_expansion_weight(self, flags, options):
+    def _stem_expansion_weight(
+        self, flags: Sequence[Flag], options: Mapping[str, bool]
+    ) -> int:
         weight = 1
         if options.get("prefixes", True):
             for flag in flags:
@@ -810,17 +839,17 @@ class HunspellAffix:
 
     def stream_dictionary(
         self,
-        dic_path,
-        normalize_word,
-        word_sink,
-        max_total_words=DEFAULT_MAX_TOTAL_WORDS,
-        max_forms_per_stem=DEFAULT_MAX_FORMS_PER_STEM,
-        max_depth=DEFAULT_MAX_DEPTH,
-        max_word_length=DEFAULT_MAX_WORD_LENGTH,
-        cancelled=None,
-        form_options=None,
-        progress_callback=None,
-    ):
+        dic_path: str,
+        normalize_word: WordNormalizer,
+        word_sink: Callable[[str], None],
+        max_total_words: int = DEFAULT_MAX_TOTAL_WORDS,
+        max_forms_per_stem: int = DEFAULT_MAX_FORMS_PER_STEM,
+        max_depth: int = DEFAULT_MAX_DEPTH,
+        max_word_length: int = DEFAULT_MAX_WORD_LENGTH,
+        cancelled: Callable[[], bool] | None = None,
+        form_options: Mapping[str, bool] | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> int | None:
         options = form_options or DEFAULT_FORM_OPTIONS
         total_stems = 0
         total_weight = 0
@@ -898,15 +927,15 @@ class HunspellAffix:
 
     def expand_dictionary(
         self,
-        dic_path,
-        normalize_word,
-        max_total_words=DEFAULT_MAX_TOTAL_WORDS,
-        max_forms_per_stem=DEFAULT_MAX_FORMS_PER_STEM,
-        max_depth=DEFAULT_MAX_DEPTH,
-        max_word_length=DEFAULT_MAX_WORD_LENGTH,
-        cancelled=None,
-        form_options=None,
-    ):
+        dic_path: str,
+        normalize_word: WordNormalizer,
+        max_total_words: int = DEFAULT_MAX_TOTAL_WORDS,
+        max_forms_per_stem: int = DEFAULT_MAX_FORMS_PER_STEM,
+        max_depth: int = DEFAULT_MAX_DEPTH,
+        max_word_length: int = DEFAULT_MAX_WORD_LENGTH,
+        cancelled: Callable[[], bool] | None = None,
+        form_options: Mapping[str, bool] | None = None,
+    ) -> set[str] | None:
         words = set()
         for word, flags in self._iter_dictionary_entries(
             dic_path,

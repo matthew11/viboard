@@ -15,7 +15,7 @@ BLUR_REGION_PROPERTY = "_KDE_NET_WM_BLUR_BEHIND_REGION"
 WL_MARSHAL_FLAG_DESTROY = 1
 
 
-def _gobject_pointer(obj):
+def _gobject_pointer(obj: Any) -> int | None:
     """Return the underlying C pointer of a PyGObject wrapper."""
     capsule = getattr(obj, "__gpointer__", None)
     if capsule is None:
@@ -145,12 +145,12 @@ class _WlRegistryListener(ctypes.Structure):
     ]
 
 
-def _symbol_address(lib, name):
+def _symbol_address(lib: Any, name: str) -> int:
     return ctypes.addressof(ctypes.c_char.in_dll(lib, name))
 
 
 class _WaylandABI:
-    def __init__(self):
+    def __init__(self) -> None:
         name = ctypes.util.find_library("wayland-client") or "libwayland-client.so.0"
         self.lib = ctypes.CDLL(name)
         self.lib.wl_proxy_marshal_array_flags.argtypes = [
@@ -235,7 +235,12 @@ class _WaylandABI:
             [self.blur_interface, self.manager_interface]
         )
 
-    def _make_interface(self, name, version, methods):
+    def _make_interface(
+        self,
+        name: str,
+        version: int,
+        methods: Sequence[tuple[str, str, Sequence[int]]],
+    ) -> Any:
         messages = (_WlMessage * len(methods))()
         method_arrays = []
         name_bytes = name.encode("ascii")
@@ -266,7 +271,15 @@ class _WaylandABI:
             None,
         )
 
-    def marshal(self, proxy, opcode, interface, version, flags=0, args=()):
+    def marshal(
+        self,
+        proxy: Any,
+        opcode: int,
+        interface: Any,
+        version: int,
+        flags: int = 0,
+        args: Sequence[Any] = (),
+    ) -> int:
         array = (_WlArgument * max(1, len(args)))()
         for index, value in enumerate(args):
             if isinstance(value, tuple):
@@ -284,7 +297,7 @@ class _WaylandABI:
         )
         return int(result or 0)
 
-    def flush(self, display):
+    def flush(self, display: Any) -> None:
         try:
             self.lib.wl_display_flush(display)
         except Exception:
@@ -295,14 +308,14 @@ _ABI = None
 _GDK = None
 
 
-def _wayland_abi():
+def _wayland_abi() -> _WaylandABI:
     global _ABI
     if _ABI is None:
         _ABI = _WaylandABI()
     return _ABI
 
 
-def _gdk_library():
+def _gdk_library() -> Any:
     global _GDK
     if _GDK is None:
         name = ctypes.util.find_library("gdk-3") or "libgdk-3.so.0"
@@ -386,14 +399,20 @@ class WaylandBackdropBlur(BackdropBackend):
         abi.lib.wl_proxy_set_queue(registry, queue)
         globals_by_name = {}
 
-        def on_global(_data, _registry, name, interface_name, version):
+        def on_global(
+            _data: Any,
+            _registry: Any,
+            name: int,
+            interface_name: bytes,
+            version: int,
+        ) -> None:
             try:
                 iface = interface_name.decode("utf-8")
             except Exception:
                 return
             globals_by_name[iface] = (int(name), int(version))
 
-        def on_remove(_data, _registry, name):
+        def on_remove(_data: Any, _registry: Any, name: int) -> None:
             pass
 
         global_cb = ctypes.CFUNCTYPE(

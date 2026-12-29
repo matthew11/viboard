@@ -76,11 +76,14 @@ def config_data_from_text(config_text=None):
     }
 
 
-class FakeInputBackend:
+from viboard.input_backends import InputBackend
+
+
+class FakeInputBackend(InputBackend):
     """Captures the key map applied by the window and swallows key events."""
 
-    def __init__(self, *args, **kwargs):
-        self.key_map = None
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__()
         self.events = []
 
     def set_key_map(self, key_map):

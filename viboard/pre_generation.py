@@ -4,12 +4,16 @@ The worker is deliberately GUI-free so it can run in a child process without
 sharing GTK state or the GIL.  Progress is emitted as JSON lines on stdout.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any, TypedDict
 import unicodedata
 
 from .constants import SUPPORTED_WORD_CHARS
@@ -19,7 +23,13 @@ PRE_GENERATED_CACHE_VERSION = 1
 _CANCEL_CHECK_INTERVAL = 4096
 
 
-def normalize_dictionary_word(word):
+class CacheMetadata(TypedDict):
+    version: int
+    signature: dict[str, Any]
+    word_count: int
+
+
+def normalize_dictionary_word(word: str) -> str | None:
     if not word:
         return None
 
@@ -36,7 +46,7 @@ def normalize_dictionary_word(word):
     return normalized
 
 
-def cache_dir_for(cache_dir=None):
+def cache_dir_for(cache_dir: str | None = None) -> str:
     if cache_dir:
         return cache_dir
     return os.path.join(
@@ -47,7 +57,7 @@ def cache_dir_for(cache_dir=None):
     )
 
 
-def cache_paths(cache_dir, language):
+def cache_paths(cache_dir: str | None, language: str) -> tuple[str, str, str]:
     directory = cache_dir_for(cache_dir)
     safe_language = re.sub(
         r"[^A-Za-z0-9_.-]",
@@ -62,12 +72,12 @@ def cache_paths(cache_dir, language):
 
 
 def read_cache_with_status(
-    cache_dir,
-    language,
-    signature,
-    max_words,
-    cancelled=None,
-):
+    cache_dir: str | None,
+    language: str,
+    signature: Mapping[str, Any],
+    max_words: int,
+    cancelled: Callable[[], bool] | None = None,
+) -> tuple[set[str] | None, str]:
     """Read a pre-generated cache and report why it was rejected.
 
     Returns ``(words, status)`` where ``status`` is ``"complete"``,
@@ -117,12 +127,12 @@ def read_cache_with_status(
 
 
 def read_cache(
-    cache_dir,
-    language,
-    signature,
-    max_words,
-    cancelled=None,
-):
+    cache_dir: str | None,
+    language: str,
+    signature: Mapping[str, Any],
+    max_words: int,
+    cancelled: Callable[[], bool] | None = None,
+) -> set[str] | None:
     words, _status = read_cache_with_status(
         cache_dir,
         language,
@@ -135,12 +145,12 @@ def read_cache(
 
 
 def write_cache(
-    cache_dir,
-    language,
-    signature,
-    words,
-    cancelled=None,
-):
+    cache_dir: str | None,
+    language: str,
+    signature: Mapping[str, Any],
+    words: Iterable[str],
+    cancelled: Callable[[], bool] | None = None,
+) -> bool:
     directory, words_path, metadata_path = cache_paths(
         cache_dir, language
     )
@@ -203,7 +213,7 @@ def write_cache(
     return True
 
 
-def _emit(payload):
+def _emit(payload: Mapping[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
@@ -216,7 +226,7 @@ WORKER_USAGE = (
 )
 
 
-def worker_main(argv=None):
+def worker_main(argv: Sequence[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if argv in (["--help"], ["-h"]):
@@ -235,11 +245,11 @@ def worker_main(argv=None):
         UnsupportedAffixError,
     )
 
-    payload = json.load(sys.stdin)
+    payload: dict[str, Any] = json.load(sys.stdin)
     started_at = time.monotonic()
     last_emit = [0.0]
 
-    def progress(info):
+    def progress(info: dict[str, Any]) -> None:
         now = time.monotonic()
         is_final = info["processed"] >= info["total"]
         if not is_final and now - last_emit[0] < 0.2:

@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import os
+from typing import Any
 
 from .constants import (
     APP_DISPLAY_NAME,
@@ -134,16 +137,16 @@ class VirtualKeyboard(Gtk.Window):
 
     def __init__(
         self,
-        application=None,
-        role="normal",
-        backend=None,
-        on_lockscreen_close=None,
-        keyboard_settings=None,
-        panel_backend=None,
-        dictionaries=None,
-        desktop_backend=None,
-        settings_ui=None,
-    ):
+        application: Any = None,
+        role: str = "normal",
+        backend: Any = None,
+        on_lockscreen_close: Any = None,
+        keyboard_settings: Any = None,
+        panel_backend: Any = None,
+        dictionaries: Any = None,
+        desktop_backend: Any = None,
+        settings_ui: Any = None,
+    ) -> None:
         super().__init__(title=APP_DISPLAY_NAME, name="toplevel")
         # ViboardApplication is a Gio.Application (not Gtk.Application) to
         # avoid GtkApplication's blocking portal probe during startup. Keep

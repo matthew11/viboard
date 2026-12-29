@@ -31,6 +31,8 @@ class ThemeController:
         self.opacity: str = "0.90"
         self._opacity_css_pending: bool = False
         self._preview: tuple[StyleSpec, dict[str, Any]] | None = None
+        # ThemeController is constructed before VirtualKeyboard assigns its
+        # shared KeyboardSettings bag during window initialization.
         keyboard_settings = getattr(host, "keyboard_settings", None)
         shared_library = getattr(
             keyboard_settings, "theme_library", None
@@ -52,7 +54,7 @@ class ThemeController:
         self.renderer.remove()
 
     def active_theme(self) -> Theme | None:
-        theme_id = getattr(self.host, "theme_id", DEFAULT_THEME_ID)
+        theme_id = self.host.theme_id or DEFAULT_THEME_ID
         theme = self.library.get(theme_id)
         if theme is not None:
             return theme
@@ -160,7 +162,7 @@ class ThemeController:
     def _notify_backdrop(
         self, style: StyleSpec, params: Mapping[str, Any], opacity: float
     ) -> None:
-        backdrop = getattr(self.host, "backdrop_ui", None)
+        backdrop = self.host.backdrop_ui
         if backdrop is not None:
             backdrop.update(style, params, opacity)
 
@@ -269,7 +271,7 @@ class ThemeController:
         return self.get_active_theme_short_label(label)
 
     def get_color_active_index(self) -> int:
-        theme_id = getattr(self.host, "theme_id", DEFAULT_THEME_ID)
+        theme_id = self.host.theme_id or DEFAULT_THEME_ID
         try:
             return self.library.selector_ids().index(theme_id)
         except ValueError:

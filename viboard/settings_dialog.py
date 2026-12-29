@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import os
 from typing import Any
 
@@ -2014,7 +2015,7 @@ class SettingsDialogController(ControllerBase):
         self._suppress_auto_preview = False
         if (
             not disposing
-            and not getattr(self.host, "exiting", False)
+            and not self.host.exiting
             and self.host.appearance_ui.preview_active()
         ):
             self.host.appearance_ui.end_preview(
@@ -2208,7 +2209,7 @@ class SettingsDialogController(ControllerBase):
         self.sync_gesture_controls()
         self.sync_visual_feedback_controls()
 
-    def _prediction_enabled(self):
+    def _prediction_enabled(self) -> bool:
         return bool(
             getattr(
                 self.host.suggestions_ui,
@@ -2232,7 +2233,7 @@ class SettingsDialogController(ControllerBase):
             )
         self.update_gesture_algorithm_controls()
 
-    def update_gesture_algorithm_controls(self):
+    def update_gesture_algorithm_controls(self) -> None:
         combo = self.settings_gesture_algorithm_combo
         if combo is None:
             return
@@ -2259,7 +2260,7 @@ class SettingsDialogController(ControllerBase):
                     )
             combo.set_tooltip_text(description)
 
-    def on_settings_gesture_algorithm_changed(self, combo):
+    def on_settings_gesture_algorithm_changed(self, combo: Any) -> None:
         if self._syncing_display_controls:
             return
         algorithm_id = combo.get_active_id()
@@ -2273,7 +2274,7 @@ class SettingsDialogController(ControllerBase):
                 self._syncing_display_controls = False
         self.update_gesture_algorithm_controls()
 
-    def populate_dictionary_language_combo(self, combo):
+    def populate_dictionary_language_combo(self, combo: Any) -> None:
         language_names = {}
         metadata_map = getattr(
             self.host.layouts, "language_metadata", {}
@@ -2288,7 +2289,7 @@ class SettingsDialogController(ControllerBase):
                 or metadata.get("id")
                 or language_id
             )
-        current_language = getattr(self.host, "language", None)
+        current_language = self.host.language
         if current_language:
             metadata = metadata_map.get(current_language, {})
             language_names.setdefault(
@@ -2304,36 +2305,39 @@ class SettingsDialogController(ControllerBase):
         elif language_names:
             combo.set_active_id(next(iter(language_names)))
 
-    def _selected_dictionary_language(self):
+    def _selected_dictionary_language(self) -> str:
         combo = self.settings_dictionary_language_combo
         if combo is not None:
             language = combo.get_active_id()
             if language:
                 return language
-        return getattr(self.host, "language", None) or "en"
+        return self.host.language or "en"
 
-    def _dictionary_config_for(self, language):
-        settings = getattr(self.host, "dictionary_settings", {})
+    def _dictionary_config_for(self, language: str) -> dict[str, Any]:
+        settings = self.host.dictionary_settings
         raw = settings.get(language) if isinstance(settings, dict) else None
         return normalize_dictionary_config(raw)
 
-    def _dictionary_engine_for(self, language, config, create=False):
-        dictionaries = getattr(self.host, "dictionaries", None)
-        current = getattr(
-            self.host.suggestions_ui, "suggestion_engine", None
-        )
-        if current is not None and getattr(current, "language", None) == language:
-            current_config = getattr(current, "dictionary_config", None)
+    def _dictionary_engine_for(
+        self,
+        language: str,
+        config: Mapping[str, Any],
+        create: bool = False,
+    ) -> Any:
+        dictionaries = self.host.dictionaries
+        current = self.host.suggestions_ui.suggestion_engine
+        if current is not None and current.language == language:
+            current_config = current.dictionary_config
             if current_config is None or (
                 normalize_dictionary_config(current_config) == config
             ):
                 return current
         if dictionaries is not None:
-            peek = getattr(dictionaries, "peek", None)
-            if peek is not None:
-                engine = peek(language, dictionary_config=config)
-                if engine is not None:
-                    return engine
+            engine = dictionaries.peek(
+                language, dictionary_config=config
+            )
+            if engine is not None:
+                return engine
         if create and dictionaries is not None:
             metadata_map = getattr(
                 self.host.layouts, "language_metadata", {}
@@ -2351,20 +2355,11 @@ class SettingsDialogController(ControllerBase):
     def _pre_generation_running(self, engine: Any) -> bool:
         if engine is None:
             return False
-        running = getattr(engine, "pre_generation_running", None)
-        if isinstance(running, bool):
-            return running
-        if getattr(engine, "_pre_generate_active", False):
-            return True
-        if getattr(engine, "_pre_generate_requested", False):
-            return True
-        if getattr(engine, "pre_generate_status", None) == "running":
-            return True
-        if isinstance(getattr(engine, "pre_generate_progress", None), dict):
-            return True
-        return False
+        return bool(engine.pre_generation_running)
 
-    def _update_dictionary_action_button(self, language, config):
+    def _update_dictionary_action_button(
+        self, language: str, config: Mapping[str, Any]
+    ) -> None:
         button = self.settings_dictionary_generate_button
         if button is None:
             return
@@ -2384,7 +2379,7 @@ class SettingsDialogController(ControllerBase):
             )
         elif (
             engine is not None
-            and getattr(engine, "pre_generate_status", None) == "complete"
+            and engine.pre_generate_status == "complete"
         ):
             button.set_sensitive(False)
             button.set_tooltip_text(
@@ -2392,8 +2387,8 @@ class SettingsDialogController(ControllerBase):
             )
         elif (
             engine is not None
-            and getattr(engine, "loaded", False)
-            and not getattr(engine, "affix_available", False)
+            and engine.loaded
+            and not engine.affix_available
         ):
             button.set_sensitive(False)
             button.set_tooltip_text(
@@ -2405,13 +2400,13 @@ class SettingsDialogController(ControllerBase):
                 "Build the pre-generated dictionary cache now."
             )
 
-    def _clear_generation_limits_state(self):
+    def _clear_generation_limits_state(self) -> None:
         self.generation_limits_language = None
         self.generation_limits_spins = {}
         self.generation_limits_apply_button = None
         self.generation_limits_warning_label = None
 
-    def _close_generation_limits_dialog(self):
+    def _close_generation_limits_dialog(self) -> None:
         dialog = getattr(self, "generation_limits_dialog", None)
         if dialog is None:
             self._clear_generation_limits_state()
@@ -2423,13 +2418,15 @@ class SettingsDialogController(ControllerBase):
             pass
         self._clear_generation_limits_state()
 
-    def on_generation_limits_dialog_destroy(self, dialog):
+    def on_generation_limits_dialog_destroy(self, dialog: Any) -> None:
         if dialog is self.generation_limits_dialog:
             self.generation_limits_dialog = None
             self._clear_generation_limits_state()
 
     @staticmethod
-    def _limit_spin_step(minimum, maximum):
+    def _limit_spin_step(
+        minimum: int, maximum: int
+    ) -> float:
         span = maximum - minimum
         if span <= 100:
             return 1.0
@@ -2439,10 +2436,12 @@ class SettingsDialogController(ControllerBase):
             return 100.0
         return 1000.0
 
-    def on_settings_dictionary_advanced_limits_clicked(self, widget):
+    def on_settings_dictionary_advanced_limits_clicked(
+        self, widget: Any
+    ) -> None:
         self.open_generation_limits_dialog()
 
-    def open_generation_limits_dialog(self):
+    def open_generation_limits_dialog(self) -> None:
         self._close_generation_limits_dialog()
         language = self._selected_dictionary_language()
         config = self._dictionary_config_for(language)
@@ -2590,7 +2589,9 @@ class SettingsDialogController(ControllerBase):
         else:
             warning_label.hide()
 
-    def on_generation_limits_dialog_response(self, dialog, response):
+    def on_generation_limits_dialog_response(
+        self, dialog: Any, response: int
+    ) -> None:
         if dialog is not self.generation_limits_dialog:
             return
         if response == GENERATION_LIMITS_RESET_RESPONSE:
@@ -2625,22 +2626,24 @@ class SettingsDialogController(ControllerBase):
         self._close_generation_limits_dialog()
         self._apply_dictionary_config(language, new_config)
 
-    def _apply_dictionary_config(self, language, config):
+    def _apply_dictionary_config(
+        self, language: str, config: Mapping[str, Any]
+    ) -> None:
         normalized = normalize_dictionary_config(config)
-        settings = getattr(self.host, "dictionary_settings", None)
+        settings = self.host.dictionary_settings
         if not isinstance(settings, dict):
             settings = {}
             self.host.dictionary_settings = settings
         settings[language] = normalized
-        dictionaries = getattr(self.host, "dictionaries", None)
-        if dictionaries is not None and hasattr(dictionaries, "invalidate"):
+        dictionaries = self.host.dictionaries
+        if dictionaries is not None:
             dictionaries.invalidate(language)
-        if language == getattr(self.host, "language", None):
+        if language == self.host.language:
             self.host.suggestions_ui.set_language(language, preload=True)
         self.host.settings_io.save_settings()
         self.update_dictionary_controls()
 
-    def update_dictionary_controls(self):
+    def update_dictionary_controls(self) -> None:
         source_combo = self.settings_dictionary_source_combo
         generation_combo = self.settings_dictionary_generation_combo
         if source_combo is None or generation_combo is None:
@@ -2748,7 +2751,11 @@ class SettingsDialogController(ControllerBase):
             self._refresh_dictionary_progress(language, config)
         )
 
-    def _refresh_dictionary_progress(self, language=None, config=None):
+    def _refresh_dictionary_progress(
+        self,
+        language: str | None = None,
+        config: Mapping[str, Any] | None = None,
+    ) -> bool:
         box = self.settings_dictionary_progress_box
         if box is None:
             return False
@@ -2764,7 +2771,7 @@ class SettingsDialogController(ControllerBase):
         ):
             box.hide()
             return False
-        progress = getattr(engine, "pre_generate_progress", None)
+        progress = engine.pre_generate_progress
         preparing = not isinstance(progress, dict)
         if preparing:
             progress = {}
@@ -2811,15 +2818,16 @@ class SettingsDialogController(ControllerBase):
         box.show()
         return True
 
-    def on_settings_dictionary_generate_clicked(self, widget):
+    def on_settings_dictionary_generate_clicked(
+        self, widget: Any
+    ) -> None:
         language = self._selected_dictionary_language()
         config = self._dictionary_config_for(language)
         engine = self._dictionary_engine_for(language, config, create=True)
         if engine is None:
             return
         if self._pre_generation_running(engine):
-            cancel = getattr(engine, "cancel_pre_generation", None)
-            if cancel is not None and cancel():
+            if engine.cancel_pre_generation():
                 engine.pre_generate_progress = None
         else:
             if config["generation"] != DICTIONARY_GENERATION_PRE_GENERATE:
@@ -2827,10 +2835,12 @@ class SettingsDialogController(ControllerBase):
             engine.start_pre_generation()
         self.update_dictionary_controls()
 
-    def on_settings_dictionary_progress_cancel_clicked(self, widget):
+    def on_settings_dictionary_progress_cancel_clicked(
+        self, widget: Any
+    ) -> None:
         self.on_settings_dictionary_generate_clicked(widget)
 
-    def _ensure_dictionary_progress_poll(self, visible):
+    def _ensure_dictionary_progress_poll(self, visible: bool) -> None:
         if visible:
             if self._dictionary_progress_source is None:
                 self._dictionary_progress_source = GLib.timeout_add(
@@ -2841,28 +2851,30 @@ class SettingsDialogController(ControllerBase):
             GLib.source_remove(self._dictionary_progress_source)
             self._dictionary_progress_source = None
 
-    def _on_dictionary_progress_tick(self):
+    def _on_dictionary_progress_tick(self) -> bool:
         self._dictionary_progress_source = None
         if self.settings_dialog is None:
             return False
         self.update_dictionary_controls()
         return False
 
-    def _dictionary_status_text(self, language, config):
+    def _dictionary_status_text(
+        self, language: str, config: Mapping[str, Any]
+    ) -> str:
         engine = self._dictionary_engine_for(language, config)
-        if engine is not None and getattr(engine, "language", None) == language:
-            if not getattr(engine, "loaded", False):
+        if engine is not None and engine.language == language:
+            if not engine.loaded:
                 return "Loading dictionary…"
-            if not getattr(engine, "dictionary_path", None):
+            if not engine.dictionary_path:
                 if config["source"] == DICTIONARY_SOURCE_CUSTOM:
                     return "Custom dictionary file not found."
                 return "No Hunspell dictionary found for this language."
             name = os.path.basename(engine.dictionary_path)
-            words = getattr(engine, "words", [])
+            words = engine.words
             message = f"{name} — {len(words)} words"
-            pregen_status = getattr(engine, "pre_generate_status", None)
+            pregen_status = engine.pre_generate_status
             if pregen_status == "complete":
-                if getattr(engine, "pre_generate_from_cache", False):
+                if engine.pre_generate_from_cache:
                     message += " (pre-generated, cached)"
                 else:
                     message += " (pre-generated)"
@@ -2884,7 +2896,7 @@ class SettingsDialogController(ControllerBase):
                     " (pre-generation cancelled; using on demand, no cache)"
                 )
             elif pregen_status == "failed":
-                detail = getattr(engine, "pre_generate_error", None)
+                detail = engine.pre_generate_error
                 if detail:
                     message += (
                         f" (pre-generation failed: {detail}; "
@@ -2898,7 +2910,7 @@ class SettingsDialogController(ControllerBase):
                 message += " (no affix generation)"
             elif config["generation"] == DICTIONARY_GENERATION_NEVER:
                 message += " (affix generation disabled)"
-            elif not getattr(engine, "affix_available", False):
+            elif not engine.affix_available:
                 message += " (no affix rules)"
             return message
         if config["source"] == DICTIONARY_SOURCE_CUSTOM:
@@ -2916,7 +2928,7 @@ class SettingsDialogController(ControllerBase):
             "active."
         )
 
-    def sync_dictionary_controls(self):
+    def sync_dictionary_controls(self) -> None:
         if self.settings_dictionary_language_combo is None:
             return
         current = self._selected_dictionary_language()
@@ -2925,16 +2937,20 @@ class SettingsDialogController(ControllerBase):
             metadata = getattr(
                 self.host.layouts, "language_metadata", {}
             ) or {}
-            if current == getattr(self.host, "language", None):
+            if current == self.host.language:
                 self.populate_dictionary_language_combo(combo)
         self.update_dictionary_controls()
 
-    def on_settings_dictionary_language_changed(self, combo):
+    def on_settings_dictionary_language_changed(
+        self, combo: Any
+    ) -> None:
         if self._syncing_dictionary_controls:
             return
         self.update_dictionary_controls()
 
-    def on_settings_dictionary_source_changed(self, combo):
+    def on_settings_dictionary_source_changed(
+        self, combo: Any
+    ) -> None:
         if self._syncing_dictionary_controls:
             return
         source = combo.get_active_id()
@@ -2945,7 +2961,7 @@ class SettingsDialogController(ControllerBase):
         config["source"] = source
         self._apply_dictionary_config(language, config)
 
-    def choose_dictionary_file(self):
+    def choose_dictionary_file(self) -> str | None:
         dialog = Gtk.FileChooserNative.new(
             "Choose Hunspell dictionary",
             self.settings_dialog,
@@ -2970,7 +2986,9 @@ class SettingsDialogController(ControllerBase):
         dialog.destroy()
         return path
 
-    def on_settings_dictionary_choose_clicked(self, widget):
+    def on_settings_dictionary_choose_clicked(
+        self, widget: Any
+    ) -> None:
         path = self.choose_dictionary_file()
         if not path:
             return
@@ -2985,7 +3003,9 @@ class SettingsDialogController(ControllerBase):
         )
         self._apply_dictionary_config(language, config)
 
-    def on_settings_dictionary_generation_changed(self, combo):
+    def on_settings_dictionary_generation_changed(
+        self, combo: Any
+    ) -> None:
         if self._syncing_dictionary_controls:
             return
         generation = combo.get_active_id()
@@ -2996,7 +3016,9 @@ class SettingsDialogController(ControllerBase):
         config["generation"] = generation
         self._apply_dictionary_config(language, config)
 
-    def on_settings_dictionary_form_toggled(self, check, form_key):
+    def on_settings_dictionary_form_toggled(
+        self, check: Any, form_key: str
+    ) -> None:
         if self._syncing_dictionary_controls:
             return
         language = self._selected_dictionary_language()
@@ -3004,7 +3026,9 @@ class SettingsDialogController(ControllerBase):
         config["forms"][form_key] = bool(check.get_active())
         self._apply_dictionary_config(language, config)
 
-    def on_settings_dictionary_limit_changed(self, spin):
+    def on_settings_dictionary_limit_changed(
+        self, spin: Any
+    ) -> None:
         if self._syncing_dictionary_controls:
             return
         language = self._selected_dictionary_language()
@@ -3124,7 +3148,7 @@ class SettingsDialogController(ControllerBase):
         self.theme_manager_dialog.present()
 
     def on_themes_changed(self):
-        header_ui = getattr(self.host, "header_ui", None)
+        header_ui = self.host.header_ui
         if header_ui is not None:
             header_ui.populate_theme_menu()
             header_ui.refresh_theme_selector()
@@ -3804,7 +3828,7 @@ class SettingsDialogController(ControllerBase):
         for token in DEFAULT_KEY_MAP:
             add(token)
 
-        layouts = getattr(self.host, "layouts", None)
+        layouts = self.host.layouts
         labels = {}
         rows = []
         if layouts is not None:
@@ -4483,7 +4507,7 @@ class SettingsDialogController(ControllerBase):
         finally:
             self._syncing_display_controls = False
 
-    def sync_prediction_controls(self):
+    def sync_prediction_controls(self) -> None:
         check = self.settings_prediction_check
         if check is None:
             return

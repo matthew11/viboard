@@ -1,9 +1,15 @@
 """Colour and CSS token helpers shared by theme styles."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+RGB = tuple[int, int, int]
+
 MODIFIER_HATCH_ALPHA = 0.15
 
 
-def mix_rgb(first, second, amount):
+def mix_rgb(first: RGB, second: RGB, amount: float) -> RGB:
     amount = max(0.0, min(1.0, float(amount)))
     return tuple(
         int(round(a + (b - a) * amount))
@@ -11,14 +17,14 @@ def mix_rgb(first, second, amount):
     )
 
 
-def _linear_channel(value):
+def _linear_channel(value: float | int) -> float:
     channel = max(0, min(255, int(value))) / 255.0
     if channel <= 0.04045:
         return channel / 12.92
     return ((channel + 0.055) / 1.055) ** 2.4
 
 
-def relative_luminance(rgb_values):
+def relative_luminance(rgb_values: RGB) -> float:
     red, green, blue = rgb_values
     return (
         0.2126 * _linear_channel(red)
@@ -27,7 +33,7 @@ def relative_luminance(rgb_values):
     )
 
 
-def contrast_ratio(first, second):
+def contrast_ratio(first: RGB, second: RGB) -> float:
     first_luminance = relative_luminance(first)
     second_luminance = relative_luminance(second)
     if first_luminance < second_luminance:
@@ -35,7 +41,9 @@ def contrast_ratio(first, second):
     return (first_luminance + 0.05) / (second_luminance + 0.05)
 
 
-def ensure_contrast(color, background, minimum_ratio=3.0):
+def ensure_contrast(
+    color: RGB, background: RGB, minimum_ratio: float = 3.0
+) -> RGB:
     color = tuple(max(0, min(255, int(value))) for value in color)
     background = tuple(max(0, min(255, int(value))) for value in background)
     if contrast_ratio(color, background) >= minimum_ratio:
@@ -56,11 +64,17 @@ def ensure_contrast(color, background, minimum_ratio=3.0):
     return mix_rgb(color, target, high)
 
 
-def _minimum_contrast(color, backgrounds):
+def _minimum_contrast(
+    color: RGB, backgrounds: Sequence[RGB]
+) -> float:
     return min(contrast_ratio(color, background) for background in backgrounds)
 
 
-def ensure_contrast_against(color, backgrounds, minimum_ratio=2.5):
+def ensure_contrast_against(
+    color: RGB,
+    backgrounds: Sequence[RGB],
+    minimum_ratio: float = 2.5,
+) -> RGB:
     """Return a colour close to *color* with contrast against all backgrounds."""
     color = tuple(max(0, min(255, int(value))) for value in color)
     backgrounds = [
@@ -106,11 +120,15 @@ def ensure_contrast_against(color, backgrounds, minimum_ratio=2.5):
     return best_candidate
 
 
-def readable_text_rgb(background, minimum_ratio=4.5, *additional_backgrounds):
+def readable_text_rgb(
+    background: RGB,
+    minimum_ratio: float = 4.5,
+    *additional_backgrounds: RGB,
+) -> RGB:
     backgrounds = (background, *additional_backgrounds)
     candidates = ((255, 255, 255), (20, 20, 20), (0, 0, 0))
 
-    def legibility(candidate):
+    def legibility(candidate: RGB) -> float:
         return min(
             contrast_ratio(candidate, current_background)
             for current_background in backgrounds
@@ -124,7 +142,7 @@ def readable_text_rgb(background, minimum_ratio=4.5, *additional_backgrounds):
     return max(readable or candidates, key=legibility)
 
 
-def parse_color_rgb(value):
+def parse_color_rgb(value: object) -> RGB:
     try:
         parts = [int(component.strip()) for component in str(value).split(",")]
         if len(parts) == 3:
@@ -134,14 +152,14 @@ def parse_color_rgb(value):
     return (0, 0, 0)
 
 
-def adjust_color_rgb(rgb_values, amount):
+def adjust_color_rgb(rgb_values: RGB, amount: int) -> RGB:
     return tuple(
         max(0, min(255, component + amount))
         for component in rgb_values
     )
 
 
-def accent_color_rgb(rgb_values):
+def accent_color_rgb(rgb_values: RGB) -> RGB:
     red, green, blue = rgb_values
     maximum = max(rgb_values)
     minimum = min(rgb_values)
@@ -172,7 +190,7 @@ def accent_color_rgb(rgb_values):
     return tuple(int(component * 255) for component in accent)
 
 
-def parse_rgb_value(value):
+def parse_rgb_value(value: object) -> RGB:
     try:
         parts = [int(component.strip()) for component in str(value).split(",")]
         if len(parts) == 3:
@@ -182,27 +200,27 @@ def parse_rgb_value(value):
     return (0, 0, 0)
 
 
-def adjust_rgb(rgb_values, amount):
+def adjust_rgb(rgb_values: RGB, amount: int) -> RGB:
     return tuple(
         max(0, min(255, component + amount))
         for component in rgb_values
     )
 
 
-def rgb_components(rgb_values):
+def rgb_components(rgb_values: RGB) -> str:
     return f"{rgb_values[0]}, {rgb_values[1]}, {rgb_values[2]}"
 
 
-def luminance(rgb_values):
+def luminance(rgb_values: RGB) -> float:
     red, green, blue = rgb_values
     return 0.299 * red + 0.587 * green + 0.114 * blue
 
 
-def contrast_text_rgb(rgb_values):
+def contrast_text_rgb(rgb_values: RGB) -> RGB:
     return (28, 28, 28) if luminance(rgb_values) >= 128 else (255, 255, 255)
 
 
-def shared_text_rgb(*backgrounds):
+def shared_text_rgb(*backgrounds: RGB) -> RGB:
     """Pick one text colour that has the best worst-case contrast."""
     candidates = ((255, 255, 255), (28, 28, 28))
     return max(
@@ -214,7 +232,7 @@ def shared_text_rgb(*backgrounds):
     )
 
 
-def accent_color(rgb_values):
+def accent_color(rgb_values: RGB) -> str:
     red, green, blue = rgb_values
     maximum = max(rgb_values)
     minimum = min(rgb_values)
@@ -248,13 +266,13 @@ def accent_color(rgb_values):
     )
 
 
-def rgba(rgb_values, opacity, alpha_scale=1.0):
+def rgba(rgb_values: RGB, opacity: float, alpha_scale: float = 1.0) -> str:
     red, green, blue = rgb_values
     alpha = max(0.0, min(1.0, opacity * alpha_scale))
     return f"rgba({red}, {green}, {blue}, {alpha:.3f})"
 
 
-def paint_rgb(rgb_values, opacity=1.0):
+def paint_rgb(rgb_values: RGB, opacity: float = 1.0) -> str:
     """Paint an opaque colour as rgb() or as rgba() when translucent."""
     red, green, blue = rgb_values
     alpha = max(0.0, min(1.0, float(opacity)))
@@ -264,8 +282,11 @@ def paint_rgb(rgb_values, opacity=1.0):
 
 
 def modifier_tokens(
-    key_rgb, accent_seed, opacity=1.0, alpha_scale=1.0
-):
+    key_rgb: RGB,
+    accent_seed: RGB,
+    opacity: float = 1.0,
+    alpha_scale: float = 1.0,
+) -> dict[str, str]:
     """Return CSS-ready token values for modifier key states."""
     surface_opacity = max(
         0.0, min(1.0, float(opacity) * float(alpha_scale))

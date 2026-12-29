@@ -2,10 +2,14 @@
 
 from helpers import pump
 
-from viboard.dictionaries import DictionaryService
+from viboard.dictionaries import (
+    DictionaryEngine,
+    DictionaryService,
+    DictionaryStore,
+)
 
 
-class FakeDictionary:
+class FakeDictionary(DictionaryEngine):
     def __init__(self, language, loaded=False, words=(), load_error=None):
         self.language = language
         self.started = 0
@@ -13,8 +17,35 @@ class FakeDictionary:
         self.words = list(words)
         self.loaded = loaded
         self.load_error = load_error
+        self.dictionary_path = None
+        self.dictionary_config = None
+        self.generation_mode = "on_demand"
+        self.affix_available = False
+        self.pre_generate_status = None
+        self.pre_generate_error = None
+        self.pre_generate_progress = None
+        self.pre_generate_from_cache = False
         self.listeners = []
         self.pre_generated_listeners = []
+
+    @property
+    def pre_generation_running(self):
+        return self.pre_generate_status == "running"
+
+    def gesture_candidates(
+        self, observed_route, start_keys, end_keys, allowed_chars
+    ):
+        return ()
+
+    def dispose(self):
+        self.words = []
+        self.loaded = True
+
+    def start_pre_generation(self):
+        return False
+
+    def cancel_pre_generation(self):
+        return False
 
     def start_loading(self):
         self.started += 1
@@ -59,7 +90,7 @@ class FakeDictionary:
             callback(self)
 
 
-class FakeDictionaryService:
+class FakeDictionaryService(DictionaryStore):
     def __init__(self):
         self.requested = []
         self.engines = {}
@@ -69,6 +100,9 @@ class FakeDictionaryService:
     def get(self, language, system_codes=(), dictionary_config=None):
         self.requested.append((language, tuple(system_codes)))
         return self.engines.setdefault(language, FakeDictionary(language))
+
+    def peek(self, language, dictionary_config=None):
+        return self.engines.get(language)
 
     def invalidate(self, language=None):
         if language is None:
@@ -97,6 +131,9 @@ class FakeGestureController:
 
     def set_lexicon(self, engine):
         self.lexicon = engine
+
+    def get_reference_key_pitch(self):
+        return 50
 
     def has_committed_text(self):
         return False

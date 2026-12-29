@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 AUTO_VISIBILITY_TOOLTIP = (
     "Show and hide the keyboard automatically when the text input focus "
@@ -81,7 +83,7 @@ def auto_visibility_available(host):
     return bool(getattr(capabilities, "focus_reporting", False))
 
 
-def docking_available(host):
+def docking_available(host: Any) -> bool:
     panel_mode = getattr(host, "panel_mode", None)
     backend = getattr(panel_mode, "panel_backend", None)
-    return bool(backend is not None and getattr(backend, "available", False))
+    return bool(backend is not None and backend.available)

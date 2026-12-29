@@ -17,7 +17,11 @@ from .gesture_algorithms import (
     DEFAULT_GESTURE_ALGORITHM_ID,
     normalize_algorithm_id,
 )
+from .gesture_algorithms.base import GestureAlgorithm
 from .gesture_algorithms.loader import evict_algorithm_module, load_algorithm
+Point = tuple[float, float]
+Route = tuple[str, ...]
+
 from .gesture_model import (
     GestureLayout,
     GestureLexicon,
@@ -48,7 +52,7 @@ def key_event_to_gesture_char(
 
 
 class GestureTypingController:
-    def __init__(self, keyboard, grid_overlay):
+    def __init__(self, keyboard: Any, grid_overlay: Any) -> None:
         self.keyboard = keyboard
         self.grid_overlay = grid_overlay
         self.algorithm = None
@@ -77,7 +81,7 @@ class GestureTypingController:
         self._load_initial_algorithm()
         self.gesture_overlay = self.build_overlay()
 
-    def _load_initial_algorithm(self):
+    def _load_initial_algorithm(self) -> None:
         requested_id = normalize_algorithm_id(
             getattr(
                 self.keyboard.input,
@@ -107,7 +111,7 @@ class GestureTypingController:
         self.algorithm = algorithm
         self.algorithm_id = algorithm_id
 
-    def set_algorithm(self, algorithm_id):
+    def set_algorithm(self, algorithm_id: str) -> bool:
         """Load and activate another algorithm, keeping the current on failure."""
         normalized_id = normalize_algorithm_id(algorithm_id)
         if self.algorithm is not None and normalized_id == self.algorithm_id:
@@ -131,7 +135,7 @@ class GestureTypingController:
             evict_algorithm_module(old_id)
         return True
 
-    def _close_algorithm(self, algorithm):
+    def _close_algorithm(self, algorithm: GestureAlgorithm | None) -> None:
         try:
             algorithm.close()
         except Exception as exc:
@@ -139,7 +143,7 @@ class GestureTypingController:
                 "Warning: Could not close gesture algorithm ({exc})."
             )
 
-    def _reset_algorithm(self):
+    def _reset_algorithm(self) -> None:
         if self.algorithm is None:
             return
         try:
@@ -156,7 +160,7 @@ class GestureTypingController:
         self.lexicon = engine
         self._reset_algorithm()
 
-    def _current_lexicon_engine(self):
+    def _current_lexicon_engine(self) -> Any:
         engine = getattr(
             self.keyboard.suggestions_ui, "suggestion_engine", None
         )
@@ -164,7 +168,7 @@ class GestureTypingController:
             self.set_lexicon(engine)
         return engine
 
-    def build_overlay(self):
+    def build_overlay(self) -> Any:
         gesture_overlay = Gtk.DrawingArea()
         gesture_overlay.set_halign(Gtk.Align.FILL)
         gesture_overlay.set_valign(Gtk.Align.FILL)
@@ -184,7 +188,7 @@ class GestureTypingController:
         gesture_overlay.show()
         return gesture_overlay
 
-    def destroy(self):
+    def destroy(self) -> None:
         self.cancel_gesture_feedback_clear()
         self.cancel_feedback_draw()
         self.active_gesture = None
@@ -202,15 +206,15 @@ class GestureTypingController:
             self.gesture_overlay.destroy()
             self.gesture_overlay = None
 
-    def has_committed_text(self):
+    def has_committed_text(self) -> bool:
         return bool(self.gesture_committed_text)
 
-    def clear_committed_text(self):
+    def clear_committed_text(self) -> None:
         self.gesture_committed_text = ""
         self._committed_leading_space = False
         self._auto_space_pending_before_commit = False
 
-    def set_visual_feedback_enabled(self, enabled):
+    def set_visual_feedback_enabled(self, enabled: bool) -> None:
         self.visual_feedback_enabled = bool(enabled)
         if not self.visual_feedback_enabled:
             self.cancel_gesture_feedback_clear()
@@ -227,17 +231,14 @@ class GestureTypingController:
                     self._sample_points(samples), immediate=True
                 )
 
-    def note_non_gesture_key(self):
+    def note_non_gesture_key(self) -> None:
         self.auto_space_pending = False
 
-    def layout_character_for_key(self, key_event):
-        layouts = getattr(self.keyboard, "layouts", None)
-        if layouts is None:
-            return key_event
-        get_labels = getattr(layouts, "get_active_key_labels", None)
-        if get_labels is None:
-            return key_event
-        labels = get_labels() or {}
+    def layout_character_for_key(
+        self, key_event: str
+    ) -> str | None:
+        layouts = self.keyboard.layouts
+        labels = layouts.get_active_key_labels() or {}
         label = labels.get(key_event)
         if isinstance(label, str):
             stripped = label.strip()
@@ -245,27 +246,35 @@ class GestureTypingController:
                 return stripped
         return key_event
 
-    def gesture_char_for_key(self, key_event):
+    def gesture_char_for_key(self, key_event: str) -> str | None:
         return key_event_to_gesture_char(
             key_event,
             self.layout_character_for_key(key_event),
         )
 
-    def can_start_gesture(self, key_event):
+    def can_start_gesture(self, key_event: str) -> bool:
         if self.gesture_char_for_key(key_event) is None:
             return False
         if self.keyboard.suggestions_ui.has_active_command_modifier():
             return False
         return True
 
-    def handle_key_motion(self, widget, event, elapsed_ms=None):
+    def handle_key_motion(
+        self, widget: Any, event: Any, elapsed_ms: float | None = None
+    ) -> bool:
         if self.active_gesture is None or self.active_gesture["widget"] is not widget:
             return False
 
         self.record_gesture_motion(widget, event, elapsed_ms=elapsed_ms)
         return True
 
-    def handle_key_release(self, widget, event, key_event, elapsed_ms=None):
+    def handle_key_release(
+        self,
+        widget: Any,
+        event: Any,
+        key_event: str,
+        elapsed_ms: float | None = None,
+    ) -> bool:
         if self.active_gesture is None or self.active_gesture["widget"] is not widget:
             return False
 
@@ -273,11 +282,11 @@ class GestureTypingController:
         self.finish_gesture(key_event)
         return True
 
-    def refresh_layout_cache(self):
+    def refresh_layout_cache(self) -> None:
         """Mark the geometry snapshot stale; it is rebuilt lazily on demand."""
         self._layout_dirty = True
 
-    def _build_layout_snapshot(self):
+    def _build_layout_snapshot(self) -> GestureLayout:
         keys = []
         gesture_key_sizes = []
         for key_event, button in self.keyboard.grid_ui.key_buttons.items():
@@ -317,30 +326,39 @@ class GestureTypingController:
         self._layout_dirty = False
         return layout
 
-    def _ensure_layout_snapshot(self):
+    def _ensure_layout_snapshot(self) -> GestureLayout:
         if self._layout_dirty or self._layout_snapshot is None:
             return self._build_layout_snapshot()
         return self._layout_snapshot
 
-    def get_reference_key_pitch(self):
+    def get_reference_key_pitch(self) -> float:
         self._ensure_layout_snapshot()
         return self.gesture_key_pitch
 
-    def queue_overlay_draw(self):
+    def queue_overlay_draw(self) -> None:
         if self.gesture_overlay is not None:
             self.gesture_overlay.queue_draw()
 
-    def begin_gesture(self, widget, event, key_event):
+    def begin_gesture(
+        self, widget: Any, event: Any, key_event: str
+    ) -> None:
         point = self.get_gesture_point(widget, event)
         if point is None:
             return
         self.begin_gesture_at(widget, key_event, point)
 
-    def begin_gesture_at(self, widget, key_event, start_point):
+    def begin_gesture_at(
+        self, widget: Any, key_event: str, start_point: Point
+    ) -> None:
         sample = TraceSample(start_point[0], start_point[1], 0.0)
         self.begin_gesture_with_samples(widget, key_event, [sample])
 
-    def begin_gesture_with_samples(self, widget, key_event, samples):
+    def begin_gesture_with_samples(
+        self,
+        widget: Any,
+        key_event: str,
+        samples: Sequence[TraceSample],
+    ) -> None:
         if not samples:
             return
         self.cancel_gesture_feedback_clear()
@@ -357,8 +375,12 @@ class GestureTypingController:
         )
 
     def record_gesture_motion(
-        self, widget, event, elapsed_ms=None, fallback_key_event=None
-    ):
+        self,
+        widget: Any,
+        event: Any,
+        elapsed_ms: float | None = None,
+        fallback_key_event: str | None = None,
+    ) -> None:
         if self.active_gesture is None:
             return
 
@@ -373,8 +395,11 @@ class GestureTypingController:
         )
 
     def record_gesture_point(
-        self, point, elapsed_ms=None, fallback_key_event=None
-    ):
+        self,
+        point: Point | None,
+        elapsed_ms: float | None = None,
+        fallback_key_event: str | None = None,
+    ) -> None:
         if self.active_gesture is None or point is None:
             return
 
@@ -387,11 +412,13 @@ class GestureTypingController:
     ) -> list[tuple[float, float]]:
         return [(sample.x, sample.y) for sample in samples]
 
-    def get_gesture_point(self, widget, event):
+    def get_gesture_point(self, widget: Any, event: Any) -> Point:
         origin_x, origin_y = self.translate_widget_point_to_overlay(widget)
         return (origin_x + event.x, origin_y + event.y)
 
-    def translate_widget_point_to_overlay(self, widget):
+    def translate_widget_point_to_overlay(
+        self, widget: Any
+    ) -> tuple[float, float]:
         translated = widget.translate_coordinates(self.gesture_overlay, 0, 0)
         if translated is not None:
             return translated
@@ -399,7 +426,9 @@ class GestureTypingController:
         allocation = widget.get_allocation()
         return (allocation.x, allocation.y)
 
-    def gesture_ended_outside_keyboard(self, layout, point):
+    def gesture_ended_outside_keyboard(
+        self, layout: GestureLayout, point: TraceSample
+    ) -> bool:
         if layout.width <= 1.0 or layout.height <= 1.0:
             return False
         return (
@@ -409,7 +438,7 @@ class GestureTypingController:
             or point.y > layout.height
         )
 
-    def finish_gesture(self, fallback_key_event):
+    def finish_gesture(self, fallback_key_event: str) -> None:
         active_gesture = self.active_gesture
         self.active_gesture = None
         self.keyboard.input.stop_key_repeat()
@@ -456,9 +485,7 @@ class GestureTypingController:
         self.schedule_gesture_feedback_clear()
 
     def _clear_discarded_gesture_suggestions(self) -> None:
-        suggestions_ui = getattr(self.keyboard, "suggestions_ui", None)
-        if suggestions_ui is None:
-            return
+        suggestions_ui = self.keyboard.suggestions_ui
         suggestions_ui.suggestion_override = None
         suggestions_ui.current_word = ""
         self.clear_committed_text()
@@ -475,15 +502,15 @@ class GestureTypingController:
             return []
 
         engine = self._current_lexicon_engine()
-        if engine is None or not getattr(engine, "loaded", False):
+        if engine is None or not engine.loaded:
             return []
-        words = getattr(engine, "words", None)
+        words = engine.words
         if not words:
             return []
 
         lexicon = GestureLexicon(
             words,
-            getattr(engine, "language", None),
+            engine.language,
             morphology=(
                 engine
                 if isinstance(engine, GestureMorphology)
@@ -509,12 +536,12 @@ class GestureTypingController:
             return []
         return [word for word in result if isinstance(word, str)]
 
-    def apply_word_case(self, word):
+    def apply_word_case(self, word: str) -> str:
         if self.keyboard.input.modifiers["Shift_L"] or self.keyboard.input.modifiers["Shift_R"]:
             return word[:1].upper() + word[1:]
         return word
 
-    def handle_committed_backspace(self):
+    def handle_committed_backspace(self) -> bool:
         if self.gesture_committed_text:
             self.gesture_committed_text = self.gesture_committed_text[:-1]
             if self.gesture_committed_text:
@@ -532,7 +559,7 @@ class GestureTypingController:
             return True
         return False
 
-    def undo_committed_gesture(self):
+    def undo_committed_gesture(self) -> bool:
         if not self.gesture_committed_text:
             return False
         empty_modifiers = {
@@ -555,7 +582,7 @@ class GestureTypingController:
         self.keyboard.suggestions_ui.update_suggestions()
         return True
 
-    def replace_committed_word(self, suggestion):
+    def replace_committed_word(self, suggestion: str) -> bool:
         suggestion = suggestion.strip()
         if not suggestion or not self.gesture_committed_text:
             return False
@@ -578,19 +605,21 @@ class GestureTypingController:
         self.keyboard.suggestions_ui.update_suggestions()
         return True
 
-    def cancel_gesture_feedback_clear(self):
+    def cancel_gesture_feedback_clear(self) -> None:
         if self._gesture_feedback_clear_source is None:
             return
         GLib.source_remove(self._gesture_feedback_clear_source)
         self._gesture_feedback_clear_source = None
 
-    def cancel_feedback_draw(self):
+    def cancel_feedback_draw(self) -> None:
         if self._feedback_draw_source is None:
             return
         GLib.source_remove(self._feedback_draw_source)
         self._feedback_draw_source = None
 
-    def build_feedback_points(self, points):
+    def build_feedback_points(
+        self, points: Sequence[Point]
+    ) -> list[Point]:
         if not points:
             return []
 
@@ -607,13 +636,15 @@ class GestureTypingController:
             feedback_points.append(last_point)
         return feedback_points
 
-    def flush_feedback_draw(self):
+    def flush_feedback_draw(self) -> bool:
         self._feedback_draw_source = None
         self.visible_gesture_points = self.build_feedback_points(self._pending_gesture_points)
         self.queue_overlay_draw()
         return False
 
-    def show_gesture_feedback(self, points, immediate=False):
+    def show_gesture_feedback(
+        self, points: Sequence[Point], immediate: bool = False
+    ) -> None:
         if not self.visual_feedback_enabled:
             return
 
@@ -629,14 +660,14 @@ class GestureTypingController:
                 self.flush_feedback_draw,
             )
 
-    def schedule_gesture_feedback_clear(self):
+    def schedule_gesture_feedback_clear(self) -> None:
         self.cancel_gesture_feedback_clear()
         self._gesture_feedback_clear_source = GLib.timeout_add(
             GESTURE_FEEDBACK_CLEAR_DELAY_MS,
             self.clear_gesture_feedback,
         )
 
-    def clear_gesture_feedback(self):
+    def clear_gesture_feedback(self) -> bool:
         self._gesture_feedback_clear_source = None
         self.cancel_feedback_draw()
         self._pending_gesture_points = []
@@ -653,7 +684,7 @@ class GestureTypingController:
             return feedback
         return DEFAULT_FEEDBACK_STYLE
 
-    def on_gesture_overlay_draw(self, widget, cr):
+    def on_gesture_overlay_draw(self, widget: Any, cr: Any) -> bool:
         if not self.visual_feedback_enabled or not self.visible_gesture_points:
             return False
 
@@ -663,7 +694,9 @@ class GestureTypingController:
         cr.set_line_cap(1)
         cr.set_line_join(1)
 
-        def stroke_path(rgb, alpha, width):
+        def stroke_path(
+            rgb: tuple[int, int, int], alpha: float, width: float
+        ) -> None:
             cr.move_to(start_x, start_y)
             for point_x, point_y in self.visible_gesture_points[1:]:
                 cr.line_to(point_x, point_y)
@@ -690,13 +723,17 @@ class GestureTypingController:
         )
         return False
 
-    def distance_between(self, first_point, second_point):
+    def distance_between(
+        self, first_point: Point, second_point: Point
+    ) -> float:
         return (
             (first_point[0] - second_point[0]) ** 2
             + (first_point[1] - second_point[1]) ** 2
         ) ** 0.5
 
-    def distance_squared(self, first_point, second_point):
+    def distance_squared(
+        self, first_point: Point, second_point: Point
+    ) -> float:
         return ((first_point[0] - second_point[0]) ** 2) + (
             (first_point[1] - second_point[1]) ** 2
         )
