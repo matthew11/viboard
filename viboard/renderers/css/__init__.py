@@ -1,10 +1,12 @@
 """CSS renderer for resolved theme style tokens."""
-
+import logging
 from pathlib import Path
 from string import Template
 
 from ...gtk import GLib, Gtk
 from ...styles.colors import rgba
+
+logger = logging.getLogger(__name__)
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent
 _STYLE_DIR = _TEMPLATE_DIR.parent.parent / "styles"
@@ -106,12 +108,12 @@ class CssRenderer:
         try:
             css = self.build_css(style, tokens, context)
         except (KeyError, ValueError) as exc:
-            print(f"CSS template error: {exc}")
+            logger.warning("CSS template error: %s", exc)
             return False
         try:
             self.css_provider.load_from_data(css.encode("utf-8"))
         except GLib.GError as exc:
-            print(f"CSS Error: {exc.message}")
+            logger.warning("CSS Error: %s", exc.message)
             return False
 
         grid_ui = getattr(self.host, "grid_ui", None)

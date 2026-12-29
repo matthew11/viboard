@@ -1,11 +1,13 @@
 """Theme library manager and theme editor dialogs."""
-
 import copy
+import logging
 import re
 
 from .gtk import Gdk, Gtk
 from .styles import all_styles, get_style
 from .theme_library import DEFAULT_THEME_ID, ThemeLibraryError
+
+logger = logging.getLogger(__name__)
 
 _COLOR_RE = re.compile(r"^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$")
 
@@ -155,6 +157,7 @@ class ThemeEditorDialog:
         try:
             params = self._collect_params()
         except Exception:
+            logger.debug("Recovered from error in ThemeEditorDialog._preview_current", exc_info=True)
             return
         self.host.theme.preview_theme(style_id, params)
         self._preview_active = True

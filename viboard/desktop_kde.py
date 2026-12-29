@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import configparser
 import io
+import logging
 import os
 import re
 from dataclasses import replace
@@ -37,6 +38,8 @@ from .panel_layer_shell import LayerShellPanelBackend
 from .plasma_input_panel import PlasmaInputPanel
 from .plasma_overlay import PlasmaLockscreenOverlay
 from .session import is_wayland_session
+
+logger = logging.getLogger(__name__)
 
 KWIN_RULES_SYSTEM_FILE = "/etc/xdg/kwinrulesrc"
 KWIN_RULE_GEOMETRY_OPTIONS = ("position", "positionrule", "size", "sizerule")
@@ -158,8 +161,9 @@ def write_kwin_rule(config_file=None):
     config_file = config_file or get_kwin_rules_config_file()
     config = _read_kwin_rules(config_file)
     if config is None:
-        print(
-            f"Warning: could not parse {config_file}; leaving KWin rules untouched."
+        logger.warning(
+            "Could not parse %s; leaving KWin rules untouched.",
+            config_file,
         )
         return False
 
@@ -196,7 +200,7 @@ def write_kwin_rule(config_file=None):
         with open(config_file, "w", encoding="utf-8") as handle:
             config.write(handle)
     except OSError as exc:
-        print(f"Warning: could not write {config_file} ({exc}).")
+        logger.warning("Could not write %s (%s).", config_file, exc)
         return False
     return True
 
@@ -227,7 +231,9 @@ def export_kwin_rule(path):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(content)
     except OSError as exc:
-        print(f"Warning: could not write KWin rule export {path} ({exc}).")
+        logger.warning(
+            "Could not write KWin rule export %s (%s).", path, exc
+        )
         return False
     return True
 
@@ -1084,7 +1090,9 @@ class KdeDesktopBackend(DesktopBackend):
                 layout = layouts[index][0]
                 variant = layouts[index][1] if len(layouts[index]) > 1 else ""
         except Exception:
-            pass
+            logger.debug(
+                "Could not evaluate KWin layout script", exc_info=True
+            )
 
         if layout is None:
             try:
@@ -1104,7 +1112,9 @@ class KdeDesktopBackend(DesktopBackend):
                 )
                 layout = result.unpack()[0]
             except Exception:
-                pass
+                logger.debug(
+                    "Could not query KDE keyboard layout", exc_info=True
+                )
 
         if layout is None:
             return None
@@ -1140,6 +1150,7 @@ class KdeDesktopBackend(DesktopBackend):
         try:
             layouts = connection.call_finish(result).unpack()[0]
         except Exception:
+            logger.debug("Recovered from error in KdeDesktopBackend._on_layouts_list", exc_info=True)
             layouts = None
         if layouts is None:
             self._detect_current_layout_async(connection, callback)
@@ -1171,6 +1182,7 @@ class KdeDesktopBackend(DesktopBackend):
                     entry[1] if len(entry) > 1 else "",
                 )
         except Exception:
+            logger.debug("Recovered from error in KdeDesktopBackend._on_layout_index", exc_info=True)
             detected = None
         if detected is None:
             self._detect_current_layout_async(connection, callback)
@@ -1199,6 +1211,7 @@ class KdeDesktopBackend(DesktopBackend):
         try:
             detected = connection.call_finish(result).unpack()[0]
         except Exception:
+            logger.debug("Recovered from error in KdeDesktopBackend._on_current_layout", exc_info=True)
             detected = None
         if detected is None:
             callback(None)

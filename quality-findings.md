@@ -152,7 +152,7 @@
 | ID | Feladat | Állapot | Megjegyzés / ellenőrzés |
 |---|---|---|---|
 | P0.1 | Lint + typecheck + coverage kapuk | Kész | `ruff 0.17.8`, `mypy 2.5.0`, `pytest-cov 7.1.0`; CI `quality` job + coverage baseline 78.0% |
-| P0.2 | Logging és hibaelnyelés | TODO | – |
+| P0.2 | Logging és hibaelnyelés | Kész | központi logging setup, 0 `print()`, minden széles kivétel naplózva/kezelve |
 | P0.3 | Hotspot-refaktorok | TODO | – |
 
 ### P0.1 részletek (2026-12-29)
@@ -165,6 +165,15 @@
 - **Dokumentáció:** `docs/development.md` frissítve a venv-es fejlesztői környezettel, lint/typecheck parancsokkal, célzott tesztfuttatással és coverage használattal.
 - **Ellenőrzés:** `ruff check viboard tests` zöld; `mypy` zöld (19 fájl); érintett célzott tesztek (7 fájl, 120 teszt) headless GNOME Shell alatt zöldek; teljes suite headless GNOME Shell alatt sikeres, coverage 78,7%. Megjegyzés: a helyi xdist futtatás a PyGObject warning szerializálása miatt belső hibával elhasalt, ezért a teljes suite sorosan futott; a CI továbbra is soros.
 - **Következő lépés:** P0.2 (logging + hibaelnyelés), majd P0.3 hotspot-refaktorok; a mypy scope bővítése a P0.2 után `dictionaries`, `settings_io`, `backdrop_kde` modulokkal.
+
+### P0.2 részletek (2026-12-29)
+
+- **Logging infrastruktúra:** új `viboard/logging_setup.py` (`configure_logging()`, `best_effort()`, `VIBOARD_LOG_LEVEL`, default `INFO`, `LEVEL: message` formátum stderr-re); bekötve az `app.main()` belépési ponton. 35 modul használ modulonkénti `logging.getLogger(__name__)` loggert.
+- **Print eltávolítás:** minden termelési `print()` lecserélve logger hívásra (warning/info/debug szintek); a CLI help/usage és a `pre_generation` JSON-lines stdout protokoll érintetlen. Ruff `T20` szabály és AST-alapú policy teszt védi a visszaregreszsziót.
+- **Kivételkezelés:** a 45 csendes `except Exception: pass` megszűnt; minden széles `except Exception` handler naplóz (`exc_info=True`) vagy továbbdob, illetve a tray hibakezelő útvonala warningot naplóz. A burok nagy része debug szintű „Recovered from error in …” üzenetet kapott, a user-facing hibák warning/info szinten maradtak. Nincs csendes széles kivétel.
+- **Tesztek:** új `tests/test_logging_setup.py` (idempotencia, env szint, fallback, `best_effort`, `NullInputBackend` caplog, print/silent-exception policy). Célzott érintett tesztek: 208 GUI/desktop/settings teszt headless GNOME Shell alatt zöld; a teljes suite headless GNOME Shell alatt sikeres, coverage 78,5% (a 78,0%-os küszöb teljesül).
+- **Docs:** `docs/development.md` logging szakasz és `docs/troubleshooting.md` `VIBOARD_LOG_LEVEL=DEBUG` útmutató; `meson.build` tartalmazza az új modult; mypy scope 20 fájlra bővült a `logging_setup.py`-val.
+- **Következő lépés:** P0.3 hotspot-refaktorok; a mypy scope bővítése `dictionaries`, `settings_io`, `backdrop_kde` modulokkal.
 
 ---
 

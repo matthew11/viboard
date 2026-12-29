@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .context import ControllerBase
@@ -17,6 +18,8 @@ from .panel import (
     WINDOW_MODE_DOCK_BOTTOM,
     WINDOW_MODE_DOCK_TOP,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class PanelModeController(ControllerBase):
@@ -210,6 +213,7 @@ class PanelModeController(ControllerBase):
                 self.current_monitor, self.dock_edge
             )
         except Exception:
+            logger.debug("Recovered from error in PanelModeController.ensure_resize_guide", exc_info=True)
             self._resize_guide = None
         return self._resize_guide
 
@@ -227,6 +231,7 @@ class PanelModeController(ControllerBase):
                 )
             )
         except Exception:
+            logger.debug("Recovered from error in PanelModeController.update_resize_guide", exc_info=True)
             return False
 
     def hide_resize_guide(self) -> bool:
@@ -236,6 +241,7 @@ class PanelModeController(ControllerBase):
         try:
             return bool(self.panel_backend.hide_resize_guide(guide))
         except Exception:
+            logger.debug("Recovered from error in PanelModeController.hide_resize_guide", exc_info=True)
             return False
 
     def destroy_resize_guide(self) -> bool:
@@ -249,6 +255,7 @@ class PanelModeController(ControllerBase):
                 self.panel_backend.destroy_resize_guide(guide)
             )
         except Exception:
+            logger.debug("Recovered from error in PanelModeController.destroy_resize_guide", exc_info=True)
             return False
 
     def get_dock_resize_start_height(self):
@@ -399,7 +406,9 @@ class PanelModeController(ControllerBase):
         try:
             self.panel_backend.refresh_outputs()
         except Exception:
-            pass
+            logger.debug(
+                "Could not refresh panel outputs", exc_info=True
+            )
         monitor, connector = self.panel_backend.resolve_monitor(
             self.host.dock_monitor, self.host.dock_last_output
         )
@@ -532,7 +541,9 @@ class PanelModeController(ControllerBase):
             try:
                 self.panel_backend.close()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not close panel backend", exc_info=True
+                )
         self.is_docked = False
         self.manages_window_geometry = False
         self.dock_edge = None
@@ -561,7 +572,7 @@ class PanelModeController(ControllerBase):
             ):
                 application.rebuild_normal_window()
             else:
-                print(
+                logger.info(
                     "Window placement changed; restart viboard to apply it."
                 )
             return False

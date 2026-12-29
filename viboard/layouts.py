@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import os
 from collections import namedtuple
@@ -6,6 +7,8 @@ from dataclasses import dataclass
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
 from .keymaps import DEFAULT_KEY_MAP
+
+logger = logging.getLogger(__name__)
 
 KeyAlternative = namedtuple("KeyAlternative", "key_event label")
 
@@ -132,7 +135,11 @@ def discover_layouts(user_layout_dir=USER_LAYOUT_DIR):
                 try:
                     metadata = _extract_layout_metadata(path)
                 except (OSError, ValueError) as exc:
-                    print(f"Warning: Could not load keyboard layout {path} ({exc}).")
+                    logger.warning(
+                        "Could not load keyboard layout %s (%s).",
+                        path,
+                        exc,
+                    )
                     metadata = _fallback_layout_metadata(path)
 
                 layouts[metadata["id"]] = metadata
@@ -166,9 +173,10 @@ def discover_language_metadata(user_layout_dir=USER_LAYOUT_DIR):
                 with open(metadata_path, "r", encoding="utf-8") as metadata_file:
                     metadata = json.load(metadata_file)
             except (OSError, ValueError) as exc:
-                print(
-                    f"Warning: Could not load language metadata "
-                    f"{metadata_path} ({exc})."
+                logger.warning(
+                    "Could not load language metadata %s (%s).",
+                    metadata_path,
+                    exc,
                 )
                 continue
 

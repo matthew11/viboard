@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import logging
 from collections.abc import Sequence
 from typing import Any
 
 from .backdrop import BackdropBackend
 from .panel_x11 import X11DisplayConnection
+
+logger = logging.getLogger(__name__)
 
 BLUR_REGION_PROPERTY = "_KDE_NET_WM_BLUR_BEHIND_REGION"
 WL_MARSHAL_FLAG_DESTROY = 1
@@ -28,6 +31,7 @@ def _gobject_pointer(obj: Any) -> int | None:
         ]
         return pycapsule_get_pointer(capsule, None)
     except Exception:
+        logger.debug("Recovered from error in _gobject_pointer", exc_info=True)
         return None
 
 
@@ -53,6 +57,7 @@ class X11BackdropBlur(BackdropBackend):
 
             xid = int(GdkX11.X11Window.get_xid(gdk_window))
         except Exception:
+            logger.debug("Recovered from error in X11BackdropBlur._ensure", exc_info=True)
             return False
         connection = X11DisplayConnection()
         if not connection.open():
@@ -69,6 +74,7 @@ class X11BackdropBlur(BackdropBackend):
         try:
             scale = max(1, int(self.host.get_scale_factor()))
         except Exception:
+            logger.debug("Recovered from error in X11BackdropBlur.set_region", exc_info=True)
             scale = 1
         values = []
         for x, y, width, height in rects:
@@ -300,7 +306,7 @@ class _WaylandABI:
         try:
             self.lib.wl_display_flush(display)
         except Exception:
-            pass
+            logger.debug("Wayland display flush failed", exc_info=True)
 
 
 _ABI = None
@@ -371,6 +377,7 @@ class WaylandBackdropBlur(BackdropBackend):
             self._abi = _wayland_abi()
             self._gdk = _gdk_library()
         except Exception:
+            logger.debug("Recovered from error in WaylandBackdropBlur._init", exc_info=True)
             self._failed = True
             return False
         display, _surface = self._get_pointers()
@@ -407,6 +414,7 @@ class WaylandBackdropBlur(BackdropBackend):
             try:
                 iface = interface_name.decode("utf-8")
             except Exception:
+                logger.debug("Recovered from error in WaylandBackdropBlur._init.on_global", exc_info=True)
                 return
             globals_by_name[iface] = (int(name), int(version))
 
@@ -500,13 +508,14 @@ class WaylandBackdropBlur(BackdropBackend):
             _display, surface = self._get_pointers()
             return surface or None
         except Exception:
+            logger.debug("Recovered from error in WaylandBackdropBlur._current_surface", exc_info=True)
             return None
 
     def _queue_redraw(self) -> None:
         try:
             self.host.queue_draw()
         except Exception:
-            pass
+            logger.debug("Backdrop redraw queueing failed", exc_info=True)
 
     def _surface_commit(self, surface: Any) -> None:
         abi = self._abi
@@ -530,7 +539,7 @@ class WaylandBackdropBlur(BackdropBackend):
                 [],
             )
         except Exception:
-            pass
+            logger.debug("Wayland surface commit failed", exc_info=True)
 
     def _clear_blur(self, commit: bool = True) -> None:
         if self._blur is None:
@@ -676,19 +685,24 @@ class WaylandBackdropBlur(BackdropBackend):
         try:
             self.clear()
         except Exception:
-            pass
+            logger.debug("Could not clear backdrop before close", exc_info=True)
         abi = self._abi
         for proxy, _name in ((self._manager, "manager"),):
             if proxy:
                 try:
                     abi.lib.wl_proxy_destroy(proxy)
                 except Exception:
-                    pass
+                    logger.debug(
+                        "Could not destroy Wayland proxy", exc_info=True
+                    )
         if self._compositor:
             try:
                 abi.lib.wl_proxy_destroy(self._compositor)
             except Exception:
-                pass
+                logger.debug(
+                    "Could not destroy Wayland compositor proxy",
+                    exc_info=True,
+                )
         self._manager = None
         self._compositor = None
         self._blur = None
@@ -697,7 +711,9 @@ class WaylandBackdropBlur(BackdropBackend):
             try:
                 abi.lib.wl_event_queue_destroy(self._queue)
             except Exception:
-                pass
+                logger.debug(
+                    "Could not destroy Wayland event queue", exc_info=True
+                )
         self._queue = None
         self._display = None
         self._listener = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -21,6 +22,8 @@ from .styles.colors import (
     relative_luminance,
 )
 from .theme_library import DEFAULT_THEME_ID, Theme, ThemeLibrary
+
+logger = logging.getLogger(__name__)
 
 
 class ThemeController:
@@ -79,6 +82,7 @@ class ThemeController:
         try:
             feedback = style.resolve_feedback(params)
         except Exception:
+            logger.debug("Recovered from error in ThemeController.get_feedback_style", exc_info=True)
             return DEFAULT_FEEDBACK_STYLE
         if isinstance(feedback, FeedbackStyle):
             return feedback
@@ -103,6 +107,7 @@ class ThemeController:
         try:
             normalized = style.normalize_params(dict(params))
         except Exception:
+            logger.debug("Recovered from error in ThemeController.preview_theme", exc_info=True)
             return False
         self._preview = (style, normalized)
         return self.apply_css()

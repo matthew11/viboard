@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -101,6 +102,8 @@ from .xkb_layouts import (
     DEFAULT_STYLE,
     STYLES,
 )
+
+logger = logging.getLogger(__name__)
 
 GENERATION_LIMITS_RESET_RESPONSE = 101
 
@@ -2026,6 +2029,7 @@ class SettingsDialogController(ControllerBase):
         try:
             status = self.host.desktop.get_support_status()
         except Exception:
+            logger.debug("Recovered from error in SettingsDialogController.sync_support_status", exc_info=True)
             status = None
         if status is None:
             label.set_text("")
@@ -2411,7 +2415,9 @@ class SettingsDialogController(ControllerBase):
         try:
             dialog.destroy()
         except Exception:
-            pass
+            logger.debug(
+                "Could not destroy generation limits dialog", exc_info=True
+            )
         self._clear_generation_limits_state()
 
     def on_generation_limits_dialog_destroy(self, dialog: Any) -> None:
@@ -4323,6 +4329,11 @@ class SettingsDialogController(ControllerBase):
                 arrangement=arrangement,
             )
         except Exception as exc:
+            logger.debug(
+                "Recovered from error in "
+                "SettingsDialogController.on_settings_regenerate_xkb_clicked",
+                exc_info=True,
+            )
             message = f"Could not regenerate layouts: {exc}"
         if status is not None:
             status.set_text(message)

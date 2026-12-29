@@ -1,5 +1,5 @@
 """Layout selection, orientation handling and key-map helpers."""
-
+import logging
 import os
 import unicodedata
 
@@ -27,6 +27,8 @@ from .layouts import (
     get_layout_choices,
     load_keyboard_layout,
 )
+
+logger = logging.getLogger(__name__)
 
 KEY_ALTERNATIVE_NAMES = frozenset(F_KEYS) | {
     "Esc",
@@ -378,17 +380,20 @@ class LayoutController(ControllerBase):
                 try:
                     monitor = display.get_monitor_at_window(window)
                 except Exception:
+                    logger.debug("Recovered from error in LayoutController.get_screen_orientation", exc_info=True)
                     monitor = None
             if monitor is None:
                 try:
                     monitor = display.get_primary_monitor()
                 except Exception:
+                    logger.debug("Recovered from error in LayoutController.get_screen_orientation", exc_info=True)
                     monitor = None
             if monitor is None:
                 try:
                     if display.get_n_monitors() > 0:
                         monitor = display.get_monitor(0)
                 except Exception:
+                    logger.debug("Recovered from error in LayoutController.get_screen_orientation", exc_info=True)
                     monitor = None
 
         if monitor is not None:
@@ -684,6 +689,7 @@ class LayoutController(ControllerBase):
                     else None
                 )
             except Exception:
+                logger.debug("Recovered from error in LayoutController._discover_altgr_maps", exc_info=True)
                 keymap = None
 
             if keymap is not None:
@@ -774,6 +780,7 @@ class LayoutController(ControllerBase):
                                 if len(ch) == 1 and ch.isprintable():
                                     altgr_shift_map[key_event] = ch
                         except Exception:
+                            logger.debug("Recovered from error in LayoutController._discover_altgr_maps", exc_info=True)
                             continue
 
         # Layout-declared values win over the live keymap.
@@ -1046,7 +1053,9 @@ class LayoutController(ControllerBase):
                     if key_event in visible:
                         add(key_event, char)
             else:
-                print(f"Warning: Unknown alternative_include group: {group}")
+                logger.warning(
+                    "Unknown alternative_include group: %s", group
+                )
 
         return alternatives
 
@@ -1090,9 +1099,10 @@ class LayoutController(ControllerBase):
         self.key_alternatives = resolved
         if skipped:
             formatted = ", ".join(repr(char) for char in skipped)
-            print(
-                "Warning: Unreachable alternatives in layout "
-                f"'{self.keyboard_layout}': {formatted}"
+            logger.warning(
+                "Unreachable alternatives in layout '%s': %s",
+                self.keyboard_layout,
+                formatted,
             )
 
     def _collect_hidden_row_keys(

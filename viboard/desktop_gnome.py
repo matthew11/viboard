@@ -10,6 +10,7 @@ support installer can copy/enable the bundled extension per user.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import replace
 
@@ -32,6 +33,8 @@ from .gnome_extension import (
     write_extension_archive,
 )
 from .session import is_wayland_session
+
+logger = logging.getLogger(__name__)
 
 
 class GnomeDesktopBackend(DesktopBackend):
@@ -76,6 +79,7 @@ class GnomeDesktopBackend(DesktopBackend):
                 "changed", self._on_input_sources_changed
             )
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend.start", exc_info=True)
             self._settings = None
             self._settings_signal_id = None
 
@@ -91,6 +95,7 @@ class GnomeDesktopBackend(DesktopBackend):
             )
             self._bridge.start()
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend.start", exc_info=True)
             self._bridge = None
         self.capabilities = self._compose_bridge_capabilities()
 
@@ -101,7 +106,9 @@ class GnomeDesktopBackend(DesktopBackend):
             try:
                 bridge.shutdown()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not shut down GNOME bridge", exc_info=True
+                )
         if (
             self._settings is not None
             and self._settings_signal_id is not None
@@ -160,7 +167,9 @@ class GnomeDesktopBackend(DesktopBackend):
         try:
             bridge.set_keyboard_visible(bool(visible))
         except Exception:
-            pass
+            logger.debug(
+                "Could not sync GNOME keyboard visibility", exc_info=True
+            )
 
     def set_shell_indicator_visible(self, visible):
         bridge = self._bridge
@@ -173,7 +182,9 @@ class GnomeDesktopBackend(DesktopBackend):
         try:
             bridge.set_indicator_visible(bool(visible))
         except Exception:
-            pass
+            logger.debug(
+                "Could not sync GNOME indicator visibility", exc_info=True
+            )
 
     def _dispatch_callback(self, name, *args):
         callbacks = self.callbacks
@@ -239,11 +250,13 @@ class GnomeDesktopBackend(DesktopBackend):
                 "org.gnome.desktop.input-sources"
             )
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
             return None
 
         try:
             mru_sources = settings.get_value("mru-sources").unpack()
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
             mru_sources = []
         if mru_sources:
             source = self._parse_source(mru_sources[0])
@@ -253,6 +266,7 @@ class GnomeDesktopBackend(DesktopBackend):
         try:
             sources = settings.get_value("sources").unpack()
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
             sources = []
         if not sources:
             return None
@@ -260,6 +274,7 @@ class GnomeDesktopBackend(DesktopBackend):
         try:
             current = int(settings.get_value("current").unpack())
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend._detect_from_settings", exc_info=True)
             current = 0
         if 0 <= current < len(sources):
             source = self._parse_source(sources[current])
@@ -291,7 +306,7 @@ class GnomeDesktopBackend(DesktopBackend):
             )
             model = settings.get_value("xkb-model").unpack() or ""
         except Exception:
-            pass
+            logger.debug("Could not read GNOME XKB settings", exc_info=True)
         if options or model:
             return options, model or "pc105"
         return (), "pc105"
@@ -314,6 +329,7 @@ class GnomeDesktopBackend(DesktopBackend):
             enabled = list(settings.get_strv("enabled-extensions"))
             disabled = list(settings.get_strv("disabled-extensions"))
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend._extension_enabled_state", exc_info=True)
             return "unknown"
         if EXTENSION_UUID in disabled:
             return "disabled"
@@ -327,6 +343,7 @@ class GnomeDesktopBackend(DesktopBackend):
             enabled = list(settings.get_strv("enabled-extensions"))
             disabled = list(settings.get_strv("disabled-extensions"))
         except Exception:
+            logger.debug("Recovered from error in GnomeDesktopBackend._ensure_extension_enabled", exc_info=True)
             return False
         changed = False
         if EXTENSION_UUID not in enabled:

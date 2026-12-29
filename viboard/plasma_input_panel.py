@@ -10,9 +10,9 @@ This module creates a separate 1x1 transparent input-panel overlay surface.
 Mapping it while the real keyboard window is visible makes KWin report the
 keyboard as visible, so the Plasma applet tracks and can hide Viboard.
 """
-
 import ctypes
 import ctypes.util
+import logging
 import mmap
 import os
 
@@ -26,6 +26,8 @@ from .plasma_overlay import (
     _gpointer,
 )
 from .session import is_wayland_session
+
+logger = logging.getLogger(__name__)
 
 
 def _interface_ptr(interface):
@@ -153,9 +155,10 @@ class PlasmaInputPanel:
             result = panel._probe()
         except Exception as exc:
             panel.destroy()
-            print(
-                "Warning: could not create the Plasma input-panel surface "
-                f"({exc}); the Plasma keyboard applet will not track Viboard."
+            logger.warning(
+                "Could not create the Plasma input-panel surface (%s); "
+                "the Plasma keyboard applet will not track Viboard.",
+                exc,
             )
             return None
         if result is None:
@@ -489,7 +492,9 @@ class PlasmaInputPanel:
                     ctypes.c_void_p(self._display)
                 )
         except Exception:
-            pass
+            logger.debug(
+                "Could not disconnect Wayland display", exc_info=True
+            )
         self._display = None
         self._own_display = False
         if self._shm_map is not None:

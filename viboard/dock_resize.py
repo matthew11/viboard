@@ -1,7 +1,10 @@
 """Resize handle for the docked keyboard panel."""
+import logging
 
 from .gtk import Gdk, Gtk
 from .panel import DOCK_RESIZE_HANDLE_HEIGHT_DEFAULT
+
+logger = logging.getLogger(__name__)
 
 
 class DockResizeHandle(Gtk.EventBox):
@@ -161,6 +164,7 @@ class DockResizeHandle(Gtk.EventBox):
         try:
             self.preview_offset_y(offset_y)
         except Exception:
+            logger.debug("Recovered from error in DockResizeHandle.on_drag_end", exc_info=True)
             self._abort_drag()
             return
         self._dragging = False

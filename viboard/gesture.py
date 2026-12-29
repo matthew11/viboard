@@ -8,6 +8,7 @@ the input interaction and the visible/committed result.
 
 from __future__ import annotations
 
+import logging
 import unicodedata
 from collections.abc import Sequence
 from typing import Any
@@ -29,6 +30,8 @@ from .gesture_model import (
 )
 from .gtk import GLib, Gtk
 from .styles.base import DEFAULT_FEEDBACK_STYLE, FeedbackStyle
+
+logger = logging.getLogger(__name__)
 
 Point = tuple[float, float]
 Route = tuple[str, ...]
@@ -92,9 +95,10 @@ class GestureTypingController:
         try:
             algorithm_id, algorithm = load_algorithm(requested_id)
         except Exception as exc:
-            print(
-                "Warning: Could not load gesture algorithm "
-                f"'{requested_id}' ({exc})."
+            logger.warning(
+                "Could not load gesture algorithm '%s' (%s).",
+                requested_id,
+                exc,
             )
             if requested_id == DEFAULT_GESTURE_ALGORITHM_ID:
                 return
@@ -103,9 +107,9 @@ class GestureTypingController:
                     DEFAULT_GESTURE_ALGORITHM_ID
                 )
             except Exception as fallback_exc:
-                print(
-                    "Warning: Could not load default gesture algorithm "
-                    f"({fallback_exc})."
+                logger.warning(
+                    "Could not load default gesture algorithm (%s).",
+                    fallback_exc,
                 )
                 return
         self.algorithm = algorithm
@@ -120,9 +124,10 @@ class GestureTypingController:
         try:
             new_id, new_algorithm = load_algorithm(normalized_id)
         except Exception as exc:
-            print(
-                "Warning: Could not load gesture algorithm "
-                f"'{normalized_id}' ({exc})."
+            logger.warning(
+                "Could not load gesture algorithm '%s' (%s).",
+                normalized_id,
+                exc,
             )
             return False
 
@@ -141,8 +146,8 @@ class GestureTypingController:
         try:
             algorithm.close()
         except Exception as exc:
-            print(
-                f"Warning: Could not close gesture algorithm ({exc})."
+            logger.warning(
+                "Could not close gesture algorithm (%s).", exc
             )
 
     def _reset_algorithm(self) -> None:
@@ -151,8 +156,8 @@ class GestureTypingController:
         try:
             self.algorithm.reset()
         except Exception as exc:
-            print(
-                f"Warning: Could not reset gesture algorithm ({exc})."
+            logger.warning(
+                "Could not reset gesture algorithm (%s).", exc
             )
 
     def set_lexicon(self, engine: Any) -> None:
@@ -530,9 +535,8 @@ class GestureTypingController:
         try:
             result = algorithm.decode(request)
         except Exception as exc:
-            print(
-                "Warning: Gesture algorithm failed during decoding "
-                f"({exc})."
+            logger.warning(
+                "Gesture algorithm failed during decoding (%s).", exc
             )
             return []
         if not result:
@@ -696,6 +700,7 @@ class GestureTypingController:
         try:
             feedback = self.keyboard.theme.get_feedback_style()
         except Exception:
+            logger.debug("Recovered from error in GestureTypingController._feedback_style", exc_info=True)
             feedback = None
         if isinstance(feedback, FeedbackStyle):
             return feedback

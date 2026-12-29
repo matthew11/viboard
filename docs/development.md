@@ -24,6 +24,10 @@ Run the checks from the source checkout:
 
 Ruff configuration and the current mypy scope live in `pyproject.toml`. The mypy gate starts with the typed core modules and is expanded module by module; add newly typed modules to the `files` list when they are clean. CI runs the same two checks in a separate `quality` job and enforces a coverage baseline from the pytest job.
 
+## Logging
+
+Modules log through `logging.getLogger(__name__)` under the `viboard` logger configured by `viboard/logging_setup.py` at application startup. The default level is `INFO`; set `VIBOARD_LOG_LEVEL=DEBUG` for detailed diagnostics, including recoverable desktop-integration errors. Logs are written to `stderr`, while the `pre_generation` worker keeps its JSON-lines protocol on `stdout`. For optional operations that are allowed to fail without aborting the caller, use `best_effort(...)` from `viboard.logging_setup` instead of a silent `except Exception: pass`.
+
 ## What's new since the vboard fork
 
 Viboard started as a fork of vboard and has since grown its own feature set and architecture. The larger additions include:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import logging
 import os
 import re
 import shutil
@@ -43,6 +44,8 @@ from .pre_generation import (
     read_cache_with_status,
     write_cache,
 )
+
+logger = logging.getLogger(__name__)
 
 DICTIONARY_SEARCH_DIRS = (
     os.path.expanduser("~/.local/share/hunspell"),
@@ -509,7 +512,9 @@ class HunspellDictionary(DictionaryEngine):
             try:
                 callback(self)
             except Exception as exc:  # pragma: no cover - defensive
-                print(f"Warning: dictionary load listener failed ({exc}).")
+                logger.warning(
+                    "Dictionary load listener failed (%s).", exc
+                )
 
     def add_pre_generated_listener(
         self, callback: Callable[[DictionaryEngine], None]
@@ -526,9 +531,8 @@ class HunspellDictionary(DictionaryEngine):
             try:
                 callback(self)
             except Exception as exc:  # pragma: no cover - defensive
-                print(
-                    "Warning: pre-generation listener failed "
-                    f"({exc})."
+                logger.warning(
+                    "Pre-generation listener failed (%s).", exc
                 )
 
     def retry(self) -> bool:
@@ -667,10 +671,11 @@ class HunspellDictionary(DictionaryEngine):
         if self.dictionary_path is None:
             self.load_error = "missing"
             if self.language:
-                print(
-                    "Warning: No Hunspell dictionary found for language "
-                    f"'{self.language}'. Install the matching hunspell-* "
-                    "package to enable suggestions."
+                logger.warning(
+                    "No Hunspell dictionary found for language '%s'. "
+                    "Install the matching hunspell-* package to enable "
+                    "suggestions.",
+                    self.language,
                 )
             return
 
@@ -678,9 +683,10 @@ class HunspellDictionary(DictionaryEngine):
             words = self._parse_dictionary_file()
         except OSError as exc:
             if not self._stop.is_set():
-                print(
-                    "Warning: Could not read Hunspell dictionary "
-                    f"({exc}). Suggestions disabled."
+                logger.warning(
+                    "Could not read Hunspell dictionary (%s). "
+                    "Suggestions disabled.",
+                    exc,
                 )
                 self.dictionary_path = None
                 self.load_error = str(exc)
@@ -839,9 +845,10 @@ class HunspellDictionary(DictionaryEngine):
                     self._stop.is_set,
                 )
                 if not written and not self._stop.is_set():
-                    print(
-                        "Warning: Could not write pre-generated cache for "
-                        f"language '{self.language}'."
+                    logger.warning(
+                        "Could not write pre-generated cache for "
+                        "language '%s'.",
+                        self.language,
                     )
                 combined = set(self.words or ())
                 combined.update(expanded)
@@ -853,27 +860,32 @@ class HunspellDictionary(DictionaryEngine):
             elif status == "cancelled":
                 self.pre_generate_status = "cancelled"
                 self.pre_generate_error = reason
-                print(
-                    "Pre-generation cancelled for language "
-                    f"'{self.language}'. Using on-demand inflected "
-                    "forms; no cache was written."
+                logger.info(
+                    "Pre-generation cancelled for language '%s'. "
+                    "Using on-demand inflected forms; no cache was "
+                    "written.",
+                    self.language,
                 )
             elif status == "limit":
                 self.pre_generate_status = "limit"
                 self.pre_generate_error = reason
-                print(
-                    "Warning: Pre-generation limit exceeded "
-                    f"({reason}) for language '{self.language}' "
-                    f"(configured limit: {self.pre_generate_limit} words). "
-                    "Using on-demand inflected forms; no cache was written."
+                logger.warning(
+                    "Pre-generation limit exceeded (%s) for language '%s' "
+                    "(configured limit: %s words). Using on-demand "
+                    "inflected forms; no cache was written.",
+                    reason,
+                    self.language,
+                    self.pre_generate_limit,
                 )
             else:
                 self.pre_generate_status = "failed"
                 self.pre_generate_error = reason
-                print(
-                    "Warning: Could not pre-generate inflected forms for "
-                    f"language '{self.language}' ({reason}). Using "
-                    "on-demand forms; no cache was written."
+                logger.warning(
+                    "Could not pre-generate inflected forms for language "
+                    "'%s' (%s). Using on-demand forms; no cache was "
+                    "written.",
+                    self.language,
+                    reason,
                 )
         finally:
             with self._state_lock:
@@ -1175,9 +1187,11 @@ class HunspellDictionary(DictionaryEngine):
                     entries[word] = (route, combined)
         except (OSError, UnsupportedAffixError) as exc:
             if not self._stop.is_set():
-                print(
-                    "Warning: Could not process Hunspell affixes for "
-                    f"{self.dictionary_path} ({exc}). Using base words."
+                logger.warning(
+                    "Could not process Hunspell affixes for %s (%s). "
+                    "Using base words.",
+                    self.dictionary_path,
+                    exc,
                 )
             return
 

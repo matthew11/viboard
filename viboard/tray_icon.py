@@ -3,7 +3,7 @@
 The D-Bus menu protocol lives next to the icon class because both are
 only used by the tray integration.
 """
-
+import logging
 import os
 
 from .constants import (
@@ -17,6 +17,8 @@ from .constants import (
 )
 from .gtk import Gio, GLib
 from .widgets import resolve_menu_icon_name
+
+logger = logging.getLogger(__name__)
 
 STATUS_NOTIFIER_ITEM_XML = """
 <node>
@@ -617,5 +619,8 @@ class StatusNotifierTrayIcon:
                     None,
                 )
             except Exception:
-                pass
+                logger.debug(
+                    "Could not release StatusNotifier bus name",
+                    exc_info=True,
+                )
             self.name_acquired = False

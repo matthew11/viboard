@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -9,6 +10,8 @@ from typing import Any
 
 from .gtk import GLib
 from .styles.base import StyleSpec
+
+logger = logging.getLogger(__name__)
 
 BackdropRect = tuple[int, int, int, int]
 
@@ -94,7 +97,9 @@ class BackdropController:
         try:
             GLib.source_remove(self._reapply_source)
         except Exception:
-            pass
+            logger.debug(
+                "Could not remove backdrop reapply source", exc_info=True
+            )
         self._reapply_source = None
 
     def _schedule_region_reapply(self) -> None:
@@ -150,7 +155,7 @@ class BackdropController:
         try:
             backend.suspend()
         except Exception:
-            pass
+            logger.debug("Could not suspend backdrop backend", exc_info=True)
 
     def _on_unmap_event(self, _widget: Any, _event: Any) -> bool:
         self._suspend_backend()
@@ -175,11 +180,15 @@ class BackdropController:
             try:
                 backend.clear()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not clear backdrop backend", exc_info=True
+                )
             try:
                 backend.close()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not close backdrop backend", exc_info=True
+                )
 
     def refresh(self) -> None:
         """Re-apply the current effect using the latest window geometry."""
@@ -209,7 +218,7 @@ class BackdropController:
         try:
             effects = style.resolve_effects(self._params)
         except Exception as exc:
-            print(f"Theme effect error: {exc}")
+            logger.warning("Theme effect error: %s", exc)
             return {}
         return effects if isinstance(effects, dict) else {}
 
@@ -274,11 +283,11 @@ class BackdropController:
             try:
                 backend = desktop.create_backdrop_blur(self.host)
             except Exception as exc:
-                print(f"Backdrop backend error: {exc}")
+                logger.warning("Backdrop backend error: %s", exc)
             if backend is not None and not isinstance(
                 backend, BackdropBackend
             ):
-                print(
+                logger.warning(
                     "Backdrop backend error: create_backdrop_blur() "
                     "returned an object that does not implement "
                     "BackdropBackend."
@@ -321,7 +330,7 @@ class BackdropController:
         try:
             applied = self._backend.set_region(region)
         except Exception as exc:
-            print(f"Backdrop blur update failed: {exc}")
+            logger.warning("Backdrop blur update failed: %s", exc)
             applied = False
         if not applied:
             # The window surface may not be ready yet during a map event;
@@ -340,4 +349,6 @@ class BackdropController:
             try:
                 backend.clear()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not clear backdrop backend", exc_info=True
+                )

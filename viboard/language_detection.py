@@ -1,7 +1,10 @@
 """System language and keyboard layout detection."""
+import logging
 
 from .constants import DEFAULT_KEYBOARD_LAYOUT
 from .context import ControllerBase
+
+logger = logging.getLogger(__name__)
 
 
 class LanguageDetectionController(ControllerBase):
@@ -63,6 +66,7 @@ class LanguageDetectionController(ControllerBase):
 
             language = xkb_layouts.resolve_language(layout, variant)
         except Exception:
+            logger.debug("Recovered from error in LanguageDetectionController.resolve_xkb_language", exc_info=True)
             language = None
         if language:
             return language
@@ -143,9 +147,11 @@ class LanguageDetectionController(ControllerBase):
                     or next(iter(ids.values()), None)
                 )
         except Exception as exc:
-            print(
-                "Warning: Could not use the system keyboard layout "
-                f"{layout}/{variant} ({exc})."
+            logger.warning(
+                "Could not use the system keyboard layout %s/%s (%s).",
+                layout,
+                variant,
+                exc,
             )
             target = None
             generation_error = exc

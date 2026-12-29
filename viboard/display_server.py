@@ -8,10 +8,13 @@ the X11 XKB layout fallback.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 
 from . import session
+
+logger = logging.getLogger(__name__)
 
 
 def _noop_panel(reason):
@@ -110,12 +113,14 @@ class X11DisplayServerBackend(DisplayServerBackend):
         try:
             return detector.detect()
         except Exception:
+            logger.debug("Recovered from error in X11DisplayServerBackend.detect_layout", exc_info=True)
             return None
 
     def detect_layout_async(self, callback):
         try:
             detected = self.detect_layout()
         except Exception:
+            logger.debug("Recovered from error in X11DisplayServerBackend.detect_layout_async", exc_info=True)
             detected = None
         callback(detected)
 
@@ -125,6 +130,7 @@ class X11DisplayServerBackend(DisplayServerBackend):
 
             return read_xkb_config()
         except Exception:
+            logger.debug("Recovered from error in X11DisplayServerBackend.read_xkb_config", exc_info=True)
             return (), "pc105"
 
 

@@ -8,10 +8,13 @@ be supplied through a composable :class:`PanelOutputProvider`.
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
 from .gtk import Gdk
+
+logger = logging.getLogger(__name__)
 
 WINDOW_MODE_FLOATING = "floating"
 WINDOW_MODE_DOCK_TOP = "dock_top"
@@ -68,6 +71,7 @@ def _display():
     try:
         return Gdk.Display.get_default()
     except Exception:
+        logger.debug("Recovered from error in _display", exc_info=True)
         return None
 
 

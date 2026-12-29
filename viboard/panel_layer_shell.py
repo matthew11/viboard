@@ -1,7 +1,7 @@
 """Wayland wlr-layer-shell panel surface backend."""
-
 import ctypes
 import ctypes.util
+import logging
 import os
 
 from .gtk import Gdk, Gtk
@@ -18,6 +18,8 @@ from .panel import (
     PanelOutputProvider,
     _display,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _gpointer(obj):
@@ -122,6 +124,7 @@ class LayerShellPanelBackend(PanelBackend):
         except OSError as exc:
             self.reason = f"libgtk-layer-shell could not be loaded: {exc}"
         except Exception as exc:  # pragma: no cover - defensive
+            logger.debug("Recovered from error in LayerShellPanelBackend._load", exc_info=True)
             self.reason = f"gtk-layer-shell initialisation failed: {exc}"
 
     @property
@@ -194,6 +197,7 @@ class LayerShellPanelBackend(PanelBackend):
         try:
             return LayerShellResizeGuide(self, monitor, edge)
         except Exception:
+            logger.debug("Recovered from error in LayerShellPanelBackend.create_resize_guide", exc_info=True)
             return None
 
     def show_resize_guide(self, guide, margin_top, monitor=None):
@@ -203,6 +207,7 @@ class LayerShellPanelBackend(PanelBackend):
             guide.show(margin_top, monitor)
             return True
         except Exception:
+            logger.debug("Recovered from error in LayerShellPanelBackend.show_resize_guide", exc_info=True)
             return False
 
     def hide_resize_guide(self, guide):
@@ -212,6 +217,7 @@ class LayerShellPanelBackend(PanelBackend):
             guide.hide()
             return True
         except Exception:
+            logger.debug("Recovered from error in LayerShellPanelBackend.hide_resize_guide", exc_info=True)
             return False
 
     def destroy_resize_guide(self, guide):
@@ -221,6 +227,7 @@ class LayerShellPanelBackend(PanelBackend):
             guide.destroy()
             return True
         except Exception:
+            logger.debug("Recovered from error in LayerShellPanelBackend.destroy_resize_guide", exc_info=True)
             return False
 
 
@@ -265,7 +272,9 @@ class LayerShellResizeGuide:
 
             gdk_window.input_shape_combine_region(cairo.Region(), 0, 0)
         except Exception:
-            pass
+            logger.debug(
+                "Could not clear layer-shell input shape", exc_info=True
+            )
 
     def _apply_monitor_size(self, monitor=None):
         width = 0

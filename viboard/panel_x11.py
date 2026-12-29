@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import logging
 import re
 
 from .gtk import Gdk, GLib, Gtk
@@ -25,12 +26,15 @@ from .panel import (
     _screen_primary_monitor,
 )
 
+logger = logging.getLogger(__name__)
+
 try:
     import gi
 
     gi.require_version("GdkX11", "3.0")
     from gi.repository import GdkX11
 except Exception:  # pragma: no cover - defensive on non-X11 builds
+    logger.debug("Recovered from error in <module>", exc_info=True)
     GdkX11 = None
 
 
@@ -259,6 +263,7 @@ class X11DisplayConnection:
             self._root = lib.XDefaultRootWindow(display)
             return True
         except Exception:
+            logger.debug("Recovered from error in X11DisplayConnection.open", exc_info=True)
             self.close()
             return False
 
@@ -414,6 +419,7 @@ class X11DisplayConnection:
             self._lib.XFlush(self._display)
             return True
         except Exception:
+            logger.debug("Recovered from error in X11DisplayConnection.set_window_property_values", exc_info=True)
             return False
 
     def delete_window_property(self, window, name):
@@ -430,6 +436,7 @@ class X11DisplayConnection:
             self._lib.XSync(self._display, 0)
             return True
         except Exception:
+            logger.debug("Recovered from error in X11DisplayConnection.delete_window_property", exc_info=True)
             return False
         finally:
             self._lib.XSetErrorHandler(old_handler)
@@ -525,6 +532,7 @@ class X11DisplayConnection:
                 xrandr.XRRFreeScreenResources(resources)
             return dict(self._output_names)
         except Exception:
+            logger.debug("Recovered from error in X11DisplayConnection.output_names", exc_info=True)
             self._output_names = {}
             return {}
 
@@ -537,7 +545,7 @@ class X11DisplayConnection:
             try:
                 self._lib.XCloseDisplay(self._display)
             except Exception:
-                pass
+                logger.debug("Could not close X11 display", exc_info=True)
         self._display = None
         self._root = None
         self._atoms = {}
@@ -549,6 +557,7 @@ def _monitor_output_id(monitor):
     try:
         return int(GdkX11.X11Monitor.get_output(monitor))
     except Exception:
+        logger.debug("Recovered from error in _monitor_output_id", exc_info=True)
         return None
 
 
@@ -591,6 +600,7 @@ class X11PanelOutputProvider(PanelOutputProvider):
         try:
             return self._display_getter()
         except Exception:
+            logger.debug("Recovered from error in X11PanelOutputProvider._display", exc_info=True)
             return None
 
     def connector_for_monitor(self, monitor):
@@ -605,6 +615,7 @@ class X11PanelOutputProvider(PanelOutputProvider):
         try:
             model = monitor.get_model()
         except Exception:
+            logger.debug("Recovered from error in X11PanelOutputProvider.connector_for_monitor", exc_info=True)
             model = None
         if _looks_like_connector(model):
             return model
@@ -767,7 +778,9 @@ class X11ResizeGuide:
 
             gdk_window.input_shape_combine_region(cairo.Region(), 0, 0)
         except Exception:
-            pass
+            logger.debug(
+                "Could not clear X11 input shape", exc_info=True
+            )
 
     def show(self, margin_top, monitor=None):
         if monitor is not None:
@@ -871,6 +884,7 @@ class X11PanelBackend(PanelBackend):
         try:
             return self._display_getter()
         except Exception:
+            logger.debug("Recovered from error in X11PanelBackend._get_display", exc_info=True)
             return None
 
     def _get_screen_size(self):
@@ -912,10 +926,13 @@ class X11PanelBackend(PanelBackend):
             try:
                 return int(GdkX11.X11Window.get_xid(gdk_window))
             except Exception:
-                pass
+                logger.debug(
+                    "Could not read X11 window id via GdkX11", exc_info=True
+                )
         try:
             return int(gdk_window.get_xid())
         except Exception:
+            logger.debug("Recovered from error in X11PanelBackend._window_xid_for", exc_info=True)
             return None
 
     def _apply_geometry(self, window):
@@ -1074,6 +1091,7 @@ class X11PanelBackend(PanelBackend):
         try:
             return X11ResizeGuide(self, monitor, edge)
         except Exception:
+            logger.debug("Recovered from error in X11PanelBackend.create_resize_guide", exc_info=True)
             return None
 
     def show_resize_guide(self, guide, margin_top, monitor=None):
@@ -1082,6 +1100,7 @@ class X11PanelBackend(PanelBackend):
         try:
             return bool(guide.show(margin_top, monitor or self._monitor))
         except Exception:
+            logger.debug("Recovered from error in X11PanelBackend.show_resize_guide", exc_info=True)
             return False
 
     def hide_resize_guide(self, guide):
@@ -1090,6 +1109,7 @@ class X11PanelBackend(PanelBackend):
         try:
             return bool(guide.hide())
         except Exception:
+            logger.debug("Recovered from error in X11PanelBackend.hide_resize_guide", exc_info=True)
             return False
 
     def destroy_resize_guide(self, guide):
@@ -1098,6 +1118,7 @@ class X11PanelBackend(PanelBackend):
         try:
             return bool(guide.destroy())
         except Exception:
+            logger.debug("Recovered from error in X11PanelBackend.destroy_resize_guide", exc_info=True)
             return False
 
     def close(self):
@@ -1106,7 +1127,9 @@ class X11PanelBackend(PanelBackend):
             try:
                 self._connection.clear_strut(self._window_xid)
             except Exception:
-                pass
+                logger.debug(
+                    "Could not clear X11 window strut", exc_info=True
+                )
         self._strut_signature = None
         if self._owns_connection:
             self._connection.close()

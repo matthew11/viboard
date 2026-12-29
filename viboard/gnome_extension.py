@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 EXTENSION_UUID = "viboard@matthew11.github.io"
 EXTENSION_IGNORED_NAMES = {"README.md", "__pycache__", ".DS_Store"}
@@ -148,9 +151,10 @@ def install_extension(source_dir=None, destination_dir=None, force=False):
         temporary = None
         return True
     except (OSError, shutil.Error) as exc:
-        print(
-            f"Warning: could not install GNOME Shell extension to "
-            f"{destination} ({exc})."
+        logger.warning(
+            "Could not install GNOME Shell extension to %s (%s).",
+            destination,
+            exc,
         )
         return False
     finally:
@@ -183,9 +187,10 @@ def write_extension_archive(source_dir=None, path=None):
         os.replace(temporary, destination)
         temporary = None
     except (OSError, zipfile.BadZipFile) as exc:
-        print(
-            f"Warning: could not write GNOME extension archive "
-            f"{destination} ({exc})."
+        logger.warning(
+            "Could not write GNOME extension archive %s (%s).",
+            destination,
+            exc,
         )
         return False
     finally:

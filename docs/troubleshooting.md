@@ -8,8 +8,9 @@ kernel module and `/dev/uinput` permission problems, see the dedicated
 
 If Viboard opens but pressing keys does not type anything, the `uinput`
 backend could not open `/dev/uinput`. Viboard shows a non-dismissible warning
-bar above the keys with the reason and the fix; the same reason is printed to
-the terminal as `Warning: Cannot open /dev/uinput (...)`.
+bar above the keys with the reason and the fix; the same reason is logged to
+the terminal as `WARNING: Cannot open /dev/uinput (...)`. Run
+`VIBOARD_LOG_LEVEL=DEBUG viboard` for detailed desktop-integration logs.
 
 Follow the [uinput troubleshooting guide](../uinput.md) for:
 

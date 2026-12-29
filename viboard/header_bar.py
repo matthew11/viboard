@@ -1,6 +1,6 @@
 """Header bar construction, layout and its lock/repeat controls."""
-
 import copy
+import logging
 
 from .appearance import APPEARANCE_MODES, is_lockscreen_profile
 from .constants import (
@@ -46,6 +46,8 @@ from .ui_availability import (
     docking_available,
 )
 from .widgets import ShrinkableLabel, create_image_menu_item
+
+logger = logging.getLogger(__name__)
 
 
 class HeaderController(ControllerBase):
@@ -1600,7 +1602,7 @@ class HeaderController(ControllerBase):
         ):
             GLib.idle_add(application.rebuild_normal_window)
         else:
-            print("Dock mode changed; restart viboard to apply it.")
+            logger.info("Dock mode changed; restart viboard to apply it.")
 
     def update_dock_button_appearance(self):
         for button, mode in (

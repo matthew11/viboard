@@ -62,6 +62,7 @@ install_data(
     'viboard/language_detection.py',
     'viboard/layout_controller.py',
     'viboard/layouts.py',
+    'viboard/logging_setup.py',
     'viboard/modifier_options.py',
     'viboard/panel.py',
     'viboard/panel_gnome.py',

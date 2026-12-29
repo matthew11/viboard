@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
 from .gtk import Gio, GLib
+
+logger = logging.getLogger(__name__)
 
 CONTROL_BUS_NAME = "io.github.matthew11.Viboard.Control"
 CONTROL_OBJECT_PATH = "/io/github/matthew11/Viboard/Control"
@@ -101,7 +105,10 @@ class GnomeControlServer:
             try:
                 connection.unregister_object(self._registration_id)
             except Exception:
-                pass
+                logger.debug(
+                    "Could not unregister GNOME control object",
+                    exc_info=True,
+                )
             self._registration_id = 0
             if self._owns_connection:
                 self._close_owned_connection()
@@ -158,6 +165,7 @@ class GnomeControlServer:
             ok = True if result is None else bool(result)
             invocation.return_value(GLib.Variant("(b)", [ok]))
         except Exception as exc:
+            logger.debug("Recovered from error in GnomeControlServer._on_method_call", exc_info=True)
             invocation.return_dbus_error(
                 "io.github.matthew11.Viboard.Error.Failed",
                 str(exc),

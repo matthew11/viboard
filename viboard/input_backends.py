@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any
 
 from .constants import MODIFIER_KEYS
+
+logger = logging.getLogger(__name__)
 
 try:
     import uinput
@@ -59,7 +62,7 @@ class NullInputBackend(InputBackend):
         self.status_message = reason
         self.hint = hint
         if reason:
-            print(f"Warning: {reason}")
+            logger.warning("%s", reason)
 
     def emit_key(
         self, key_label: str, modifiers: Mapping[str, bool]
@@ -119,7 +122,7 @@ class UInputBackend(InputBackend):
         label = symbol if isinstance(symbol, str) else repr(symbol)
         if label not in self._warned_symbols:
             self._warned_symbols.add(label)
-            print(f"Warning: Unknown input event symbol: {label}")
+            logger.warning("Unknown input event symbol: %s", label)
         return None
 
     def set_key_map(self, key_map: Mapping[str, Any]) -> None:

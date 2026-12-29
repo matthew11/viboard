@@ -1,5 +1,5 @@
 """System tray integration for the keyboard window."""
-
+import logging
 import os
 
 from .constants import (
@@ -32,6 +32,8 @@ from .gtk import (
 )
 from .tray_icon import StatusNotifierTrayIcon
 from .widgets import create_image_menu_item, set_menu_item_icon
+
+logger = logging.getLogger(__name__)
 
 
 class TrayController(ControllerBase):
@@ -76,7 +78,9 @@ class TrayController(ControllerBase):
                 if pixbuf is not None:
                     return pixbuf
             except Exception:
-                pass
+                logger.debug(
+                    "Could not load tray icon from theme", exc_info=True
+                )
 
         local_icon = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
@@ -85,6 +89,7 @@ class TrayController(ControllerBase):
         try:
             return GdkPixbuf.Pixbuf.new_from_file_at_scale(local_icon, size, size, True)
         except Exception:
+            logger.debug("Recovered from error in TrayController._load_icon_pixbuf", exc_info=True)
             return None
 
     def get_app_icon_pixbuf(self, size=32):
@@ -134,19 +139,19 @@ class TrayController(ControllerBase):
             return
 
         self.clear_tray_icon(
-            "Warning: Could not create tray icon. Tray disabled."
+            "Could not create tray icon. Tray disabled."
         )
 
     def create_status_notifier_tray_icon(self, icon_name):
         try:
             self.tray_icon = StatusNotifierTrayIcon(self.host, icon_name)
             self.tray_menu = self.build_tray_menu()
-            print("Using native StatusNotifierItem for system tray.")
+            logger.info("Using native StatusNotifierItem for system tray.")
             return True
 
         except Exception as exc:
             self.clear_tray_icon(
-                "Warning: Could not create native StatusNotifierItem tray "
+                "Could not create native StatusNotifierItem tray "
                 f"icon ({exc})."
             )
             return False
@@ -159,12 +164,12 @@ class TrayController(ControllerBase):
             self.tray_icon.connect("activate", self.on_statusicon_activate)
             self.tray_icon.connect("popup-menu", self.on_statusicon_popup_menu)
             self.tray_menu = self.build_tray_menu()
-            print("Using Gtk.StatusIcon for system tray.")
+            logger.info("Using Gtk.StatusIcon for system tray.")
             return True
 
         except Exception as exc:
             self.clear_tray_icon(
-                f"Warning: Could not create Gtk.StatusIcon tray icon ({exc})."
+                f"Could not create Gtk.StatusIcon tray icon ({exc})."
             )
             return False
 
@@ -185,7 +190,7 @@ class TrayController(ControllerBase):
         self.tray_layout_menu = None
         self.tray_layout_items = {}
         if warning:
-            print(warning)
+            logger.warning("%s", warning)
 
     def build_tray_menu(self):
         tray_menu = Gtk.Menu()
@@ -445,6 +450,7 @@ class TrayController(ControllerBase):
         try:
             return Gio.AppInfo.launch_default_for_uri(url, None)
         except Exception:
+            logger.debug("Recovered from error in TrayController.open_url", exc_info=True)
             return False
 
     def on_tray_homepage(self, widget=None, parent=None):

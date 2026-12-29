@@ -9,9 +9,12 @@ and reports validated state changes through a callback.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Callable, Optional
 
 from .gtk import Gio, GLib
+
+logger = logging.getLogger(__name__)
 
 BUS_NAME = "io.github.matthew11.Viboard.Shell"
 OBJECT_PATH = "/io/github/matthew11/Viboard/Shell"
@@ -485,7 +488,9 @@ class GnomeBridge:
             try:
                 callback()
             except Exception:
-                pass
+                logger.warning(
+                    "Monitor change listener failed", exc_info=True
+                )
 
     def _on_active_monitor_changed_signal(
         self,
@@ -508,7 +513,9 @@ class GnomeBridge:
             try:
                 callback(connector)
             except Exception:
-                pass
+                logger.warning(
+                    "Active monitor listener failed", exc_info=True
+                )
 
     def _on_screen_keyboard_changed_signal(
         self,

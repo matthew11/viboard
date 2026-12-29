@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 from .gtk import Gdk
@@ -11,6 +12,8 @@ from .panel import (
     RESIZE_GUIDE_HEIGHT,
     PanelBackend,
 )
+
+logger = logging.getLogger(__name__)
 
 _INTERNAL_CONNECTOR_PREFIXES = ("edp", "lvds", "dsi")
 
@@ -121,6 +124,7 @@ class GnomeShellPanelBackend(PanelBackend):
         try:
             data = self.bridge.get_monitors()
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend._load_monitors", exc_info=True)
             data = None
         if isinstance(data, list):
             monitors = []
@@ -159,6 +163,7 @@ class GnomeShellPanelBackend(PanelBackend):
         try:
             connector = self.bridge.get_active_monitor()
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend.query_active_output", exc_info=True)
             connector = None
         if connector and self._monitor_for_connector(connector) is not None:
             return connector
@@ -229,7 +234,9 @@ class GnomeShellPanelBackend(PanelBackend):
                     self._on_active_monitor_changed
                 )
             except Exception:
-                pass
+                logger.debug(
+                    "Could not remove active monitor listener", exc_info=True
+                )
         self._active_listening = False
         self._active_callback = None
         return True
@@ -250,7 +257,9 @@ class GnomeShellPanelBackend(PanelBackend):
                 self._on_monitors_changed
             )
         except Exception:
-            pass
+            logger.debug(
+                "Could not remove monitor change listener", exc_info=True
+            )
         self._monitors_listening = False
 
     def _on_active_monitor_changed(self, connector):
@@ -297,6 +306,7 @@ class GnomeShellPanelBackend(PanelBackend):
         try:
             ok = self.bridge.set_docked(edge, height, connector)
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend.attach", exc_info=True)
             ok = False
         if not ok:
             self.reason = (
@@ -316,7 +326,9 @@ class GnomeShellPanelBackend(PanelBackend):
             window.set_skip_pager_hint(True)
             window.stick()
         except Exception:
-            pass
+            logger.debug(
+                "Could not configure GNOME panel window hints", exc_info=True
+            )
         self._start_monitor_tracking()
         return True
 
@@ -329,6 +341,7 @@ class GnomeShellPanelBackend(PanelBackend):
                 self._edge, self._height, connector
             )
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend.set_monitor", exc_info=True)
             ok = False
         if ok:
             self._monitor = monitor
@@ -345,6 +358,7 @@ class GnomeShellPanelBackend(PanelBackend):
         try:
             ok = self.bridge.set_docked(self._edge, value, connector)
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend.set_height", exc_info=True)
             ok = False
         if ok:
             self._height = value
@@ -382,6 +396,7 @@ class GnomeShellPanelBackend(PanelBackend):
                 edge, target_height, connector
             )
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend.show_resize_guide", exc_info=True)
             ok = False
         guide.visible = bool(ok)
         return bool(ok)
@@ -395,6 +410,7 @@ class GnomeShellPanelBackend(PanelBackend):
         try:
             return bool(self.bridge.hide_resize_guide())
         except Exception:
+            logger.debug("Recovered from error in GnomeShellPanelBackend.hide_resize_guide", exc_info=True)
             return False
 
     def destroy_resize_guide(self, guide):
@@ -413,7 +429,9 @@ class GnomeShellPanelBackend(PanelBackend):
             try:
                 self.bridge.clear_docked()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not clear GNOME docked state", exc_info=True
+                )
         self._window = None
         self._monitor = None
         self._monitors = []

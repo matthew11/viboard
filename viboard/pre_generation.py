@@ -7,6 +7,7 @@ sharing GTK state or the GIL.  Progress is emitted as JSON lines on stdout.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sys
@@ -17,6 +18,8 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, TypedDict
 
 from .constants import SUPPORTED_WORD_CHARS
+
+logger = logging.getLogger(__name__)
 
 PRE_GENERATED_CACHE_VERSION = 1
 _CANCEL_CHECK_INTERVAL = 4096
@@ -325,6 +328,7 @@ def worker_main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     except Exception as exc:
+        logger.debug("Recovered from error in worker_main", exc_info=True)
         _emit(
             {
                 "type": "done",

@@ -1,3 +1,4 @@
+import logging
 import signal
 import sys
 
@@ -6,7 +7,10 @@ from .constants import APP_DISPLAY_NAME, APP_ID
 from .desktop import DesktopCallbacks, create_desktop_backend
 from .dictionaries import DictionaryService
 from .gtk import Gio, GLib, Gtk
+from .logging_setup import configure_logging
 from .window import VirtualKeyboard
+
+logger = logging.getLogger(__name__)
 
 USAGE = f"""Usage: viboard [OPTION]
 
@@ -104,6 +108,7 @@ class ViboardApplication(Gio.Application):
                 self._control_server = GnomeControlServer(self)
                 self._control_server.start()
             except Exception:
+                logger.debug("Recovered from error in ViboardApplication.do_startup", exc_info=True)
                 self._control_server = None
         if not self._screen_locked:
             self._startup_active_guard_until = (
@@ -149,7 +154,10 @@ class ViboardApplication(Gio.Application):
             try:
                 window.settings_io.save_settings()
             except Exception:
-                pass
+                logger.warning(
+                    "Could not save settings during shutdown",
+                    exc_info=True,
+                )
         settings_ui = self.settings_ui
         if settings_ui is not None:
             settings_ui.dispose()
@@ -160,7 +168,9 @@ class ViboardApplication(Gio.Application):
             try:
                 control_server.shutdown()
             except Exception:
-                pass
+                logger.debug(
+                    "GNOME control server shutdown failed", exc_info=True
+                )
         if self._language_poll_id is not None:
             GLib.source_remove(self._language_poll_id)
             self._language_poll_id = None
@@ -168,11 +178,13 @@ class ViboardApplication(Gio.Application):
             try:
                 self.panel_backend.stop_active_tracking()
             except Exception:
-                pass
+                logger.debug(
+                    "Could not stop panel active tracking", exc_info=True
+                )
             try:
                 self.panel_backend.close()
             except Exception:
-                pass
+                logger.debug("Could not close panel backend", exc_info=True)
         self.desktop.shutdown()
         Gio.Application.do_shutdown(self)
 
@@ -236,7 +248,9 @@ class ViboardApplication(Gio.Application):
                 bool(window.gnome_indicator_enabled)
             )
         except Exception:
-            pass
+            logger.debug(
+                "Could not sync shell indicator visibility", exc_info=True
+            )
 
     def _focus_following_enabled(self):
         if self._screen_keyboard_visible:
@@ -491,7 +505,7 @@ class ViboardApplication(Gio.Application):
                 window.tray.on_tray_quit(None)
                 return False
             except Exception:
-                pass
+                logger.debug("Tray quit failed", exc_info=True)
         self.quit()
         return False
 
@@ -526,7 +540,9 @@ class ViboardApplication(Gio.Application):
         try:
             old.panel_mode.release_dock()
         except Exception:
-            pass
+            logger.debug(
+                "Could not release dock on window rebuild", exc_info=True
+            )
 
         window = self.build_normal_window(
             backend=backend,
@@ -669,6 +685,7 @@ class ViboardApplication(Gio.Application):
 
 
 def main(argv=None):
+    configure_logging()
     desktop = create_desktop_backend()
     desktop.install_support_script(force=False)
     app = ViboardApplication(desktop=desktop)

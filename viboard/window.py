@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -38,6 +39,8 @@ from .suggestion_bar import SuggestionBarController
 from .theme import ThemeController
 from .tray import TrayController
 from .warning_banner import WarningBanner
+
+logger = logging.getLogger(__name__)
 
 
 class VirtualKeyboard(Gtk.Window):
@@ -255,9 +258,10 @@ class VirtualKeyboard(Gtk.Window):
             try:
                 self.settings_io.read_window_local_settings()
             except (KeyError, TypeError, ValueError) as exc:
-                print(
-                    "Warning: Could not read local window settings "
-                    f"({exc}). Using default values."
+                logger.warning(
+                    "Could not read local window settings (%s). "
+                    "Using default values.",
+                    exc,
                 )
         self.layouts.current_orientation = self.layouts.get_screen_orientation()
         self.appearance_ui.sync_live_from_store()
@@ -292,6 +296,7 @@ class VirtualKeyboard(Gtk.Window):
             except InputBackendUnavailable as exc:
                 self.input.backend = NullInputBackend(exc.reason, hint=exc.hint)
             except Exception as exc:
+                logger.debug("Recovered from error in VirtualKeyboard.__init__", exc_info=True)
                 self.input.backend = NullInputBackend(
                     f"Could not initialize uinput backend ({exc})"
                 )
@@ -752,7 +757,9 @@ class VirtualKeyboard(Gtk.Window):
         try:
             self.desktop.set_shell_indicator_visible(enabled)
         except Exception:
-            pass
+            logger.debug(
+                "Could not sync shell indicator visibility", exc_info=True
+            )
         if sync_controls:
             self.settings_ui.sync_display_controls()
 

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import sys
 
 from . import GestureAlgorithmSpec, get_algorithm_spec, normalize_algorithm_id
 from .base import GestureAlgorithm
+
+logger = logging.getLogger(__name__)
 
 
 def _remove_module(spec: GestureAlgorithmSpec) -> None:

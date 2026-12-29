@@ -1,9 +1,12 @@
 import ctypes
 import ctypes.util
+import logging
 import os
 
 from .gtk import Gdk
 from .session import is_wayland_session
+
+logger = logging.getLogger(__name__)
 
 INTERFACE_NAME = "kde_lockscreen_overlay_v1"
 
@@ -76,6 +79,7 @@ class PlasmaLockscreenOverlay:
         try:
             return overlay._probe()
         except Exception:
+            logger.debug("Recovered from error in PlasmaLockscreenOverlay.detect", exc_info=True)
             if overlay._wl is not None:
                 overlay._destroy_registry()
             return None

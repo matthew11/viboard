@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import logging
 from functools import lru_cache
 
 from .xkb_layouts import available_layouts
+
+logger = logging.getLogger(__name__)
 
 XKB_STATE_LAYOUT_EFFECTIVE = 1 << 7
 
@@ -156,6 +159,7 @@ def read_xkb_rules_names_raw():
         finally:
             lib.XCloseDisplay(display)
     except Exception:
+        logger.debug("Recovered from error in read_xkb_rules_names_raw", exc_info=True)
         return None
 
 
@@ -164,6 +168,7 @@ def read_xkb_config():
     try:
         return parse_xkb_rules_names(read_xkb_rules_names_raw())
     except Exception:
+        logger.debug("Recovered from error in read_xkb_config", exc_info=True)
         return (), "pc105"
 
 
@@ -305,6 +310,7 @@ class X11LayoutDetector:
             self._open()
             return True
         except Exception:
+            logger.debug("Recovered from error in X11LayoutDetector._ensure_ready", exc_info=True)
             self._failed = True
             self.close()
             return False
@@ -343,6 +349,7 @@ class X11LayoutDetector:
                 return None
             return layout_from_description(raw_name.decode("utf-8", "replace"))
         except Exception:
+            logger.debug("Recovered from error in X11LayoutDetector.detect", exc_info=True)
             return None
         finally:
             if state:
@@ -363,4 +370,4 @@ class X11LayoutDetector:
         try:
             self.close()
         except Exception:
-            pass
+            logger.debug("X11 layout cleanup failed", exc_info=True)

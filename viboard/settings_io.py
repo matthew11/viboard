@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -40,6 +41,8 @@ from .panel import (
     WINDOW_MODES,
 )
 
+logger = logging.getLogger(__name__)
+
 CONFIG_VERSION = 1
 
 
@@ -53,8 +56,8 @@ class SettingsIOController(ControllerBase):
         try:
             os.makedirs(self.host.CONFIG_DIR, exist_ok=True)
         except PermissionError:
-            print(
-                "Warning: No permission to create the config directory. "
+            logger.warning(
+                "No permission to create the config directory. "
                 "Proceeding without it."
             )
 
@@ -66,9 +69,9 @@ class SettingsIOController(ControllerBase):
                 if not isinstance(data, dict):
                     raise ValueError("config root must be an object")
             except (OSError, ValueError, TypeError) as exc:
-                print(
-                    f"Warning: Could not read config file ({exc}). "
-                    "Using default values."
+                logger.warning(
+                    "Could not read config file (%s). Using default values.",
+                    exc,
                 )
                 data = None
 
@@ -80,9 +83,9 @@ class SettingsIOController(ControllerBase):
         try:
             self._apply_config_data(data)
         except (TypeError, ValueError, KeyError) as exc:
-            print(
-                f"Warning: Could not apply config file ({exc}). "
-                "Using default values."
+            logger.warning(
+                "Could not apply config file (%s). Using default values.",
+                exc,
             )
 
     def _apply_config_data(self, data: Mapping[str, Any]) -> None:
@@ -612,7 +615,8 @@ class SettingsIOController(ControllerBase):
                 os.unlink(temp_path)
             except OSError:
                 pass
-            print(
-                f"Warning: Could not write to config file ({exc}). "
-                "Changes will not be saved."
+            logger.warning(
+                "Could not write to config file (%s). "
+                "Changes will not be saved.",
+                exc,
             )
