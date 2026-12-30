@@ -3,6 +3,7 @@
 from helpers import pump, write_broken_test_layout
 
 from viboard.gtk import Gtk
+from viboard.text_context import TextContext
 
 CONFIG = {
     "language": "en",
@@ -95,3 +96,92 @@ def test_layout_error_hides_the_suggestion_strip(make_keyboard, isolated_home):
 
     assert keyboard.layouts.current_layout_error is None
     assert suggestions.suggestion_revealer.get_reveal_child() is True
+
+
+class _FakeTextContext(TextContext):
+    def __init__(self):
+        self.word = "abc"
+
+    @property
+    def word_before_cursor(self):
+        return self.word
+
+    def set_word(self, word):
+        self.word = word
+
+    def reset(self):
+        self.word = ""
+
+    def append_word_characters(self, text):
+        self.word += text
+
+    def observe_separator(self, text):
+        self.word = ""
+
+    def handle_backspace(self):
+        self.word = self.word[:-1]
+
+
+def test_suggestion_bar_restores_word_after_backspaced_separator(
+    make_keyboard,
+):
+    keyboard = make_keyboard(config=CONFIG)
+    suggestions = keyboard.suggestions_ui
+
+    for key_event in ("A", "L", "M", "A"):
+        suggestions.track_current_word(key_event)
+    assert suggestions.current_word == "alma"
+
+    suggestions.track_current_word("1")
+    assert suggestions.current_word == ""
+
+    suggestions.track_current_word("Backspace")
+    assert suggestions.current_word == "alma"
+
+    suggestions.track_current_word("Backspace")
+    assert suggestions.current_word == "alm"
+
+
+def test_suggestion_bar_space_restores_word_after_backspace(
+    make_keyboard,
+):
+    keyboard = make_keyboard(config=CONFIG)
+    suggestions = keyboard.suggestions_ui
+
+    for key_event in ("A", "L", "M", "A"):
+        suggestions.track_current_word(key_event)
+    suggestions.track_current_word("Space")
+    assert suggestions.current_word == ""
+
+    suggestions.track_current_word("Backspace")
+    assert suggestions.current_word == "alma"
+
+
+def test_suggestion_bar_space_and_number_restore_after_backspaces(
+    make_keyboard,
+):
+    keyboard = make_keyboard(config=CONFIG)
+    suggestions = keyboard.suggestions_ui
+
+    for key_event in ("A", "L", "M", "A"):
+        suggestions.track_current_word(key_event)
+    suggestions.track_current_word("Space")
+    suggestions.track_current_word("1")
+    assert suggestions.current_word == ""
+
+    suggestions.track_current_word("Backspace")
+    assert suggestions.current_word == ""
+    suggestions.track_current_word("Backspace")
+    assert suggestions.current_word == "alma"
+
+
+def test_suggestion_bar_can_use_a_different_text_context(make_keyboard):
+    keyboard = make_keyboard(config=CONFIG)
+    suggestions = keyboard.suggestions_ui
+    context = _FakeTextContext()
+
+    suggestions.set_text_context(context)
+
+    assert suggestions.current_word == "abc"
+    suggestions.track_current_word("Backspace")
+    assert suggestions.current_word == "ab"

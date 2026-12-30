@@ -146,14 +146,12 @@ def test_generation_limits_dialog_sections_and_apply(keyboard):
         ("generation_limits", "max_depth"),
         ("generation_limits", "max_forms_per_stem"),
         ("generation_limits", "max_word_length"),
+        ("generation_limits", "max_steps"),
         ("gesture_limits", "max_words"),
         ("gesture_limits", "max_stems"),
         ("gesture_limits", "max_prefix_stems"),
-        ("gesture_limits", "max_forms_per_stem"),
         ("suggestion_limits", "max_stems"),
         ("suggestion_limits", "max_prefix_stems"),
-        ("suggestion_limits", "max_forms_per_stem"),
-        ("suggestion_limits", "max_steps"),
         ("suggestion_limits", "min_prefix_length"),
         ("suggestion_limits", "max_results"),
     }
@@ -173,7 +171,7 @@ def test_generation_limits_dialog_sections_and_apply(keyboard):
     spins[("generation_limits", "max_depth")].set_value(4)
     spins[("generation_limits", "max_word_length")].set_value(80)
     spins[("gesture_limits", "max_words")].set_value(123)
-    spins[("suggestion_limits", "max_steps")].set_value(456)
+    spins[("generation_limits", "max_steps")].set_value(456)
     dialog.emit("response", Gtk.ResponseType.APPLY)
     pump()
 
@@ -184,10 +182,9 @@ def test_generation_limits_dialog_sections_and_apply(keyboard):
     assert config["generation_limits"]["max_depth"] == 4
     assert config["generation_limits"]["max_word_length"] == 80
     assert config["generation_limits"]["max_forms_per_stem"] == 2048
+    assert config["generation_limits"]["max_steps"] == 456
     assert config["gesture_limits"]["max_words"] == 123
-    expected_suggestions = default_suggestion_limits()
-    expected_suggestions["max_steps"] = 456
-    assert config["suggestion_limits"] == expected_suggestions
+    assert config["suggestion_limits"] == default_suggestion_limits()
 
     ui.settings_dialog.destroy()
     pump()

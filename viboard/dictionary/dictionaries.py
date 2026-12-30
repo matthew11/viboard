@@ -12,13 +12,17 @@ from __future__ import annotations
 import bisect
 import json
 import logging
+import marshal
 import os
 import re
+import select
+import struct
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -33,6 +37,13 @@ from .hunspell_affix import (
     AffixLimitExceeded,
     HunspellAffix,
     UnsupportedAffixError,
+)
+from .morphology import (
+    DEFAULT_MAX_STEPS,
+    ExpansionBudget,
+    MorphologyIndex,
+    PrefixTarget,
+    RouteTarget,
 )
 from .pre_generation import (
     PRE_GENERATED_CACHE_VERSION,
@@ -71,11 +82,8 @@ PRE_GENERATE_SPINBOX_MAX_THOUSANDS = 2147483647
 GESTURE_MORPHOLOGY_MAX_WORDS = 4000
 GESTURE_MORPHOLOGY_MAX_STEMS = 32
 GESTURE_MORPHOLOGY_MAX_PREFIX_STEMS = 16
-GESTURE_MORPHOLOGY_MAX_FORMS_PER_STEM = 64
 GESTURE_SUGGESTION_MAX_STEMS = 4
 GESTURE_SUGGESTION_MAX_PREFIX_STEMS = 6
-GESTURE_SUGGESTION_MAX_FORMS_PER_STEM = 2048
-GESTURE_SUGGESTION_MAX_STEPS = 1500
 GESTURE_SUGGESTION_MIN_PREFIX_LENGTH = 2
 GESTURE_SUGGESTION_MAX_RESULTS = 64
 
@@ -83,18 +91,16 @@ GENERATION_LIMIT_RANGES = {
     "max_depth": (0, 64),
     "max_forms_per_stem": (1, 10_000_000),
     "max_word_length": (4, 256),
+    "max_steps": (1, 1_000_000),
 }
 GESTURE_LIMIT_RANGES = {
     "max_words": (1, 1_000_000),
     "max_stems": (1, 10_000),
     "max_prefix_stems": (0, 10_000),
-    "max_forms_per_stem": (1, 1_000_000),
 }
 SUGGESTION_LIMIT_RANGES = {
     "max_stems": (1, 1_000),
     "max_prefix_stems": (0, 1_000),
-    "max_forms_per_stem": (1, 1_000_000),
-    "max_steps": (1, 1_000_000),
     "min_prefix_length": (0, 32),
     "max_results": (1, 10_000),
 }
@@ -114,6 +120,7 @@ def default_generation_limits() -> dict[str, int]:
         "max_depth": DEFAULT_MAX_DEPTH,
         "max_forms_per_stem": DEFAULT_MAX_FORMS_PER_STEM,
         "max_word_length": DEFAULT_MAX_WORD_LENGTH,
+        "max_steps": DEFAULT_MAX_STEPS,
     }
 
 
@@ -122,7 +129,6 @@ def default_gesture_limits() -> dict[str, int]:
         "max_words": GESTURE_MORPHOLOGY_MAX_WORDS,
         "max_stems": GESTURE_MORPHOLOGY_MAX_STEMS,
         "max_prefix_stems": GESTURE_MORPHOLOGY_MAX_PREFIX_STEMS,
-        "max_forms_per_stem": GESTURE_MORPHOLOGY_MAX_FORMS_PER_STEM,
     }
 
 
@@ -130,8 +136,6 @@ def default_suggestion_limits() -> dict[str, int]:
     return {
         "max_stems": GESTURE_SUGGESTION_MAX_STEMS,
         "max_prefix_stems": GESTURE_SUGGESTION_MAX_PREFIX_STEMS,
-        "max_forms_per_stem": GESTURE_SUGGESTION_MAX_FORMS_PER_STEM,
-        "max_steps": GESTURE_SUGGESTION_MAX_STEPS,
         "min_prefix_length": GESTURE_SUGGESTION_MIN_PREFIX_LENGTH,
         "max_results": GESTURE_SUGGESTION_MAX_RESULTS,
     }
@@ -279,17 +283,50 @@ def dictionary_config_signature(config: Any) -> tuple[Any, ...]:
         generation["max_depth"],
         generation["max_forms_per_stem"],
         generation["max_word_length"],
+        generation["max_steps"],
         gesture["max_words"],
         gesture["max_stems"],
         gesture["max_prefix_stems"],
-        gesture["max_forms_per_stem"],
         suggestion["max_stems"],
         suggestion["max_prefix_stems"],
-        suggestion["max_forms_per_stem"],
-        suggestion["max_steps"],
         suggestion["min_prefix_length"],
         suggestion["max_results"],
     )
+
+
+class _MorphologyLoadStaging:
+    """Temporary lists filled while worker frames are adopted."""
+
+    __slots__ = (
+        "stems",
+        "prefix_stems",
+        "prefix_stems_shortest",
+        "gesture_lists",
+        "anchor_lists",
+        "prefix_gesture",
+        "prefix_gesture_anchor",
+    )
+
+    def __init__(self) -> None:
+        self.stems: list[tuple[str, tuple[int, ...]]] = []
+        self.prefix_stems: dict[
+            int, list[tuple[str, tuple[int, ...]]]
+        ] = {}
+        self.prefix_stems_shortest: dict[
+            int, list[tuple[str, tuple[int, ...]]]
+        ] = {}
+        self.gesture_lists: dict[
+            str, list[tuple[str, str, tuple[int, ...]]]
+        ] = {}
+        self.anchor_lists: dict[
+            str, list[tuple[str, str, tuple[int, ...]]]
+        ] = {}
+        self.prefix_gesture: list[
+            tuple[str, str, tuple[int, ...]]
+        ] = []
+        self.prefix_gesture_anchor: list[
+            tuple[str, str, tuple[int, ...]]
+        ] = []
 
 
 class DictionaryEngine(GestureMorphology, ABC):
@@ -456,33 +493,15 @@ class HunspellDictionary(DictionaryEngine):
         self._ready = threading.Event()
         self._stop = threading.Event()
         self._load_started = False
-        self._load_thread: threading.Thread | None = None
+        self._loader_process: subprocess.Popen[bytes] | None = None
+        self._loader_buffer = bytearray()
+        self._loader_eof = False
+        self._loader_staging: _MorphologyLoadStaging | None = None
         self._loaded_listeners: list[
             Callable[[DictionaryEngine], None]
         ] = []
         self._affix: HunspellAffix | None = None
-        self._gesture_entries: tuple[
-            tuple[str, str, tuple[int, ...]], ...
-        ] = ()
-        self._gesture_entries_by_first: dict[
-            str, tuple[tuple[str, str, tuple[int, ...]], ...]
-        ] = {}
-        self._prefix_gesture_entries: tuple[
-            tuple[str, str, tuple[int, ...]], ...
-        ] = ()
-        self._suggestion_stems: tuple[
-            tuple[str, tuple[int, ...]], ...
-        ] = ()
-        self._suggestion_flags_by_word: dict[
-            str, tuple[int, ...]
-        ] = {}
-        self._suggestion_prefix_stems: dict[
-            int, tuple[tuple[str, tuple[int, ...]], ...]
-        ] = {}
-        self._suggestion_prefix_stems_shortest: dict[
-            int, tuple[tuple[str, tuple[int, ...]], ...]
-        ] = {}
-        self._suggestion_prefix_rules: tuple[tuple[int, Any], ...] = ()
+        self._morphology = MorphologyIndex()
 
     @property
     def disposed(self) -> bool:
@@ -572,53 +591,386 @@ class HunspellDictionary(DictionaryEngine):
             self._pre_generate_thread = None
             self.affix_available = False
             self._affix = None
-            self._gesture_entries = ()
-            self._gesture_entries_by_first = {}
-            self._prefix_gesture_entries = ()
-            self._suggestion_stems = ()
-            self._suggestion_prefix_stems = {}
-            self._suggestion_prefix_stems_shortest = {}
-            self._suggestion_prefix_rules = ()
+            self._morphology = MorphologyIndex()
+            self._loader_buffer = bytearray()
+            self._loader_eof = False
+            self._loader_staging = None
             self._ready.clear()
         return True
 
     def start_loading(self) -> None:
-        """Start loading the dictionary on a background thread.
-
-        Returns immediately; the dictionary is parsed off the main thread so
-        the window can appear without waiting. Safe to call repeatedly: the
-        load is only ever started once.
-        """
+        """Start loading the dictionary in a separate worker process."""
         with self._state_lock:
             if self._load_started or self.loaded or self._stop.is_set():
                 return
             self._load_started = True
-
-        self._load_thread = threading.Thread(
-            target=self._load_in_background,
-            name="viboard-hunspell-loader",
-            daemon=True,
+            self.load_error = None
+            self.affix_available = False
+            self.words = []
+            self.dictionary_path = None
+            self._affix = None
+            self._morphology = MorphologyIndex()
+            self._loader_buffer = bytearray()
+            self._loader_eof = False
+            self._loader_staging = _MorphologyLoadStaging()
+        payload = {
+            "language": self.language,
+            "system_codes": list(self.system_codes),
+            "search_dirs": [
+                os.fspath(path) for path in self._search_dirs
+            ],
+            "dictionary_config": self.dictionary_config,
+            "pre_generate_limit": self.pre_generate_limit,
+            "cache_dir": (
+                os.fspath(self._cache_dir)
+                if self._cache_dir is not None
+                else None
+            ),
+        }
+        environment = os.environ.copy()
+        package_root = os.path.dirname(
+            os.path.dirname(os.path.dirname(__file__))
         )
-        self._load_thread.start()
+        existing_path = environment.get("PYTHONPATH", "")
+        environment["PYTHONPATH"] = (
+            package_root
+            + (os.pathsep + existing_path if existing_path else "")
+        )
+        try:
+            process = subprocess.Popen(
+                [
+                    pre_generate_python_executable(),
+                    "-m",
+                    "viboard.dictionary.loader_worker",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=environment,
+            )
+        except OSError as exc:
+            self._finish_loader_error(
+                f"dictionary loader failed to start: {exc}"
+            )
+            return
+        self._loader_process = process
+        try:
+            if process.stdin is not None:
+                process.stdin.write(
+                    json.dumps(payload).encode("utf-8")
+                )
+                process.stdin.close()
+            if process.stdout is not None:
+                os.set_blocking(process.stdout.fileno(), False)
+        except OSError as exc:
+            self._finish_loader_error(
+                f"dictionary loader communication failed: {exc}"
+            )
+
+    def poll_loading(
+        self,
+        time_budget: float = 0.004,
+        wait: float = 0.0,
+    ) -> bool:
+        """Adopt one small slice of worker output on the calling thread.
+
+        Returns True when bytes or frames were processed (or loading
+        finished), False when the caller may wait before polling again.
+        """
+        if self.loaded:
+            return True
+        if self._stop.is_set() or not self._load_started:
+            return False
+        process = self._loader_process
+        if process is None or process.stdout is None:
+            if self._loader_process is None and not self.loaded:
+                self._finish_loader_error(
+                    "dictionary loader is not running"
+                )
+                return True
+            return False
+        fd = process.stdout.fileno()
+        if wait > 0 and not self._loader_buffer:
+            try:
+                ready, _, _ = select.select([fd], [], [], wait)
+            except (OSError, ValueError):
+                ready = []
+            if not ready:
+                return False
+        deadline = time.monotonic() + time_budget
+        worked = False
+        while True:
+            try:
+                data: bytes | None = os.read(fd, 65536)
+            except BlockingIOError:
+                data = None
+            except OSError:
+                data = b""
+            if data:
+                self._loader_buffer.extend(data)
+                worked = True
+            elif data == b"":
+                self._loader_eof = True
+            while len(self._loader_buffer) >= 4:
+                length = struct.unpack_from(
+                    "!I", self._loader_buffer, 0
+                )[0]
+                if len(self._loader_buffer) < 4 + length:
+                    break
+                payload = bytes(
+                    self._loader_buffer[4 : 4 + length]
+                )
+                del self._loader_buffer[: 4 + length]
+                try:
+                    kind, frame_data = marshal.loads(payload)
+                except (TypeError, ValueError) as exc:
+                    self._finish_loader_error(
+                        f"dictionary loader protocol error: {exc}"
+                    )
+                    return True
+                self._apply_loader_frame(kind, frame_data)
+                worked = True
+                if self.loaded:
+                    return True
+                if time.monotonic() >= deadline:
+                    break
+            if self.loaded:
+                return True
+            if self._loader_eof:
+                detail = "dictionary loader closed unexpectedly"
+                if not self.loaded:
+                    self._finish_loader_error(detail)
+                return True
+            if data is None or time.monotonic() >= deadline:
+                break
+        return worked
+
+    def _apply_loader_frame(
+        self, kind: str, data: Any
+    ) -> None:
+        if kind == "meta":
+            self.dictionary_path = data.get("dictionary_path")
+            self.load_error = data.get("load_error")
+            self.affix_available = bool(
+                data.get("affix_available", False)
+            )
+            self.pre_generate_status = data.get(
+                "pre_generate_status"
+            )
+            self.pre_generate_from_cache = bool(
+                data.get("pre_generate_from_cache", False)
+            )
+            self.pre_generate_error = data.get("pre_generate_error")
+            self.pre_generate_progress = data.get(
+                "pre_generate_progress"
+            )
+            if self._loader_staging is None:
+                self._loader_staging = _MorphologyLoadStaging()
+            return
+        if kind == "affix_meta":
+            try:
+                self._affix = HunspellAffix.create_from_wire_meta(
+                    data
+                )
+            except Exception as exc:
+                self._finish_loader_error(
+                    f"dictionary affix data could not be loaded: {exc}"
+                )
+            return
+        if kind == "affix_rules":
+            if self._affix is not None:
+                self._affix.append_wire_rules(data)
+            return
+        if kind == "affix_done":
+            if self._affix is not None:
+                self._affix.finish_wire_rules()
+            return
+        if kind == "words_chunk":
+            self.words.extend(data)
+            return
+        if kind == "stems_chunk":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            staging.stems.extend(data)
+            self._morphology.suggestion_flags_by_word.update(data)
+            return
+        if kind == "prefix_stem_ids":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            field_name, flag, ids = data
+            stems = staging.stems
+            pairs = [stems[index] for index in ids]
+            target = (
+                staging.prefix_stems
+                if field_name == "prefix_stems"
+                else staging.prefix_stems_shortest
+            )
+            target.setdefault(flag, []).extend(pairs)
+            return
+        if kind == "suffix_anchors":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            stems = staging.stems
+            self._morphology.suggestion_suffix_anchor_stems.update(
+                {
+                    anchor: tuple(
+                        stems[index] for index in ids
+                    )
+                    for anchor, ids in data.items()
+                }
+            )
+            return
+        if kind == "gesture_entries":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            first, chunk = data
+            stems = staging.stems
+            target = staging.gesture_lists.setdefault(first, [])
+            for route, stem_id in chunk:
+                pair = stems[stem_id]
+                target.append((route, pair[0], pair[1]))
+            return
+        if kind == "gesture_anchor_entries":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            first, chunk = data
+            stems = staging.stems
+            target = staging.anchor_lists.setdefault(first, [])
+            for route, stem_id in chunk:
+                pair = stems[stem_id]
+                target.append((route, pair[0], pair[1]))
+            return
+        if kind == "prefix_gesture_entries":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            stems = staging.stems
+            for route, stem_id in data:
+                pair = stems[stem_id]
+                staging.prefix_gesture.append(
+                    (route, pair[0], pair[1])
+                )
+            return
+        if kind == "prefix_gesture_anchor_entries":
+            staging = self._loader_staging
+            if staging is None:
+                return
+            stems = staging.stems
+            for route, stem_id in data:
+                pair = stems[stem_id]
+                staging.prefix_gesture_anchor.append(
+                    (route, pair[0], pair[1])
+                )
+            return
+        if kind == "done":
+            self._finish_loader_done()
+            return
+        if kind == "error":
+            self._finish_loader_error(str(data))
+            return
+
+    def _finish_loader_done(self) -> None:
+        staging = self._loader_staging
+        self._loader_staging = None
+        if staging is not None:
+            morphology = self._morphology
+            morphology.suggestion_stems = tuple(staging.stems)
+            morphology.suggestion_prefix_stems = {
+                flag: tuple(items)
+                for flag, items in staging.prefix_stems.items()
+            }
+            morphology.suggestion_prefix_stems_shortest = {
+                flag: tuple(items)
+                for flag, items in (
+                    staging.prefix_stems_shortest.items()
+                )
+            }
+            morphology.gesture_entries_by_first = {
+                first: tuple(items)
+                for first, items in staging.gesture_lists.items()
+            }
+            morphology.gesture_suffix_anchors_by_first = {
+                first: tuple(items)
+                for first, items in staging.anchor_lists.items()
+            }
+            morphology.prefix_gesture_entries = tuple(
+                staging.prefix_gesture
+            )
+            morphology.prefix_gesture_anchor_entries = tuple(
+                staging.prefix_gesture_anchor
+            )
+        if self._affix is not None:
+            self._morphology.suggestion_prefix_rules = tuple(
+                (flag, rule)
+                for flag, rules in self._affix.prefix_rules.items()
+                for rule in rules
+                if rule.add
+            )
+        self._cleanup_loader_process()
+        self.loaded = True
+        self._ready.set()
+        self._notify_loaded()
+        if (
+            not self._stop.is_set()
+            and self._pre_generate_requested
+        ):
+            self._pre_generate_requested = False
+            self.start_pre_generation()
+
+    def _finish_loader_error(self, message: str) -> None:
+        self.load_error = message
+        self.words = []
+        self._affix = None
+        self._morphology = MorphologyIndex()
+        self._loader_staging = None
+        self._cleanup_loader_process()
+        self.loaded = True
+        self._ready.set()
+        self._notify_loaded()
+
+    def _cleanup_loader_process(self) -> None:
+        process = self._loader_process
+        self._loader_process = None
+        if process is None:
+            return
+        for stream in (
+            process.stdin,
+            process.stdout,
+            process.stderr,
+        ):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=0.2)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+            except OSError:
+                pass
 
     def ensure_loaded(self) -> None:
-        """Block until the dictionary is ready.
-
-        Starts the background load if it has not begun, then waits for it.
-        This is the synchronization point for code that needs the word list
-        right now, such as a fast typist who outruns the loader.
-        """
+        """Block until the dictionary is ready."""
         if self.loaded or self._stop.is_set():
             return
         self.start_loading()
-        self._ready.wait()
+        while not self.loaded and not self._stop.is_set():
+            self.poll_loading(time_budget=0.02, wait=0.05)
 
     def dispose(self) -> None:
-        """Stop loading and release the word list.
-
-        Evicted cache entries call this so only the current and the previous
-        dictionary stay in memory.
-        """
+        """Stop loading and release the word list."""
         with self._state_lock:
             self._stop.set()
             self._ready.set()
@@ -637,30 +989,14 @@ class HunspellDictionary(DictionaryEngine):
             self._loaded_listeners = []
             self._pre_generated_listeners = []
             self._affix = None
-            self._gesture_entries = ()
-            self._gesture_entries_by_first = {}
-            self._prefix_gesture_entries = ()
-            self._suggestion_stems = ()
-            self._suggestion_prefix_stems = {}
-            self._suggestion_prefix_stems_shortest = {}
-            self._suggestion_prefix_rules = ()
+            self._morphology = MorphologyIndex()
+            self._loader_buffer = bytearray()
+            self._loader_eof = False
+            self._loader_staging = None
             process = self._pre_generate_process
             self._pre_generate_process = None
+        self._cleanup_loader_process()
         self._terminate_process(process)
-
-    def _load_in_background(self) -> None:
-        try:
-            self._load_dictionary()
-        finally:
-            self.loaded = True
-            self._ready.set()
-            self._notify_loaded()
-            if (
-                not self._stop.is_set()
-                and self._pre_generate_requested
-            ):
-                self._pre_generate_requested = False
-                self.start_pre_generation()
 
     def _load_dictionary(self) -> None:
         self.load_error = None
@@ -787,18 +1123,27 @@ class HunspellDictionary(DictionaryEngine):
         self._notify_pre_generated()
         return True
 
-    def wait_for_pre_generation(self, timeout: float | None = None) -> None:
-        load_thread = self._load_thread
-        if (
-            load_thread is not None
-            and load_thread is not threading.current_thread()
-            and not self.loaded
-        ):
-            load_thread.join(timeout)
+    def wait_for_pre_generation(
+        self, timeout: float | None = None
+    ) -> None:
+        deadline = (
+            time.monotonic() + timeout
+            if timeout is not None
+            else None
+        )
+        if not self.loaded and not self._stop.is_set():
+            self.start_loading()
+            while not self.loaded and not self._stop.is_set():
+                self.poll_loading(time_budget=0.02, wait=0.05)
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
         with self._state_lock:
             thread = self._pre_generate_thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout)
+            remaining = None
+            if deadline is not None:
+                remaining = max(0.0, deadline - time.monotonic())
+            thread.join(remaining)
 
     def _load_pre_generated_cache(
         self, words: set[str]
@@ -1156,14 +1501,7 @@ class HunspellDictionary(DictionaryEngine):
                 pass
 
     def _finish_pre_generated_morphology(self) -> None:
-        self._gesture_entries = ()
-        self._gesture_entries_by_first = {}
-        self._prefix_gesture_entries = ()
-        self._suggestion_stems = ()
-        self._suggestion_flags_by_word = {}
-        self._suggestion_prefix_stems = {}
-        self._suggestion_prefix_stems_shortest = {}
-        self._suggestion_prefix_rules = ()
+        self._morphology = MorphologyIndex()
         self._affix = None
 
     def _pre_generate_signature(
@@ -1242,14 +1580,7 @@ class HunspellDictionary(DictionaryEngine):
     def _load_gesture_morphology(self) -> None:
         self.affix_available = False
         self._affix = None
-        self._gesture_entries = ()
-        self._gesture_entries_by_first = {}
-        self._prefix_gesture_entries = ()
-        self._suggestion_stems = ()
-        self._suggestion_flags_by_word = {}
-        self._suggestion_prefix_stems = {}
-        self._suggestion_prefix_stems_shortest = {}
-        self._suggestion_prefix_rules = ()
+        self._morphology = MorphologyIndex()
         affix_path = self._find_affix_path()
         if affix_path is None:
             return
@@ -1259,10 +1590,12 @@ class HunspellDictionary(DictionaryEngine):
         try:
             affix = HunspellAffix(affix_path)
             entries: dict[str, tuple[str, tuple[int, ...]]] = {}
-            for word, flags in affix._iter_dictionary_entries(
-                dictionary_path,
-                self.normalize_word,
-                self._stop.is_set,
+            for entry_index, (word, flags) in enumerate(
+                affix._iter_dictionary_entries(
+                    dictionary_path,
+                    self.normalize_word,
+                    self._stop.is_set,
+                )
             ):
                 if self._stop.is_set():
                     return
@@ -1303,13 +1636,149 @@ class HunspellDictionary(DictionaryEngine):
             by_first.setdefault(word[0], []).append(entry)
             if any(flag in affix.prefix_rules for flag in flags):
                 prefix_entries.append(entry)
-        self._gesture_entries = gesture_entries
-        self._gesture_entries_by_first = {
+        self._morphology.gesture_entries_by_first = {
             first: tuple(values)
             for first, values in by_first.items()
         }
-        self._prefix_gesture_entries = tuple(prefix_entries)
+        self._morphology.prefix_gesture_entries = tuple(
+            prefix_entries
+        )
         self._build_suggestion_indexes(entries, affix)
+        self._build_morphology_anchors(entries, affix)
+
+    def _expansion_budget(self) -> ExpansionBudget:
+        limits = self.generation_limits
+        return ExpansionBudget(
+            max_depth=limits["max_depth"],
+            max_forms=limits["max_forms_per_stem"],
+            max_word_length=limits["max_word_length"],
+            max_steps=limits["max_steps"],
+        )
+
+    def _build_morphology_anchors(
+        self,
+        entries: Mapping[str, tuple[str, tuple[int, ...]]],
+        affix: HunspellAffix,
+    ) -> None:
+        if not self.form_options.get("suffixes", True):
+            return
+        include_chains = bool(
+            self.form_options.get("suffix_chains", True)
+        )
+        max_depth = (
+            max(1, int(self.generation_limits.get("max_depth", 6)))
+            if include_chains
+            else 1
+        )
+        suffix_rules = affix.suffix_rules
+        max_flag_cache: dict[tuple[int, int], int] = {}
+
+        def max_strip_flags(flags: tuple[int, ...], depth: int) -> int:
+            # Conservative upper bound on how many characters a suffix
+            # chain can remove from the stem, including characters removed
+            # after an intermediate suffix has been added.
+            if depth <= 0 or not flags:
+                return 0
+            best = 0
+            for flag in flags:
+                key = (flag, depth)
+                cached = max_flag_cache.get(key)
+                if cached is None:
+                    cached = 0
+                    for rule in suffix_rules.get(flag, ()):
+                        child = max_strip_flags(
+                            rule.continuation, depth - 1
+                        )
+                        cut = len(rule.strip) + max(
+                            0, child - len(rule.add)
+                        )
+                        if cut > cached:
+                            cached = cut
+                    max_flag_cache[key] = cached
+                if cached > best:
+                    best = cached
+            return best
+
+        cut_by_flag_strip: dict[tuple[int, str], int] = {}
+        for flag, rules in suffix_rules.items():
+            for rule in rules:
+                child = max_strip_flags(rule.continuation, max_depth - 1)
+                cut = len(rule.strip) + max(0, child - len(rule.add))
+                if cut <= 0:
+                    continue
+                key = (flag, rule.strip)
+                if cut > cut_by_flag_strip.get(key, 0):
+                    cut_by_flag_strip[key] = cut
+        rules_by_last: dict[str, list[tuple[int, str, int]]] = {}
+        empty_strip_rules: list[tuple[int, int]] = []
+        for (flag, strip), cut in cut_by_flag_strip.items():
+            if strip:
+                rules_by_last.setdefault(strip[-1], []).append(
+                    (flag, strip, cut)
+                )
+            else:
+                empty_strip_rules.append((flag, cut))
+        anchor_stems: dict[
+            str, list[tuple[str, tuple[int, ...]]]
+        ] = {}
+        gesture_anchors: dict[
+            str, list[tuple[str, str, tuple[int, ...]]]
+        ] = {}
+        prefix_gesture_anchors: list[
+            tuple[str, str, tuple[int, ...]]
+        ] = []
+        include_prefixes = bool(
+            self.form_options.get("prefixes", True)
+        )
+        prefix_flag_set = set(affix.prefix_rules)
+        for word, (_route, flags) in entries.items():
+            if not flags:
+                continue
+            word_length = len(word)
+            anchors = set()
+            flag_set = set(flags)
+            for flag, strip, cut in rules_by_last.get(word[-1], ()):
+                if (
+                    flag in flag_set
+                    and cut < word_length
+                    and word.endswith(strip)
+                ):
+                    anchors.add(word[:-cut])
+            for flag, cut in empty_strip_rules:
+                if flag in flag_set and cut < word_length:
+                    anchors.add(word[:-cut])
+            if not anchors:
+                continue
+            for anchor in anchors:
+                anchor_stems.setdefault(anchor, []).append((word, flags))
+            anchor_routes = {
+                self._collapsed_route(anchor)
+                for anchor in anchors
+                if anchor
+            }
+            anchor_routes.discard("")
+            if not anchor_routes:
+                continue
+            first = word[0]
+            has_prefix = include_prefixes and any(
+                flag in prefix_flag_set for flag in flags
+            )
+            for anchor_route in anchor_routes:
+                entry = (anchor_route, word, flags)
+                gesture_anchors.setdefault(first, []).append(entry)
+                if has_prefix:
+                    prefix_gesture_anchors.append(entry)
+        self._morphology.suggestion_suffix_anchor_stems = {
+            anchor: tuple(items)
+            for anchor, items in anchor_stems.items()
+        }
+        self._morphology.gesture_suffix_anchors_by_first = {
+            first: tuple(items)
+            for first, items in gesture_anchors.items()
+        }
+        self._morphology.prefix_gesture_anchor_entries = tuple(
+            prefix_gesture_anchors
+        )
 
     def _build_suggestion_indexes(
         self,
@@ -1321,8 +1790,8 @@ class HunspellDictionary(DictionaryEngine):
             for word, (_route, flags) in entries.items()
             if flags
         )
-        self._suggestion_stems = tuple(stem_items)
-        self._suggestion_flags_by_word = dict(stem_items)
+        self._morphology.suggestion_stems = tuple(stem_items)
+        self._morphology.suggestion_flags_by_word = dict(stem_items)
         prefix_flag_set = set(affix.prefix_rules)
         prefix_stems: dict[
             int, list[tuple[str, tuple[int, ...]]]
@@ -1331,10 +1800,11 @@ class HunspellDictionary(DictionaryEngine):
             for flag in flags:
                 if flag in prefix_flag_set:
                     prefix_stems.setdefault(flag, []).append((word, flags))
-        self._suggestion_prefix_stems = {
-            flag: tuple(items) for flag, items in prefix_stems.items()
+        self._morphology.suggestion_prefix_stems = {
+            flag: tuple(items)
+            for flag, items in prefix_stems.items()
         }
-        self._suggestion_prefix_stems_shortest = {
+        self._morphology.suggestion_prefix_stems_shortest = {
             flag: tuple(
                 sorted(
                     items,
@@ -1343,7 +1813,7 @@ class HunspellDictionary(DictionaryEngine):
             )
             for flag, items in prefix_stems.items()
         }
-        self._suggestion_prefix_rules = tuple(
+        self._morphology.suggestion_prefix_rules = tuple(
             (flag, rule)
             for flag, rules in affix.prefix_rules.items()
             for rule in rules
@@ -1378,29 +1848,6 @@ class HunspellDictionary(DictionaryEngine):
         return cls._route_match_end(route, observed) is not None
 
     @staticmethod
-    def _gesture_route_filter(
-        observed: str, allowed: set[str]
-    ) -> Callable[[str], bool]:
-        find = observed.find
-
-        def route_filter(word: str) -> bool:
-            previous = None
-            position = 0
-            for char in word:
-                if char == previous:
-                    continue
-                if char not in allowed:
-                    return False
-                index = find(char, position)
-                if index < 0:
-                    return False
-                position = index + 1
-                previous = char
-            return True
-
-        return route_filter
-
-    @staticmethod
     def _gesture_normalize_generated(word: str) -> str | None:
         if len(word) < 2:
             return None
@@ -1409,69 +1856,91 @@ class HunspellDictionary(DictionaryEngine):
     def _gesture_suffix_stems(
         self, observed: str, allowed: set[str]
     ) -> list[tuple[float, int, str, tuple[int, ...]]]:
-        matching_stems = []
+        matching_stems: dict[
+            str, tuple[float, int, str, tuple[int, ...]]
+        ] = {}
         observed_start = observed[0]
         observed_length = len(observed)
         find = observed.find
-        for route, word, flags in self._gesture_entries_by_first.get(
-            observed_start, ()
+        for entries in (
+            self._morphology.gesture_entries_by_first.get(observed_start, ()),
+            self._morphology.gesture_suffix_anchors_by_first.get(observed_start, ()),
         ):
-            if route[0] != observed_start:
-                continue
-            position = 0
-            for char in route:
-                index = find(char, position)
-                if index < 0:
-                    break
-                position = index + 1
-            else:
-                if position >= observed_length:
+            for route, word, flags in entries:
+                if route[0] != observed_start:
                     continue
-                if any(char not in allowed for char in route):
-                    continue
-                matching_stems.append(
-                    (position / len(route), -len(route), word, flags)
-                )
-        return matching_stems
+                position = 0
+                for char in route:
+                    index = find(char, position)
+                    if index < 0:
+                        break
+                    position = index + 1
+                else:
+                    if position >= observed_length:
+                        continue
+                    if any(char not in allowed for char in route):
+                        continue
+                    candidate = (
+                        position / len(route),
+                        -len(route),
+                        word,
+                        flags,
+                    )
+                    existing = matching_stems.get(word)
+                    if existing is None or candidate[:2] < existing[:2]:
+                        matching_stems[word] = candidate
+        return list(matching_stems.values())
 
     def _gesture_prefix_stems(
         self,
         observed: str,
         allowed: set[str],
-        starts: set[str],
-        route_filter: Callable[[str], bool],
+        route_target: RouteTarget,
         normalize_generated: Callable[[str], str | None],
         affix: HunspellAffix,
     ) -> list[tuple[float, int, str, tuple[int, ...]]]:
-        prefix_stems = []
+        prefix_stems: dict[
+            str, tuple[float, int, str, tuple[int, ...]]
+        ] = {}
         find = observed.find
         prefix_rules = affix.prefix_rules
-        for route, word, flags in self._prefix_gesture_entries:
-            position = 0
-            for char in route:
-                index = find(char, position)
-                if index < 0:
-                    break
-                position = index + 1
-            else:
-                if any(char not in allowed for char in route):
-                    continue
-                for flag in flags:
-                    rules = prefix_rules.get(flag)
-                    if not rules:
-                        continue
-                    if self._prefix_route_matches(
-                        word,
-                        rules,
-                        route_filter,
-                        starts,
-                        normalize_generated,
-                    ):
-                        prefix_stems.append(
-                            (position / len(route), -len(route), word, flags)
-                        )
+        for entries in (
+            self._morphology.prefix_gesture_entries,
+            self._morphology.prefix_gesture_anchor_entries,
+        ):
+            for route, word, flags in entries:
+                position = 0
+                for char in route:
+                    index = find(char, position)
+                    if index < 0:
                         break
-        return prefix_stems
+                    position = index + 1
+                else:
+                    if any(char not in allowed for char in route):
+                        continue
+                    for flag in flags:
+                        rules = prefix_rules.get(flag)
+                        if not rules:
+                            continue
+                        if not self._prefix_route_matches(
+                            word,
+                            rules,
+                            route_target,
+                            normalize_generated,
+                            word_route=route,
+                        ):
+                            continue
+                        candidate = (
+                            position / len(route),
+                            -len(route),
+                            word,
+                            flags,
+                        )
+                        existing = prefix_stems.get(word)
+                        if existing is None or candidate[:2] < existing[:2]:
+                            prefix_stems[word] = candidate
+                        break
+        return list(prefix_stems.values())
 
     def gesture_candidates(
         self,
@@ -1486,7 +1955,7 @@ class HunspellDictionary(DictionaryEngine):
         if max_words is None:
             max_words = gesture_limits["max_words"]
         affix = self._affix
-        if affix is None or not self._gesture_entries:
+        if affix is None or not self._morphology.gesture_entries_by_first:
             return ()
         if self._stop.is_set():
             return ()
@@ -1504,7 +1973,12 @@ class HunspellDictionary(DictionaryEngine):
         allow_suffixes = bool(form_options.get("suffixes", True))
         if not allow_prefixes and not allow_suffixes:
             return ()
-        route_filter = self._gesture_route_filter(observed, allowed)
+        route_target = RouteTarget(
+            observed=observed,
+            allowed=frozenset(allowed),
+            starts=frozenset(starts),
+            ends=frozenset(ends),
+        )
         normalize_generated = self._gesture_normalize_generated
         matching_stems = (
             self._gesture_suffix_stems(observed, allowed)
@@ -1515,8 +1989,7 @@ class HunspellDictionary(DictionaryEngine):
             self._gesture_prefix_stems(
                 observed,
                 allowed,
-                starts,
-                route_filter,
+                route_target,
                 normalize_generated,
                 affix,
             )
@@ -1544,24 +2017,20 @@ class HunspellDictionary(DictionaryEngine):
         return self._collect_gesture_forms(
             work,
             affix,
-            gesture_limits,
+            route_target,
+            self._expansion_budget(),
             max_words,
             form_options,
-            route_filter,
-            starts,
-            ends,
         )
 
     def _collect_gesture_forms(
         self,
         work: list[tuple[str, tuple[int, ...], bool]],
         affix: HunspellAffix,
-        gesture_limits: Mapping[str, int],
+        route_target: RouteTarget,
+        budget: ExpansionBudget,
         max_words: int,
         form_options: Mapping[str, bool],
-        route_filter: Callable[[str], bool],
-        starts: set[str],
-        ends: set[str],
     ) -> tuple[str, ...]:
         results = []
         seen = set()
@@ -1569,28 +2038,23 @@ class HunspellDictionary(DictionaryEngine):
             if self._stop.is_set():
                 return ()
             try:
-                forms = affix.expand_word(
+                forms = affix.derive_forms(
                     word,
                     flags,
                     None,
-                    max_depth=self.generation_limits["max_depth"],
-                    max_forms=gesture_limits["max_forms_per_stem"],
-                    max_word_length=self.generation_limits[
-                        "max_word_length"
-                    ],
-                    cancelled=self._stop.is_set,
-                    word_filter=route_filter,
+                    target=route_target,
+                    budget=budget,
+                    options=form_options,
                     include_prefixes=include_prefixes,
-                    form_options=form_options,
-                    start_chars=starts,
-                    end_chars=ends,
+                    cancelled=self._stop.is_set,
+                    raise_on_limit=False,
                 )
-            except (AffixLimitExceeded, UnsupportedAffixError):
+            except UnsupportedAffixError:
                 continue
             for form in forms:
                 if form == word or form in seen:
                     continue
-                if form[0] not in starts or form[-1] not in ends:
+                if not route_target.accepts(form):
                     continue
                 seen.add(form)
                 results.append(form)
@@ -1602,10 +2066,11 @@ class HunspellDictionary(DictionaryEngine):
         self,
         word: str,
         prefix_rules: Sequence[Any],
-        route_filter: Callable[[str], bool],
-        starts: Collection[str],
+        route_target: RouteTarget,
         normalize_generated: Callable[[str], str | None],
+        word_route: str | None = None,
     ) -> bool:
+        starts = route_target.starts or frozenset()
         for rule in prefix_rules:
             if rule.strip and not word.startswith(rule.strip):
                 continue
@@ -1622,8 +2087,17 @@ class HunspellDictionary(DictionaryEngine):
                 continue
             if normalized[0] not in starts:
                 continue
-            if route_filter(normalized):
+            if route_target.route_matches(normalized):
                 return True
+            if word_route and not rule.strip:
+                route_candidate = normalize_generated(
+                    rule.add + word_route
+                )
+                if (
+                    route_candidate
+                    and route_target.route_matches(route_candidate)
+                ):
+                    return True
         return False
 
     def get_suggestions(
@@ -1684,16 +2158,14 @@ class HunspellDictionary(DictionaryEngine):
         add_forms: Callable[[Iterable[str]], None],
     ) -> bool:
         max_stems = suggestion_limits["max_stems"]
-        max_forms_per_stem = suggestion_limits["max_forms_per_stem"]
-        max_steps = suggestion_limits["max_steps"]
         min_prefix_length = suggestion_limits["min_prefix_length"]
         if (
             not self.form_options.get("suffixes", True)
-            or not self._suggestion_stems
+            or not self._morphology.suggestion_stems
             or len(prefix) < min_prefix_length
         ):
             return True
-        stems = self._suggestion_stems
+        stems = self._morphology.suggestion_stems
         candidate_stems = []
         seen_stems = set()
         # A stem may already be slightly shorter than the typed prefix
@@ -1701,7 +2173,7 @@ class HunspellDictionary(DictionaryEngine):
         # "láthatatlan" with the suffix "ul").
         for length in range(len(prefix) - 1, 1, -1):
             stem_word = prefix[:length]
-            flags = self._suggestion_flags_by_word.get(stem_word)
+            flags = self._morphology.suggestion_flags_by_word.get(stem_word)
             if flags is not None:
                 candidate_stems.append((stem_word, flags))
                 seen_stems.add(stem_word)
@@ -1719,30 +2191,40 @@ class HunspellDictionary(DictionaryEngine):
                     seen_stems.add(word)
                     if len(candidate_stems) >= max_stems:
                         break
+        if len(candidate_stems) < max_stems and prefix:
+            min_anchor_length = max(1, min_prefix_length)
+            for length in range(len(prefix) - 1, min_anchor_length - 1, -1):
+                anchor = prefix[:length]
+                items = self._morphology.suggestion_suffix_anchor_stems.get(anchor)
+                if not items:
+                    continue
+                for word, flags in items:
+                    if word in seen_stems:
+                        continue
+                    candidate_stems.append((word, flags))
+                    seen_stems.add(word)
+                    if len(candidate_stems) >= max_stems:
+                        break
+                if len(candidate_stems) >= max_stems:
+                    break
+        target = PrefixTarget(prefix)
+        budget = self._expansion_budget()
         for word, flags in candidate_stems:
             if self._stop.is_set():
                 return False
             try:
-                forms = affix.expand_word(
+                forms = affix.derive_forms(
                     word,
                     flags,
                     self.normalize_word,
-                    max_depth=self.generation_limits["max_depth"],
-                    max_forms=max_forms_per_stem,
-                    max_word_length=self.generation_limits[
-                        "max_word_length"
-                    ],
-                    cancelled=self._stop.is_set,
+                    target=target,
+                    budget=budget,
+                    options=self.form_options,
                     include_prefixes=False,
-                    form_options=self.form_options,
-                    result_prefix=prefix,
+                    cancelled=self._stop.is_set,
                     raise_on_limit=False,
-                    max_steps=max_steps,
                 )
-            except (
-                AffixLimitExceeded,
-                UnsupportedAffixError,
-            ):
+            except UnsupportedAffixError:
                 continue
             add_forms(forms)
         return True
@@ -1756,15 +2238,15 @@ class HunspellDictionary(DictionaryEngine):
     ) -> bool:
         if (
             not self.form_options.get("prefixes", True)
-            or not self._suggestion_prefix_rules
+            or not self._morphology.suggestion_prefix_rules
         ):
             return True
         max_prefix_stems = suggestion_limits["max_prefix_stems"]
-        max_forms_per_stem = suggestion_limits["max_forms_per_stem"]
-        max_steps = suggestion_limits["max_steps"]
+        min_prefix_length = suggestion_limits["min_prefix_length"]
         candidates = {}
+        cross_candidates = set()
         remaining = max_prefix_stems
-        for flag, rule in self._suggestion_prefix_rules:
+        for flag, rule in self._morphology.suggestion_prefix_rules:
             if remaining <= 0 or self._stop.is_set():
                 break
             add = rule.add
@@ -1773,22 +2255,66 @@ class HunspellDictionary(DictionaryEngine):
             if prefix.startswith(add):
                 remainder = prefix[len(add) :]
                 required = rule.strip + remainder
-                items = self._suggestion_prefix_stems.get(flag)
-                if not items:
-                    continue
-                lower = bisect.bisect_left(items, (required,))
-                upper = bisect.bisect_left(
-                    items, (required + "\U0010ffff",)
-                )
-                for word, flags in items[lower:upper]:
-                    if word not in candidates:
-                        candidates[word] = flags
-                        remaining -= 1
+                items = self._morphology.suggestion_prefix_stems.get(flag)
+                if items:
+                    lower = bisect.bisect_left(items, (required,))
+                    upper = bisect.bisect_left(
+                        items, (required + "\U0010ffff",)
+                    )
+                    for word, flags in items[lower:upper]:
+                        if word not in candidates:
+                            candidates[word] = flags
+                            remaining -= 1
+                            if remaining <= 0:
+                                break
+                if remaining > 0 and required:
+                    min_anchor_length = max(1, min_prefix_length)
+                    for length in range(
+                        len(required) - 1, min_anchor_length - 1, -1
+                    ):
+                        stem_word = required[:length]
+                        exact_flags = self._morphology.suggestion_flags_by_word.get(
+                            stem_word
+                        )
+                        if (
+                            exact_flags is not None
+                            and flag in exact_flags
+                            and (
+                                not rule.strip
+                                or stem_word.startswith(rule.strip)
+                            )
+                        ):
+                            if stem_word not in candidates:
+                                candidates[stem_word] = exact_flags
+                                remaining -= 1
+                            cross_candidates.add(stem_word)
+                            if remaining <= 0:
+                                break
+                        anchor_items = (
+                            self._morphology.suggestion_suffix_anchor_stems.get(
+                                stem_word
+                            )
+                        )
+                        if not anchor_items:
+                            continue
+                        for word, flags in anchor_items:
+                            if flag not in flags:
+                                continue
+                            if rule.strip and not word.startswith(
+                                rule.strip
+                            ):
+                                continue
+                            if word not in candidates:
+                                candidates[word] = flags
+                                remaining -= 1
+                            cross_candidates.add(word)
+                            if remaining <= 0:
+                                break
                         if remaining <= 0:
                             break
             elif add.startswith(prefix):
                 required = rule.strip
-                items = self._suggestion_prefix_stems_shortest.get(flag)
+                items = self._morphology.suggestion_prefix_stems_shortest.get(flag)
                 if not items:
                     continue
                 for word, flags in items:
@@ -1800,33 +2326,39 @@ class HunspellDictionary(DictionaryEngine):
                         if remaining <= 0:
                             break
 
-        prefix_options = dict(self.form_options)
-        prefix_options["suffixes"] = False
-        prefix_options["cross_product"] = False
+        full_options = dict(self.form_options)
+        prefix_only_options = dict(self.form_options)
+        prefix_only_options["suffixes"] = False
+        prefix_only_options["cross_product"] = False
+        cross_enabled = bool(
+            full_options.get("suffixes", True)
+            and full_options.get("cross_product", True)
+        )
+        target = PrefixTarget(
+            prefix, min_cross_remainder=min_prefix_length
+        )
+        budget = self._expansion_budget()
         for word, flags in candidates.items():
             if self._stop.is_set():
                 return False
+            options = (
+                full_options
+                if cross_enabled and word in cross_candidates
+                else prefix_only_options
+            )
             try:
-                forms = affix.expand_word(
+                forms = affix.derive_forms(
                     word,
                     flags,
                     self.normalize_word,
-                    max_depth=self.generation_limits["max_depth"],
-                    max_forms=max_forms_per_stem,
-                    max_word_length=self.generation_limits[
-                        "max_word_length"
-                    ],
-                    cancelled=self._stop.is_set,
+                    target=target,
+                    budget=budget,
+                    options=options,
                     include_prefixes=True,
-                    form_options=prefix_options,
-                    result_prefix=prefix,
+                    cancelled=self._stop.is_set,
                     raise_on_limit=False,
-                    max_steps=max_steps,
                 )
-            except (
-                AffixLimitExceeded,
-                UnsupportedAffixError,
-            ):
+            except UnsupportedAffixError:
                 continue
             add_forms(forms)
         return True

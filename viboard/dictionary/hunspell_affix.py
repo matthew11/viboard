@@ -11,10 +11,17 @@ can fall back safely instead of caching an incorrect word list.
 from __future__ import annotations
 
 import codecs
+import heapq
 import re
 import unicodedata
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from typing import Any
+
+from .morphology import (
+    ACCEPT_ALL_TARGET,
+    ExpansionBudget,
+    ExpansionTarget,
+)
 
 Flag = int
 Flags = tuple[Flag, ...]
@@ -222,7 +229,74 @@ class HunspellAffix:
         self.suffix_cross: dict[Flag, bool] = {}
         self.prefix_cross: dict[Flag, bool] = {}
         self._suffix_rule_index: dict[Flag, tuple[Any, ...]] = {}
+        self._max_strip_cache: dict[tuple[Flag, int], int] = {}
+        self._max_future_strip_cache: dict[tuple[Flags, int], int] = {}
         self._parse()
+
+    @classmethod
+    def create_from_wire_meta(
+        cls, meta: Mapping[str, Any]
+    ) -> HunspellAffix:
+        obj = cls.__new__(cls)
+        obj.affix_path = str(meta.get("affix_path", ""))
+        obj.encoding = str(meta.get("encoding", "utf-8"))
+        obj.aliases = {
+            int(alias_id): tuple(flags)
+            for alias_id, flags in (
+                meta.get("aliases") or {}
+            ).items()
+        }
+        obj.suffix_rules = {}
+        obj.prefix_rules = {}
+        obj.suffix_cross = {
+            int(flag): bool(cross)
+            for flag, cross in (
+                meta.get("suffix_cross") or {}
+            ).items()
+        }
+        obj.prefix_cross = {
+            int(flag): bool(cross)
+            for flag, cross in (
+                meta.get("prefix_cross") or {}
+            ).items()
+        }
+        obj._suffix_rule_index = {}
+        obj._max_strip_cache = {}
+        obj._max_future_strip_cache = {}
+        obj._wire_conditions = [
+            _Condition(
+                str(text), suffix=bool(is_suffix)
+            )
+            for is_suffix, text in meta.get("conditions") or ()
+        ]
+        return obj
+
+    def append_wire_rules(self, records: Iterable[Any]) -> None:
+        conditions = self._wire_conditions
+        for (
+            is_suffix,
+            flag,
+            strip,
+            add,
+            condition_index,
+            continuation,
+        ) in records:
+            rule = _Rule(
+                strip,
+                add,
+                conditions[condition_index],
+                tuple(continuation),
+            )
+            target = (
+                self.suffix_rules
+                if is_suffix
+                else self.prefix_rules
+            )
+            target.setdefault(int(flag), []).append(rule)
+
+    def finish_wire_rules(self) -> None:
+        self._build_suffix_rule_index()
+        self._wire_conditions = []
 
     def _parse(self) -> None:
         with open(self.affix_path, "rb") as handle:
@@ -490,124 +564,53 @@ class HunspellAffix:
             word_bytes.append(byte)
         return bytes(word_bytes), None
 
-    def expand_word(
-        self,
-        word: str,
-        flags: Sequence[Flag],
-        normalize_word: WordNormalizer | None,
-        max_depth: int = DEFAULT_MAX_DEPTH,
-        max_forms: int = DEFAULT_MAX_FORMS_PER_STEM,
-        max_word_length: int = DEFAULT_MAX_WORD_LENGTH,
-        cancelled: Callable[[], bool] | None = None,
-        word_filter: Callable[[str], bool] | None = None,
-        include_prefixes: bool = True,
-        form_options: Mapping[str, bool] | None = None,
-        start_chars: Collection[str] | None = None,
-        end_chars: Collection[str] | None = None,
-        result_prefix: str | None = None,
-        raise_on_limit: bool = True,
-        max_steps: int | None = None,
-    ) -> set[str]:
-        options = form_options or DEFAULT_FORM_OPTIONS
-        allow_prefixes = bool(options.get("prefixes", True))
-        allow_suffixes = bool(options.get("suffixes", True))
-        allow_chains = bool(options.get("suffix_chains", True))
-        allow_cross = bool(options.get("cross_product", True))
-        prefix_cross = include_prefixes and allow_prefixes and allow_cross
-        if allow_suffixes:
-            suffix_forms = self._suffix_forms(
-                word,
-                flags,
-                normalize_word,
-                max_depth=max_depth,
-                max_forms=max_forms,
-                max_word_length=max_word_length,
-                cancelled=cancelled,
-                word_filter=word_filter,
-                allow_chains=allow_chains,
-                start_chars=start_chars,
-                end_chars=end_chars,
-                prefix_cross=prefix_cross,
-                result_prefix=(
-                    None if prefix_cross else result_prefix
-                ),
-                raise_on_limit=raise_on_limit,
-                max_steps=max_steps,
+    def _max_strip_flag(self, flag: int, steps: int) -> int:
+        if steps <= 0:
+            return 0
+        key = (flag, steps)
+        cached = self._max_strip_cache.get(key)
+        if cached is not None:
+            return cached
+        best = 0
+        for rule in self.suffix_rules.get(flag, ()):
+            child = self._max_future_strip(
+                rule.continuation, steps - 1
             )
-        else:
-            suffix_forms = {word: True}
-        forms = set(suffix_forms)
-        if not include_prefixes or not allow_prefixes:
-            return forms
+            cut = len(rule.strip) + max(
+                0, child - len(rule.add)
+            )
+            if cut > best:
+                best = cut
+        self._max_strip_cache[key] = best
+        return best
 
-        prefix_only = self._prefix_forms(
-            word,
-            flags,
-            normalize_word,
-            only_cross=False,
-            max_depth=max_depth,
-            max_forms=max_forms,
-            max_word_length=max_word_length,
-            cancelled=cancelled,
-            word_filter=word_filter,
-            start_chars=start_chars,
-            end_chars=end_chars,
-            result_prefix=result_prefix,
-            raise_on_limit=raise_on_limit,
-            max_steps=max_steps,
-        )
-        forms.update(prefix_only)
-        if not allow_suffixes or not allow_cross:
-            return forms
-        for suffix_word, suffix_cross in suffix_forms.items():
-            if suffix_word == word or not suffix_cross:
-                continue
-            if cancelled is not None and cancelled():
-                return forms
-            cross_forms = self._prefix_forms(
-                suffix_word,
-                flags,
-                normalize_word,
-                only_cross=True,
-                max_depth=max_depth,
-                max_forms=max_forms,
-                max_word_length=max_word_length,
-                cancelled=cancelled,
-                word_filter=word_filter,
-                start_chars=start_chars,
-                end_chars=end_chars,
-                result_prefix=result_prefix,
-                raise_on_limit=raise_on_limit,
-                max_steps=max_steps,
-            )
-            forms.update(cross_forms)
-            if len(forms) > max_forms:
-                if raise_on_limit:
-                    raise AffixLimitExceeded(
-                        "per-stem expansion limit exceeded"
-                    )
-                break
-        if result_prefix is not None:
-            forms = {
-                form
-                for form in forms
-                if form.startswith(result_prefix)
-            }
-        return forms
+    def _max_future_strip(
+        self, flags: tuple[int, ...], steps: int
+    ) -> int:
+        if steps <= 0 or not flags:
+            return 0
+        key = (flags, steps)
+        cached = self._max_future_strip_cache.get(key)
+        if cached is not None:
+            return cached
+        best = 0
+        for flag in flags:
+            value = self._max_strip_flag(flag, steps)
+            if value > best:
+                best = value
+        self._max_future_strip_cache[key] = best
+        return best
 
     def _suffix_transition(
         self,
         current_word: str,
         rule: _Rule,
         normalize_word: WordNormalizer | None,
-        word_filter: Callable[[str], bool] | None,
+        target: ExpansionTarget,
         max_word_length: int,
-        start_chars: Collection[str] | None,
-        end_chars: Collection[str] | None,
-        prefix_cross: bool,
-        result_prefix: str | None,
         condition_cache: dict[_Condition, bool],
         chaining_allowed: bool,
+        future_strip: int = 0,
     ) -> tuple[str, bool, bool] | None:
         if rule.strip and not current_word.endswith(rule.strip):
             return None
@@ -620,40 +623,34 @@ class HunspellAffix:
         if not candidate or len(candidate) > max_word_length:
             return None
         can_chain = chaining_allowed and bool(rule.continuation)
-        normalized = None
-        if not can_chain and (
-            start_chars is not None
-            or end_chars is not None
-            or result_prefix is not None
-        ):
-            normalized = _normalize_candidate(candidate, normalize_word)
-            if normalized is None:
-                return None
-            if not _suffix_boundaries_allow(
-                normalized,
-                start_chars,
-                end_chars,
-                prefix_cross,
-                result_prefix,
-            ):
+        if not target.universal:
+            preview = (
+                candidate
+                if normalize_word is None
+                else unicodedata.normalize(
+                    "NFC", candidate
+                ).strip().lower()
+            )
+            if can_chain:
+                if (
+                    target.needs_compatible
+                    and not target.compatible(
+                        preview, future_strip
+                    )
+                ):
+                    return None
+            elif not target.accepts(preview):
                 return None
         if not _condition_matches(
             rule, current_word, condition_cache, prefix=False
         ):
             return None
+        normalized = _normalize_candidate(candidate, normalize_word)
         if normalized is None:
-            normalized = _normalize_candidate(candidate, normalize_word)
-            if normalized is None:
-                return None
-        if word_filter is not None and not word_filter(normalized):
             return None
-        result_allowed = _suffix_boundaries_allow(
-            normalized,
-            start_chars,
-            end_chars,
-            prefix_cross,
-            result_prefix,
-        )
+        result_allowed = target.accepts(normalized)
+        if not can_chain and not result_allowed:
+            return None
         return normalized, can_chain, result_allowed
 
     def _suffix_forms(
@@ -661,27 +658,70 @@ class HunspellAffix:
         word: str,
         flags: Sequence[Flag],
         normalize_word: WordNormalizer | None,
-        max_depth: int,
-        max_forms: int,
-        max_word_length: int,
+        target: ExpansionTarget,
+        budget: ExpansionBudget,
         cancelled: Callable[[], bool] | None,
-        word_filter: Callable[[str], bool] | None = None,
-        allow_chains: bool = True,
-        start_chars: Collection[str] | None = None,
-        end_chars: Collection[str] | None = None,
-        prefix_cross: bool = False,
-        result_prefix: str | None = None,
+        allow_chains: bool,
         raise_on_limit: bool = True,
-        max_steps: int | None = None,
     ) -> dict[str, bool]:
         results: dict[str, bool] = {word: True}
-        stack = [(word, flags, True, 0)]
+        use_priority = target.uses_priority
+        heap: list[
+            tuple[
+                tuple[int, ...],
+                int,
+                str,
+                tuple[int, ...],
+                bool,
+                int,
+            ]
+        ] = []
+        counter = 0
+
+        def push_state(
+            current: str,
+            state_flags: tuple[int, ...],
+            cross: bool,
+            depth: int,
+        ) -> None:
+            nonlocal counter
+            heapq.heappush(
+                heap,
+                (
+                    target.priority(current),
+                    counter,
+                    current,
+                    state_flags,
+                    cross,
+                    depth,
+                ),
+            )
+            counter += 1
+
+        if use_priority:
+            push_state(word, tuple(flags), True, 0)
+        else:
+            stack = [(word, tuple(flags), True, 0)]
         seen = set()
         steps = 0
-        while stack:
+        max_depth = budget.max_depth
+        max_forms = budget.max_forms
+        max_steps = budget.max_steps
+        max_word_length = budget.max_word_length
+        while heap if use_priority else stack:
             if cancelled is not None and cancelled():
                 return results
-            current_word, current_flags, cross_ok, depth = stack.pop()
+            if use_priority:
+                (
+                    _priority,
+                    _counter,
+                    current_word,
+                    current_flags,
+                    cross_ok,
+                    depth,
+                ) = heapq.heappop(heap)
+            else:
+                current_word, current_flags, cross_ok, depth = stack.pop()
             state = (current_word, current_flags)
             if state in seen:
                 continue
@@ -690,32 +730,47 @@ class HunspellAffix:
             chaining_allowed = allow_chains and depth < max_depth
             for flag in current_flags:
                 rules = self._suffix_rules_for(
-                    flag, end_chars, chaining_allowed
+                    flag, target.end_chars, chaining_allowed
                 )
                 if not rules:
                     continue
                 rule_cross = self.suffix_cross.get(flag, True)
                 next_cross = cross_ok and rule_cross
                 for rule in rules:
-                    if max_steps is not None:
+                    if (
+                        max_steps is not None
+                        and steps >= max_steps
+                    ):
+                        return results
+                    if (
+                        target.count_rule_evaluations
+                        and max_steps is not None
+                    ):
                         steps += 1
-                        if steps > max_steps:
-                            return results
+                    future_strip = 0
+                    if (
+                        target.needs_compatible
+                        and rule.continuation
+                        and chaining_allowed
+                    ):
+                        future_strip = self._max_future_strip(
+                            rule.continuation,
+                            max_depth - depth - 1,
+                        )
                     transition = self._suffix_transition(
                         current_word,
                         rule,
                         normalize_word,
-                        word_filter,
+                        target,
                         max_word_length,
-                        start_chars,
-                        end_chars,
-                        prefix_cross,
-                        result_prefix,
                         condition_cache,
                         chaining_allowed,
+                        future_strip=future_strip,
                     )
                     if transition is None:
                         continue
+                    if not target.count_rule_evaluations:
+                        steps += 1
                     normalized, can_chain, result_allowed = transition
                     if result_allowed:
                         previous = results.get(normalized)
@@ -724,14 +779,22 @@ class HunspellAffix:
                         ):
                             results[normalized] = next_cross
                     if can_chain:
-                        stack.append(
-                            (
+                        if use_priority:
+                            push_state(
                                 normalized,
                                 rule.continuation,
                                 next_cross,
                                 depth + 1,
                             )
-                        )
+                        else:
+                            stack.append(
+                                (
+                                    normalized,
+                                    rule.continuation,
+                                    next_cross,
+                                    depth + 1,
+                                )
+                            )
                     if len(results) > max_forms:
                         if raise_on_limit:
                             raise AffixLimitExceeded(
@@ -740,87 +803,31 @@ class HunspellAffix:
                         return results
         return results
 
-    def _prefix_transition(
-        self,
-        current_word: str,
-        rule: _Rule,
-        normalize_word: WordNormalizer | None,
-        word_filter: Callable[[str], bool] | None,
-        max_word_length: int,
-        start_chars: Collection[str] | None,
-        end_chars: Collection[str] | None,
-        result_prefix: str | None,
-        condition_cache: dict[_Condition, bool],
-        chaining_allowed: bool,
-        only_cross: bool,
-        rule_cross: bool,
-    ) -> tuple[str, bool] | None:
-        if rule.strip and not current_word.startswith(rule.strip):
-            return None
-        stripped = (
-            current_word[len(rule.strip) :]
-            if rule.strip
-            else current_word
-        )
-        candidate = rule.add + stripped
-        if not candidate or len(candidate) > max_word_length:
-            return None
-        can_chain = (
-            bool(rule.continuation)
-            and chaining_allowed
-            and (not only_cross or rule_cross)
-        )
-        normalized = None
-        if not can_chain and (
-            start_chars is not None
-            or end_chars is not None
-            or result_prefix is not None
-        ):
-            normalized = _normalize_candidate(candidate, normalize_word)
-            if normalized is None:
-                return None
-            if start_chars is not None and normalized[0] not in start_chars:
-                return None
-            if end_chars is not None and normalized[-1] not in end_chars:
-                return None
-            if (
-                result_prefix is not None
-                and not normalized.startswith(result_prefix)
-            ):
-                return None
-        if not _condition_matches(
-            rule, current_word, condition_cache, prefix=True
-        ):
-            return None
-        if normalized is None:
-            normalized = _normalize_candidate(candidate, normalize_word)
-            if normalized is None:
-                return None
-        if word_filter is not None and not word_filter(normalized):
-            return None
-        return normalized, can_chain
-
     def _prefix_forms(
         self,
-        word: str,
+        words: Iterable[str],
         flags: Sequence[Flag],
         normalize_word: WordNormalizer | None,
-        only_cross: bool,
-        max_depth: int,
-        max_forms: int,
-        max_word_length: int,
+        target: ExpansionTarget,
+        budget: ExpansionBudget,
         cancelled: Callable[[], bool] | None,
-        word_filter: Callable[[str], bool] | None = None,
-        start_chars: Collection[str] | None = None,
-        end_chars: Collection[str] | None = None,
-        result_prefix: str | None = None,
+        only_cross: bool,
+        allow_chains: bool,
         raise_on_limit: bool = True,
-        max_steps: int | None = None,
     ) -> set[str]:
         results: set[str] = set()
-        stack = [(word, flags, 0)]
+        stack = [
+            (word, tuple(flags), 0) for word in words
+        ]
+        if not stack:
+            return results
         seen = set()
         steps = 0
+        max_depth = budget.max_depth
+        max_forms = budget.max_forms
+        max_steps = budget.max_steps
+        max_word_length = budget.max_word_length
+        prefix_rules = self.prefix_rules
         while stack:
             if cancelled is not None and cancelled():
                 return results
@@ -830,43 +837,90 @@ class HunspellAffix:
                 continue
             seen.add(state)
             condition_cache: dict[_Condition, bool] = {}
-            chaining_allowed = depth < max_depth
+            chaining_allowed = allow_chains and depth < max_depth
             for flag in current_flags:
-                rules = self.prefix_rules.get(flag)
+                rules = prefix_rules.get(flag)
                 if not rules:
                     continue
                 rule_cross = self.prefix_cross.get(flag, True)
                 if only_cross and not rule_cross:
                     continue
                 for rule in rules:
-                    if max_steps is not None:
-                        steps += 1
-                        if steps > max_steps:
-                            return results
-                    transition = self._prefix_transition(
-                        current_word,
-                        rule,
-                        normalize_word,
-                        word_filter,
-                        max_word_length,
-                        start_chars,
-                        end_chars,
-                        result_prefix,
-                        condition_cache,
-                        chaining_allowed,
-                        only_cross,
-                        rule_cross,
-                    )
-                    if transition is None:
-                        continue
-                    normalized, can_chain = transition
-                    if _prefix_result_allowed(
-                        normalized,
-                        start_chars,
-                        end_chars,
-                        result_prefix,
+                    if (
+                        max_steps is not None
+                        and steps >= max_steps
                     ):
+                        return results
+                    has_prefix_chain = (
+                        chaining_allowed
+                        and any(
+                            continuation in prefix_rules
+                            for continuation in rule.continuation
+                        )
+                    )
+                    if (
+                        not target.universal
+                        and not has_prefix_chain
+                        and not target.prefix_add_compatible(
+                            rule.add, rule.strip
+                        )
+                    ):
+                        continue
+                    if (
+                        rule.strip
+                        and not current_word.startswith(rule.strip)
+                    ):
+                        continue
+                    stripped = (
+                        current_word[len(rule.strip) :]
+                        if rule.strip
+                        else current_word
+                    )
+                    candidate = rule.add + stripped
+                    if (
+                        not candidate
+                        or len(candidate) > max_word_length
+                    ):
+                        continue
+                    can_chain = (
+                        bool(rule.continuation)
+                        and chaining_allowed
+                        and (not only_cross or rule_cross)
+                    )
+                    if not target.universal and not can_chain:
+                        preview = (
+                            candidate
+                            if normalize_word is None
+                            else unicodedata.normalize(
+                                "NFC", candidate
+                            ).strip().lower()
+                        )
+                        if not target.accepts(preview):
+                            continue
+                    if not _condition_matches(
+                        rule,
+                        current_word,
+                        condition_cache,
+                        prefix=True,
+                    ):
+                        continue
+                    normalized = _normalize_candidate(
+                        candidate, normalize_word
+                    )
+                    if normalized is None:
+                        continue
+                    result_allowed = target.accepts(normalized)
+                    if not can_chain and not result_allowed:
+                        continue
+                    steps += 1
+                    if result_allowed:
                         results.add(normalized)
+                        if len(results) > max_forms:
+                            if raise_on_limit:
+                                raise AffixLimitExceeded(
+                                    "per-stem expansion limit exceeded"
+                                )
+                            return results
                     if can_chain:
                         stack.append(
                             (
@@ -875,12 +929,129 @@ class HunspellAffix:
                                 depth + 1,
                             )
                         )
-                    if len(results) > max_forms:
-                        if raise_on_limit:
-                            raise AffixLimitExceeded(
-                                "per-stem expansion limit exceeded"
-                            )
-                        return results
+        return results
+
+    def derive_forms(
+        self,
+        word: str,
+        flags: Sequence[Flag],
+        normalize_word: WordNormalizer | None,
+        target: ExpansionTarget | None = None,
+        budget: ExpansionBudget | None = None,
+        options: Mapping[str, bool] | None = None,
+        include_prefixes: bool = True,
+        cancelled: Callable[[], bool] | None = None,
+        raise_on_limit: bool = True,
+    ) -> set[str]:
+        active_target = target or ACCEPT_ALL_TARGET
+        active_budget = budget or ExpansionBudget()
+        active_options = options or DEFAULT_FORM_OPTIONS
+        allow_prefixes = bool(active_options.get("prefixes", True))
+        allow_suffixes = bool(active_options.get("suffixes", True))
+        allow_chains = bool(
+            active_options.get("suffix_chains", True)
+        )
+        allow_cross = bool(
+            active_options.get("cross_product", True)
+        )
+        suffix_target = (
+            active_target.suffix_stage_target()
+            if include_prefixes and allow_prefixes
+            else active_target
+        )
+        if allow_suffixes:
+            suffix_forms = self._suffix_forms(
+                word,
+                flags,
+                normalize_word,
+                suffix_target,
+                active_budget,
+                cancelled,
+                allow_chains,
+                raise_on_limit=raise_on_limit,
+            )
+        else:
+            suffix_forms = {word: True}
+        results = {
+            form
+            for form in suffix_forms
+            if active_target.accepts(form)
+        }
+        if not include_prefixes or not allow_prefixes:
+            return results
+        results.update(
+            self._prefix_forms(
+                (word,),
+                flags,
+                normalize_word,
+                active_target,
+                active_budget,
+                cancelled,
+                only_cross=False,
+                allow_chains=allow_chains,
+                raise_on_limit=raise_on_limit,
+            )
+        )
+        if not allow_suffixes or not allow_cross:
+            return results
+        cross_targets: dict[ExpansionTarget, None] = {}
+        prefix_rules = self.prefix_rules
+        for flag in flags:
+            rules = prefix_rules.get(flag)
+            if not rules or not self.prefix_cross.get(flag, True):
+                continue
+            for rule in rules:
+                if not rule.add:
+                    continue
+                has_prefix_chain = any(
+                    continuation in prefix_rules
+                    for continuation in rule.continuation
+                )
+                if (
+                    not active_target.universal
+                    and not has_prefix_chain
+                    and not active_target.prefix_add_compatible(
+                        rule.add, rule.strip
+                    )
+                ):
+                    continue
+                cross_target = active_target.prefix_cross_target(
+                    rule.add, rule.strip
+                )
+                if cross_target is not None:
+                    cross_targets[cross_target] = None
+        cross_sources: set[str] = set()
+        for cross_target in cross_targets:
+            if cross_target == suffix_target:
+                derived = suffix_forms
+            else:
+                derived = self._suffix_forms(
+                    word,
+                    flags,
+                    normalize_word,
+                    cross_target,
+                    active_budget,
+                    cancelled,
+                    allow_chains,
+                    raise_on_limit=raise_on_limit,
+                )
+            for form, cross_ok in derived.items():
+                if form != word and cross_ok:
+                    cross_sources.add(form)
+        if cross_sources:
+            results.update(
+                self._prefix_forms(
+                    cross_sources,
+                    flags,
+                    normalize_word,
+                    active_target,
+                    active_budget,
+                    cancelled,
+                    only_cross=True,
+                    allow_chains=allow_chains,
+                    raise_on_limit=raise_on_limit,
+                )
+            )
         return results
 
     def _stem_expansion_weight(
@@ -947,15 +1118,17 @@ class HunspellAffix:
         ):
             if cancelled is not None and cancelled():
                 return None
-            forms = self.expand_word(
+            forms = self.derive_forms(
                 word,
                 flags,
                 normalize_word,
-                max_depth=max_depth,
-                max_forms=max_forms_per_stem,
-                max_word_length=max_word_length,
+                budget=ExpansionBudget(
+                    max_depth=max_depth,
+                    max_forms=max_forms_per_stem,
+                    max_word_length=max_word_length,
+                ),
+                options=options,
                 cancelled=cancelled,
-                form_options=options,
             )
             for form in forms:
                 generated += 1
@@ -1002,15 +1175,17 @@ class HunspellAffix:
         ):
             if cancelled is not None and cancelled():
                 return None
-            forms = self.expand_word(
+            forms = self.derive_forms(
                 word,
                 flags,
                 normalize_word,
-                max_depth=max_depth,
-                max_forms=max_forms_per_stem,
-                max_word_length=max_word_length,
+                budget=ExpansionBudget(
+                    max_depth=max_depth,
+                    max_forms=max_forms_per_stem,
+                    max_word_length=max_word_length,
+                ),
+                options=form_options,
                 cancelled=cancelled,
-                form_options=form_options,
             )
             words.update(forms)
             if len(words) > max_total_words:

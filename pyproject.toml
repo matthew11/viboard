@@ -50,6 +50,7 @@ files = [
   "viboard/logging_setup.py",
   "viboard/settings.py",
   "viboard/settings_io.py",
+  "viboard/text_context.py",
   "viboard/dictionary/dictionaries.py",
   "viboard/dictionary/hunspell_affix.py",
   "viboard/dictionary/pre_generation.py",

@@ -8,6 +8,12 @@ from ..constants import COMMAND_MODIFIER_KEYS, SUGGESTION_LIMIT
 from ..context import ControllerBase, SuggestionHost
 from ..dictionary.dictionaries import DICTIONARY_GENERATION_PRE_GENERATE
 from ..gtk import GLib, Gtk
+from ..text_context import (
+    TextContext,
+    TrackedTextContext,
+    is_soft_separator_text,
+    is_word_text,
+)
 from .widgets import ShrinkableLabel, SuggestionHeightSpacer
 
 # Give the spinner one frame before the loader thread starts competing for the
@@ -21,7 +27,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
     def __init__(self, host):
         super().__init__(host)
         self.text_prediction_enabled = True
-        self.current_word = ""
+        self.text_context: TextContext = TrackedTextContext()
         self.suggestion_engine = None
         self.suggestion_buttons = []
         self.suggestion_undo_button = None
@@ -42,6 +48,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         self._pregen_listener_engine = None
         self._preload_scheduled = False
         self._load_start_source_id = None
+        self._load_poll_source_id = None
         self._disposed = False
 
     def create_suggestion_buttons(self):
@@ -156,7 +163,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             input_controller.disable_gesture_typing(
                 sync_controls=False, save=False
             )
-        self.current_word = ""
+        self.text_context.reset()
         self.clear_suggestion_override(update=False)
         self.update_suggestion_bar_visibility()
         self.update_suggestions()
@@ -249,7 +256,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         self._dictionary_listener_engine = None
         self._dictionary_loading = False
         self._suggestions_unavailable = False
-        self.current_word = ""
+        self.text_context.reset()
         self.clear_suggestion_override(update=False)
         self._sync_gesture_engine(engine)
         self._hide_dictionary_warning(immediate=True)
@@ -276,6 +283,9 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         if self._load_start_source_id is not None:
             GLib.source_remove(self._load_start_source_id)
             self._load_start_source_id = None
+        if self._load_poll_source_id is not None:
+            GLib.source_remove(self._load_poll_source_id)
+            self._load_poll_source_id = None
 
     def _start_dictionary_load(
         self, engine: Any, retry: bool = False
@@ -341,7 +351,42 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             return GLib.SOURCE_REMOVE
         if not engine.loaded:
             engine.start_loading()
+            self._schedule_dictionary_poll(engine)
         return GLib.SOURCE_REMOVE
+
+    def _schedule_dictionary_poll(self, engine: Any) -> None:
+        if self._disposed or engine is not self.suggestion_engine:
+            return
+        if not hasattr(engine, "poll_loading"):
+            return
+        if self._load_poll_source_id is not None:
+            return
+        self._load_poll_source_id = GLib.idle_add(
+            self._poll_dictionary_load, engine
+        )
+
+    def _poll_dictionary_load(self, engine: Any) -> bool:
+        self._load_poll_source_id = None
+        if (
+            self._disposed
+            or engine is not self.suggestion_engine
+            or engine.loaded
+        ):
+            return False
+        worked = engine.poll_loading(time_budget=0.004)
+        if self._disposed or engine is not self.suggestion_engine:
+            return False
+        if not getattr(engine, "is_loading", False):
+            return False
+        if worked:
+            self._load_poll_source_id = GLib.idle_add(
+                self._poll_dictionary_load, engine
+            )
+        else:
+            self._load_poll_source_id = GLib.timeout_add(
+                8, self._poll_dictionary_load, engine
+            )
+        return False
 
     def _on_dictionary_loaded_from_thread(self, engine):
         GLib.idle_add(self._on_dictionary_loaded, engine)
@@ -751,6 +796,21 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             content.queue_resize()
         return False
 
+    @property
+    def current_word(self) -> str:
+        return self.text_context.word_before_cursor
+
+    @current_word.setter
+    def current_word(self, word: str) -> None:
+        self.text_context.set_word(word)
+
+    def set_text_context(self, context: TextContext) -> None:
+        if context is self.text_context:
+            return
+        self.text_context = context
+        self.suggestion_override = None
+        self.update_suggestions()
+
     def update_suggestions(self):
         self.sync_suggestion_undo_button()
         if not self.text_prediction_enabled:
@@ -855,7 +915,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             )
             if controller is not None and controller.handle_committed_backspace():
                 if self.current_word:
-                    self.current_word = self.current_word[:-1]
+                    self.text_context.handle_backspace()
                 if not controller.has_committed_text():
                     self.suggestion_override = None
                 self.update_suggestions()
@@ -863,21 +923,20 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         self.clear_suggestion_override(update=False)
 
         if not self.text_prediction_enabled:
-            self.current_word = ""
+            self.text_context.reset()
             return
 
         if self.has_active_command_modifier(active_modifiers):
-            self.current_word = ""
+            self.text_context.reset()
             self.update_suggestions()
             return
 
         if key_event == "Backspace":
-            self.current_word = self.current_word[:-1]
+            self.text_context.handle_backspace()
             self.update_suggestions()
             return
 
         if key_event in {
-            "Space",
             "Tab",
             "Enter",
             "Esc",
@@ -887,17 +946,22 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             "↑",
             "↓",
         }:
-            self.current_word = ""
+            self.text_context.reset()
+            self.update_suggestions()
+            return
+
+        if key_event == "Space":
+            self.text_context.observe_separator(" ")
             self.update_suggestions()
             return
 
         typed_char = self.key_event_to_character(key_event, active_modifiers)
-        if typed_char and all(
-            char.isalpha() or char in {"'", "-"} for char in typed_char
-        ):
-            self.current_word += typed_char
+        if is_word_text(typed_char):
+            self.text_context.append_word_characters(typed_char)
+        elif is_soft_separator_text(typed_char):
+            self.text_context.observe_separator(typed_char)
         else:
-            self.current_word = ""
+            self.text_context.reset()
 
         self.update_suggestions()
 

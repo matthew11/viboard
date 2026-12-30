@@ -16,6 +16,59 @@ from viboard.dictionary.dictionaries import (
     normalize_dictionary_config,
 )
 from viboard.dictionary.hunspell_affix import AffixLimitExceeded, HunspellAffix
+from viboard.dictionary.morphology import (
+    ExpansionBudget,
+    SimpleTarget,
+)
+from viboard.dictionary.pre_generation import (
+    sort_words_cooperatively,
+)
+
+
+def expand_affix(
+    affix,
+    word,
+    flags,
+    normalize_word,
+    *,
+    max_depth=6,
+    max_forms=2048,
+    max_word_length=64,
+    max_steps=None,
+    word_filter=None,
+    start_chars=None,
+    end_chars=None,
+    form_options=None,
+    cancelled=None,
+    raise_on_limit=True,
+    target=None,
+):
+    active_target = target
+    if active_target is None and (
+        word_filter is not None
+        or start_chars is not None
+        or end_chars is not None
+    ):
+        active_target = SimpleTarget(
+            word_filter,
+            starts=start_chars,
+            ends=end_chars,
+        )
+    return affix.derive_forms(
+        word,
+        flags,
+        normalize_word,
+        target=active_target,
+        budget=ExpansionBudget(
+            max_depth=max_depth,
+            max_forms=max_forms,
+            max_word_length=max_word_length,
+            max_steps=max_steps,
+        ),
+        options=form_options,
+        cancelled=cancelled,
+        raise_on_limit=raise_on_limit,
+    )
 
 
 def write_dictionary(directory, name, words):
@@ -76,7 +129,7 @@ def test_affix_expander_supports_aliases_continuation_and_prefixes(
     affix = HunspellAffix(tmp_path / "xx.aff")
     dictionary = HunspellDictionary("xx", search_dirs=(tmp_path,))
 
-    forms = affix.expand_word(
+    forms = expand_affix(affix, 
         "alma",
         affix.aliases[2],
         dictionary.normalize_word,
@@ -88,7 +141,7 @@ def test_affix_expander_supports_aliases_continuation_and_prefixes(
     assert "legalma" in forms
     assert "legalmak" in forms
 
-    prefix_forms = affix.expand_word(
+    prefix_forms = expand_affix(affix, 
         "szer",
         affix.aliases[4],
         dictionary.normalize_word,
@@ -104,7 +157,7 @@ def test_affix_form_options_limit_prefix_suffix_and_chain_use(tmp_path):
     flags = affix.aliases[2]
 
     def expand(options):
-        return affix.expand_word(
+        return expand_affix(affix, 
             "almafa",
             flags,
             dictionary.normalize_word,
@@ -260,7 +313,7 @@ PFX K 0 szem .
 
     # The intermediate ``almax`` ends in x, but its continuation suffix adds
     # n, so pruning only leaf rules must still keep the chain.
-    chained = affix.expand_word(
+    chained = expand_affix(affix, 
         "alma",
         affix.aliases[1],
         dictionary.normalize_word,
@@ -269,7 +322,7 @@ PFX K 0 szem .
     )
     assert "almaxn" in chained
 
-    leaf_forms = affix.expand_word(
+    leaf_forms = expand_affix(affix, 
         "alma",
         affix.aliases[3],
         dictionary.normalize_word,
@@ -279,7 +332,7 @@ PFX K 0 szem .
     assert "alman" in leaf_forms
     assert "almaq" not in leaf_forms
 
-    prefixed = affix.expand_word(
+    prefixed = expand_affix(affix, 
         "szer",
         affix.aliases[2],
         dictionary.normalize_word,
@@ -289,7 +342,7 @@ PFX K 0 szem .
     assert "szemlegszer" in prefixed
     assert "legszer" not in prefixed
 
-    cross = affix.expand_word(
+    cross = expand_affix(affix, 
         "alma",
         affix.aliases[2],
         dictionary.normalize_word,
@@ -303,7 +356,7 @@ PFX K 0 szem .
         },
     )
     assert "legalma" in cross
-    cross_from_x = affix.expand_word(
+    cross_from_x = expand_affix(affix, 
         "alma",
         affix.aliases[4],
         dictionary.normalize_word,
@@ -329,11 +382,11 @@ SFX A 0 s [aeiou]y
     affix = HunspellAffix(tmp_path / "xx.aff")
     dictionary = HunspellDictionary("xx", search_dirs=(tmp_path,))
 
-    assert affix.expand_word("baby", (ord("A"),), dictionary.normalize_word) == {
+    assert expand_affix(affix, "baby", (ord("A"),), dictionary.normalize_word) == {
         "baby",
         "babies",
     }
-    assert affix.expand_word("day", (ord("A"),), dictionary.normalize_word) == {
+    assert expand_affix(affix, "day", (ord("A"),), dictionary.normalize_word) == {
         "day",
         "days",
     }
@@ -356,7 +409,7 @@ SFX A 0 aa .
     dictionary = HunspellDictionary("xx", search_dirs=(tmp_path,))
 
     with pytest.raises(AffixLimitExceeded):
-        affix.expand_word(
+        expand_affix(affix, 
             "x",
             (ord("A"),),
             dictionary.normalize_word,
@@ -381,23 +434,23 @@ PFX P 0 pre .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a", (ord("A"),), normalize, max_word_length=3
     ) == {"a", "abc"}
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("A"),),
         normalize,
         max_word_length=3,
         word_filter=lambda word: word != "abc",
     ) == {"a"}
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("P"),),
         normalize,
         form_options={"prefixes": True, "suffixes": False},
     ) == {"a", "pra", "prea"}
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("P"),),
         normalize,
@@ -419,7 +472,7 @@ SFX A 0 s .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("A"),),
         normalize,
@@ -444,10 +497,10 @@ PFX P 0 q .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a", (ord("A"),), normalize, max_steps=1
     ) == {"a", "ab"}
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("P"),),
         normalize,
@@ -473,14 +526,14 @@ PFX P 0 q .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("A"),),
         normalize,
         max_forms=1,
         raise_on_limit=False,
     ) == {"a", "ab"}
-    assert affix.expand_word(
+    assert expand_affix(affix, 
         "a",
         (ord("P"),),
         normalize,
@@ -504,11 +557,11 @@ PFX P 0 un [aeiou]
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert affix.expand_word("cat", (ord("P"),), normalize) == {
+    assert expand_affix(affix, "cat", (ord("P"),), normalize) == {
         "cat",
         "recat",
     }
-    assert affix.expand_word("apple", (ord("P"),), normalize) == {
+    assert expand_affix(affix, "apple", (ord("P"),), normalize) == {
         "apple",
         "unapple",
     }
@@ -531,7 +584,7 @@ SFX S 0 s .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    forms = affix.expand_word(
+    forms = expand_affix(affix, 
         "x", (ord("A"), ord("B"), ord("S")), normalize
     )
 
@@ -566,6 +619,174 @@ def test_dictionary_keeps_base_words_and_derives_gesture_forms(
     )
     assert "legszerk" in prefixed
     assert "szer" not in prefixed
+
+
+def test_on_demand_finds_forms_after_stem_ending_mutation(tmp_path):
+    write_dictionary(tmp_path, "xx", ["baby/Y", "foxy/X"])
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+SFX Y Y 1
+SFX Y y ies .
+SFX X Y 1
+SFX X xy xies .
+""",
+    )
+    dictionary = load_dictionary(
+        HunspellDictionary(
+            "xx",
+            system_codes=("xx",),
+            search_dirs=(tmp_path,),
+        )
+    )
+
+    assert "babies" in dictionary.get_suggestions("babie", limit=20)
+    assert "foxies" in dictionary.get_suggestions("foxie", limit=20)
+    assert "babies" in dictionary.gesture_candidates(
+        tuple("babies"),
+        start_keys={"b"},
+        end_keys={"s"},
+        allowed_chars=set("babies"),
+    )
+    assert "foxies" in dictionary.gesture_candidates(
+        tuple("foxies"),
+        start_keys={"f"},
+        end_keys={"s"},
+        allowed_chars=set("foxies"),
+    )
+
+
+def test_on_demand_follows_mutating_suffix_continuation_chains(tmp_path):
+    write_dictionary(tmp_path, "xx", ["stony/A"])
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+SFX A Y 1
+SFX A y k/B .
+SFX B Y 2
+SFX B onk xz .
+SFX B onk x .
+""",
+    )
+    dictionary = load_dictionary(
+        HunspellDictionary(
+            "xx",
+            system_codes=("xx",),
+            search_dirs=(tmp_path,),
+        )
+    )
+
+    assert "stxz" in dictionary.get_suggestions("stx", limit=20)
+    assert "stxz" in dictionary.gesture_candidates(
+        tuple("stxz"),
+        start_keys={"s"},
+        end_keys={"z"},
+        allowed_chars=set("stxz"),
+    )
+
+
+def test_targeted_expansion_skips_irrelevant_chain_rules(tmp_path):
+    write_dictionary(tmp_path, "xx", ["kern/PA"])
+    noisy_rules = "".join(
+        f"SFX B 0 bx .\n" for _ in range(1600)
+    )
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+PFX P Y 1
+PFX P 0 meg .
+SFX A Y 2
+SFX A 0 heten/BD .
+SFX A 0 z .
+SFX B Y 1600
+"""
+        + noisy_rules
+        + """\
+SFX D Y 1
+SFX D 0 ul .
+""",
+    )
+    dictionary = load_dictionary(
+        HunspellDictionary(
+            "xx",
+            system_codes=("xx",),
+            search_dirs=(tmp_path,),
+        )
+    )
+
+    assert "megkernhetenul" in dictionary.get_suggestions(
+        "megkernhetenu", limit=20
+    )
+
+
+def test_on_demand_prefix_and_mutating_suffix_combine(tmp_path):
+    write_dictionary(tmp_path, "xx", ["baby/PY"])
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+PFX P Y 1
+PFX P 0 leg .
+SFX Y Y 1
+SFX Y y ies .
+""",
+    )
+    dictionary = load_dictionary(
+        HunspellDictionary(
+            "xx",
+            system_codes=("xx",),
+            search_dirs=(tmp_path,),
+        )
+    )
+
+    assert "legbabies" in dictionary.get_suggestions(
+        "legbabie", limit=20
+    )
+    assert "legbabies" in dictionary.gesture_candidates(
+        tuple("legbabies"),
+        start_keys={"l"},
+        end_keys={"s"},
+        allowed_chars=set("legbabies"),
+    )
+
+
+def test_on_demand_suggestions_combine_prefix_with_plain_suffix(tmp_path):
+    write_dictionary(tmp_path, "xx", ["talal/PS"])
+    write_affix(
+        tmp_path,
+        "xx",
+        """\
+SET UTF-8
+PFX P Y 1
+PFX P 0 meg .
+SFX S Y 1
+SFX S 0 lak .
+""",
+    )
+    dictionary = load_dictionary(
+        HunspellDictionary(
+            "xx",
+            system_codes=("xx",),
+            search_dirs=(tmp_path,),
+        )
+    )
+
+    assert "megtalallak" in dictionary.get_suggestions(
+        "megtalall", limit=20
+    )
+    assert "megtalallak" in dictionary.gesture_candidates(
+        tuple("megtalallak"),
+        start_keys={"m"},
+        end_keys={"k"},
+        allowed_chars=set("megtalallak"),
+    )
 
 
 def test_affix_fallbacks_keep_base_words(tmp_path):
@@ -626,7 +847,7 @@ SFX AA 0 k .
     )
     assert dictionary.words == ["alma", "almafa", "szer"]
     assert dictionary._affix is None
-    assert dictionary._gesture_entries == ()
+    assert dictionary._morphology.gesture_entries_by_first == {}
     assert (
         dictionary.gesture_candidates(
             tuple("almakban"),
@@ -641,12 +862,12 @@ SFX AA 0 k .
 def test_dispose_releases_affix_data(tmp_path):
     dictionary = load_dictionary(build_language(tmp_path))
     assert dictionary._affix is not None
-    assert dictionary._gesture_entries
+    assert dictionary._morphology.gesture_entries_by_first
 
     dictionary.dispose()
 
     assert dictionary._affix is None
-    assert dictionary._gesture_entries == ()
+    assert dictionary._morphology.gesture_entries_by_first == {}
 
 
 DEFAULT_FORMS = {
@@ -659,18 +880,16 @@ DEFAULT_GENERATION_LIMITS = {
     "max_depth": 6,
     "max_forms_per_stem": 2048,
     "max_word_length": 64,
+    "max_steps": 1500,
 }
 DEFAULT_GESTURE_LIMITS = {
     "max_words": 4000,
     "max_stems": 32,
     "max_prefix_stems": 16,
-    "max_forms_per_stem": 64,
 }
 DEFAULT_SUGGESTION_LIMITS = {
     "max_stems": 4,
     "max_prefix_stems": 6,
-    "max_forms_per_stem": 2048,
-    "max_steps": 1500,
     "min_prefix_length": 2,
     "max_results": 64,
 }
@@ -746,13 +965,10 @@ def test_dictionary_config_normalization():
                 "max_words": 0,
                 "max_stems": "10",
                 "max_prefix_stems": -1,
-                "max_forms_per_stem": "bad",
             },
             "suggestion_limits": {
                 "max_stems": 0,
                 "max_prefix_stems": 999999,
-                "max_forms_per_stem": -3,
-                "max_steps": "bad",
                 "min_prefix_length": 100,
                 "max_results": 0,
             },
@@ -762,18 +978,16 @@ def test_dictionary_config_normalization():
         "max_depth": 0,
         "max_forms_per_stem": 2048,
         "max_word_length": 256,
+        "max_steps": 1500,
     }
     assert limits["gesture_limits"] == {
         "max_words": 1,
         "max_stems": 10,
         "max_prefix_stems": 0,
-        "max_forms_per_stem": 64,
     }
     assert limits["suggestion_limits"] == {
         "max_stems": 1,
         "max_prefix_stems": 1000,
-        "max_forms_per_stem": 1,
-        "max_steps": 1500,
         "min_prefix_length": 32,
         "max_results": 1,
     }
@@ -1331,3 +1545,12 @@ def test_gesture_and_suggestion_limits_are_applied(tmp_path):
     )
     assert len(candidates) == 1
     assert dictionary.get_suggestions("almak", limit=20) == []
+
+
+def test_cooperative_sort_matches_normal_sorted_order():
+    words = [
+        f"word{index:05d}"
+        for index in range(5000, 0, -1)
+    ]
+    words.extend(["a", "aa", "aaa", "ábécé", "űrhajó"])
+    assert sort_words_cooperatively(words) == sorted(words)

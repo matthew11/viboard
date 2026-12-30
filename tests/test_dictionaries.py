@@ -101,8 +101,9 @@ def test_loaded_listener_fires_after_the_load(tmp_path):
         is False
     )
     dictionary.start_loading()
+    dictionary.ensure_loaded()
 
-    assert seen.wait(5)
+    assert seen.is_set()
     assert dictionary.loaded is True
     assert (
         dictionary.add_loaded_listener(lambda _dictionary: None) is True
@@ -182,3 +183,25 @@ def test_dictionary_engine_and_store_follow_the_abstract_contract():
 
     with pytest.raises(TypeError):
         IncompleteStore()
+
+
+def test_worker_loader_uses_no_transfer_files_and_cleans_up(tmp_path):
+    write_dictionary(tmp_path, "xx", ["alma", "almák"])
+    cache_dir = tmp_path / "cache"
+    dictionary = HunspellDictionary(
+        "xx",
+        system_codes=("xx",),
+        search_dirs=(tmp_path,),
+        cache_dir=str(cache_dir),
+    )
+    dictionary.start_loading()
+    assert dictionary._loader_process is not None
+    dictionary.ensure_loaded()
+
+    assert dictionary.loaded is True
+    assert dictionary._loader_process is None
+    assert dictionary.words == ["alma", "almák"]
+    assert not cache_dir.exists()
+    assert sorted(
+        path.name for path in tmp_path.iterdir()
+    ) == ["xx.dic"]

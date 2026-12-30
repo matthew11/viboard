@@ -66,6 +66,16 @@ GENERATION_LIMIT_SECTIONS = (
                 "cache size and processing cost. Lower drops long words "
                 "sooner.",
             ),
+            (
+                "max_steps",
+                "Maximum affix steps per stem",
+                "Maximum number of affix transitions applied per stem "
+                "while deriving or expanding forms.",
+                "Higher produces more complete derivations, but can make "
+                "typing and swiping less responsive. Lower protects "
+                "responsiveness, but may miss forms that require longer "
+                "affix chains.",
+            ),
         ),
     ),
     (
@@ -102,15 +112,6 @@ GENERATION_LIMIT_SECTIONS = (
                 "costs more time. Lower is faster, but may miss prefixed "
                 "forms.",
             ),
-            (
-                "max_forms_per_stem",
-                "Maximum forms per swipe stem",
-                "Maximum number of forms generated from one stem during a "
-                "swipe.",
-                "Higher avoids cutting off the right inflected form, but "
-                "increases latency and candidate count. Lower is faster, "
-                "but may miss forms for rich stems.",
-            ),
         ),
     ),
     (
@@ -137,24 +138,6 @@ GENERATION_LIMIT_SECTIONS = (
                 "Higher offers more prefixed suggestions, but costs more "
                 "CPU per keystroke. Lower is faster, but can miss prefixed "
                 "words.",
-            ),
-            (
-                "max_forms_per_stem",
-                "Maximum suggestion forms per stem",
-                "Form budget per stem when deriving suggestion "
-                "completions; extra forms are truncated.",
-                "Higher finds more long or rare completions, but slows "
-                "typing updates. Lower is faster, but fewer forms are "
-                "available.",
-            ),
-            (
-                "max_steps",
-                "Maximum affix steps per suggestion stem",
-                "Maximum number of affix rule evaluations per stem while "
-                "deriving suggestions.",
-                "Higher produces more complete suggestions, but can make "
-                "the UI less responsive. Lower protects responsiveness, "
-                "but may miss completions.",
             ),
             (
                 "min_prefix_length",

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any, TypedDict
 
 from ..constants import SUPPORTED_WORD_CHARS
@@ -71,6 +71,25 @@ def cache_paths(cache_dir: str | None, language: str) -> tuple[str, str, str]:
         os.path.join(directory, f"{safe_language}.words"),
         os.path.join(directory, f"{safe_language}.meta.json"),
     )
+
+
+def sort_words_cooperatively(words: Iterable[str]) -> list[str]:
+    """Sort words in small chunks so a loader thread can yield the GIL."""
+    def sort_group(items: list[str], depth: int) -> list[str]:
+        if len(items) <= 2048 or depth > 64:
+            return sorted(items)
+        groups: dict[str, list[str]] = {}
+        for index, word in enumerate(items):
+            key = word[depth] if len(word) > depth else ""
+            groups.setdefault(key, []).append(word)
+            if index % 1024 == 0:
+                time.sleep(0)
+        result: list[str] = []
+        for key in sorted(groups):
+            result.extend(sort_group(groups[key], depth + 1))
+        return result
+
+    return sort_group(list(words), 0)
 
 
 def _read_cache_metadata(metadata_path: str) -> dict[str, Any] | None:
@@ -174,13 +193,17 @@ def _write_cache_words(
             dir=directory,
         )
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            for index, word in enumerate(sorted(words)):
+            for index, word in enumerate(
+                sort_words_cooperatively(words)
+            ):
                 if (
                     index % _CANCEL_CHECK_INTERVAL == 0
                     and cancelled is not None
                     and cancelled()
                 ):
                     return False
+                if index % 512 == 0:
+                    time.sleep(0)
                 handle.write(f"{word}\n")
             handle.flush()
         if cancelled is not None and cancelled():

@@ -83,6 +83,11 @@ show only Viboard and never capture the rest of the desktop.
 | <img src="screenshots/viboard-alternatives.png" width="420"> | <img src="screenshots/viboard-modifier-options.png" width="420"> |
 | Long-press a key to pick an accented character | Configure what a single click, double click and long press do |
 
+| Modifier states | Gesture typing |
+|:---:|:---:|
+| <img src="screenshots/viboard-modifier-states.png" width="420"> | <img src="screenshots/viboard-gesture-typing.png" width="420"> |
+| One-key, locked, emit-locked and Caps Lock states | Swipe across letter keys and pick the decoded word; [animated across themes](screenshots/viboard-gesture-typing.gif) |
+
 | Compact layout with a hidden row | Docked panel mode |
 |:---:|:---:|
 | <img src="screenshots/viboard-compact-rows.png" width="420"> | <img src="screenshots/viboard-docked.png" width="420"> |
@@ -91,7 +96,13 @@ show only Viboard and never capture the rest of the desktop.
 | Lock-screen keyboard | Built-in themes |
 |:---:|:---:|
 | <img src="screenshots/viboard-lockscreen.png" width="420"> | <img src="screenshots/viboard-themes.png" width="420"> |
-| The borderless keyboard shown above the Plasma lock screen | Onboard Droid Theme, Black, Slate, Blue, Lavender and White, with more colour presets |
+| The borderless keyboard shown above the Plasma lock screen, with its own profile and header | Onboard Droid Theme, Black, Slate, Blue, Lavender and White, with more colour presets |
+
+Glass themes use a translucent keyboard and ask the compositor to blur the desktop behind it:
+
+<img src="screenshots/viboard-glass.png" width="720">
+
+*Glass Slate over a synthetic, high-contrast desktop. The blur behind the keyboard is approximated in this off-screen composite; on KDE Plasma the compositor applies it live.*
 
 Generated XKB layout styles (Hungarian, ISO 105):
 
@@ -110,15 +121,20 @@ A contact sheet of all four styles is available as [`screenshots/viboard-generat
 
 ### Settings screenshots
 
-| General | Typing |
+| Typing | Prediction |
 |:---:|:---:|
-| <img src="screenshots/viboard-settings-general.png" width="420"> | <img src="screenshots/viboard-settings-typing.png" width="420"> |
-| Tray icon, start minimized and automatic visibility | Key repeat, hold priority, alternatives and modifier gestures |
+| <img src="screenshots/viboard-settings-typing.png" width="420"> | <img src="screenshots/viboard-settings-prediction.png" width="420"> |
+| Key repeat, hold priority, alternatives and modifier gestures | Gesture algorithm, Hunspell dictionary source and inflected-form generation |
 
-| Layout | Header |
+| Layout | Appearance |
 |:---:|:---:|
-| <img src="screenshots/viboard-settings-layout.png" width="420"> | <img src="screenshots/viboard-settings-header.png" width="420"> |
-| Language, orientation layouts, hidden rows and XKB generation | Per-profile height and header item editor for each mode/orientation |
+| <img src="screenshots/viboard-settings-layout.png" width="420"> | <img src="screenshots/viboard-settings-appearance.png" width="420"> |
+| Language, orientation layouts, hidden rows and XKB generation | Per-profile theme, opacity, AltGr/shifted values and keyboard font |
+
+| Header | System |
+|:---:|:---:|
+| <img src="screenshots/viboard-settings-header.png" width="420"> | <img src="screenshots/viboard-settings-system.png" width="420"> |
+| Per-profile height, custom title and header item editor | Desktop support, lock screen height and docked-panel settings |
 
 ## Project status
 

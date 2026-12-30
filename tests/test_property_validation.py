@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from viboard import key_templates, layouts
 from viboard.dictionary.hunspell_affix import AffixLimitExceeded, HunspellAffix
+from viboard.dictionary.morphology import ExpansionBudget
 
 JSON_SCALARS = (
     st.none()
@@ -245,13 +246,15 @@ def test_expand_word_respects_limits_and_keeps_stem(
     normalize = str.lower
 
     try:
-        forms = affix.expand_word(
+        forms = affix.derive_forms(
             word,
             flags,
             normalize,
-            max_word_length=max_word_length,
-            max_forms=max_forms,
-            max_steps=max_steps,
+            budget=ExpansionBudget(
+                max_word_length=max_word_length,
+                max_forms=max_forms,
+                max_steps=max_steps,
+            ),
             raise_on_limit=False,
         )
     except AffixLimitExceeded:
@@ -289,7 +292,7 @@ def test_expand_word_cancellation_keeps_base_word(
         calls += 1
         return calls > cancel_after
 
-    forms = affix.expand_word(
+    forms = affix.derive_forms(
         word,
         flags,
         str.lower,
@@ -310,11 +313,11 @@ def test_expand_word_raising_limit_returns_error_or_valid_forms(
 ):
     affix = HunspellAffix(affix_path)
     try:
-        forms = affix.expand_word(
+        forms = affix.derive_forms(
             word,
             flags,
             str.lower,
-            max_forms=max_forms,
+            budget=ExpansionBudget(max_forms=max_forms),
         )
     except AffixLimitExceeded:
         return

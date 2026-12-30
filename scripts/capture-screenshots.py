@@ -20,7 +20,9 @@ the same way as in the GUI test suite.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
+import math
 import os
 import shutil
 import sys
@@ -46,11 +48,27 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
 
-from viboard import window as window_module  # noqa: E402
-from viboard import xkb_layouts  # noqa: E402
+from viboard.constants import (  # noqa: E402
+    MODIFIER_DIRECT_LOCKED,
+    MODIFIER_LOCKED,
+    MODIFIER_ONESHOT,
+)
 from viboard.dictionary.dictionaries import HunspellDictionary  # noqa: E402
+from viboard.gesture_model import TraceSample  # noqa: E402
+from viboard.input_backends import InputBackend  # noqa: E402
 from viboard.keyboard_input import KeyboardInputController  # noqa: E402
 from viboard.language_detection import LanguageDetectionController  # noqa: E402
+from viboard.layout_controller import LayoutController  # noqa: E402
+from viboard.platform import xkb_layouts  # noqa: E402
+from viboard.platform.backdrop import BackdropBackend  # noqa: E402
+from viboard.platform.desktop import (  # noqa: E402
+    DesktopBackend,
+    DesktopCapabilities,
+    DesktopSupportStatus,
+    SupportExportInfo,
+)
+from viboard.platform.panel import PanelBackend  # noqa: E402
+from viboard.ui import window as window_module  # noqa: E402
 from viboard.ui.appearance import default_appearance  # noqa: E402
 from viboard.ui.suggestion_bar import SuggestionBarController  # noqa: E402
 from viboard.ui.tray import TrayController  # noqa: E402
@@ -59,16 +77,16 @@ from viboard.ui.tray import TrayController  # noqa: E402
 # Test-suite style stubs: no hardware, no tray, no desktop probing.
 # ---------------------------------------------------------------------------
 
-class FakeInputBackend:
+class FakeInputBackend(InputBackend):
     """Swallow injected key events; screenshots do not need a real uinput."""
 
     def __init__(self, *args, **kwargs):
-        self.key_map = None
+        super().__init__()
 
     def set_key_map(self, key_map):
-        self.key_map = key_map
+        self.key_map = dict(key_map)
 
-    def emit_key(self, key_event, modifiers=None, **kwargs):
+    def emit_key(self, key_label, modifiers):
         pass
 
     def press(self, *args, **kwargs):
@@ -78,13 +96,87 @@ class FakeInputBackend:
         pass
 
 
+class _NoopBackdrop(BackdropBackend):
+    def set_region(self, rects):
+        return True
+
+    def clear(self):
+        return True
+
+    def close(self):
+        pass
+
+
+class CapturePanelBackend(PanelBackend):
+    name = "capture"
+    available = True
+    reason = None
+    manages_window_geometry = False
+
+    def resolve_monitor(self, policy, last_output=None):
+        return None, None
+
+    def attach(self, window, edge, height, monitor=None):
+        return True
+
+    def set_monitor(self, window, monitor):
+        return True
+
+    def set_height(self, window, height):
+        return True
+
+
+class CaptureDesktopBackend(DesktopBackend):
+    """A KDE-like desktop backend so all capabilities are visible off-screen."""
+
+    name = "kde"
+    capabilities = DesktopCapabilities(
+        focus_reporting=True,
+        support_install=True,
+        support_export=True,
+        lockscreen_overlay=True,
+        docked_panel=True,
+        keyboard_visibility_sync=True,
+        shell_indicator=False,
+        backdrop_blur=True,
+    )
+
+    def get_support_status(self):
+        return DesktopSupportStatus(
+            "active",
+            "KWin window rule is installed",
+            "Viboard keeps itself above other windows and out of the task bar.",
+        )
+
+    def get_support_export_info(self):
+        return SupportExportInfo(
+            dialog_title="Export KWin Window Rule",
+            default_filename="viboard.kwinrule",
+            filter_name="KWin Rules (*.kwinrule)",
+            pattern="*.kwinrule",
+            help_title="KWin window rule exported",
+            suffix=".kwinrule",
+        )
+
+    def create_backdrop_blur(self, window):
+        return _NoopBackdrop()
+
+    def create_panel_backend(self):
+        return CapturePanelBackend()
+
+    def detect_layout(self):
+        return ("hu", "")
+
+
+_ORIGINAL_ENABLE_GESTURE_TYPING = KeyboardInputController.enable_gesture_typing
+
 window_module.UInputBackend = FakeInputBackend
 window_module.NullInputBackend = FakeInputBackend
 TrayController.create_tray_icon = lambda self: None
 KeyboardInputController.enable_gesture_typing = lambda self, **kwargs: None
 SuggestionBarController.preload_suggestions = lambda self: False
 LanguageDetectionController.detect_system_language = lambda self: None
-
+LayoutController.get_screen_orientation = lambda self: "landscape"
 
 
 # ---------------------------------------------------------------------------
@@ -102,33 +194,47 @@ def pump(limit=800):
     return count
 
 
-def _settings(**overrides):
+def _settings(
+    *,
+    theme="onboard",
+    opacity="1.00",
+    show_altgr_values=False,
+    show_shifted_values="off",
+    key_font_family="",
+    appearance=None,
+    header_layout=None,
+    **overrides,
+):
     """Return a complete settings dict with sensible screenshot defaults."""
-    header_layout = overrides.pop("header_layout", None)
-    appearance_keys = (
-        "style_variant",
-        "bg_color",
-        "opacity",
-        "show_altgr_values",
-        "show_shifted_values",
-        "key_font_family",
-    )
-    appearance_values = {
-        key: overrides.pop(key)
-        for key in appearance_keys
-        if key in overrides
-    }
-    appearance = default_appearance()
-    for mode in ("floating", "docked"):
-        appearance[mode].update(appearance_values)
-        if header_layout is not None:
-            appearance[mode]["header"] = header_layout[mode]
+    profiles = default_appearance()
+    for profile_key, profile in profiles.items():
+        profile["theme"] = theme
+        profile["opacity"] = (
+            "1.00" if profile_key.startswith("lockscreen") else opacity
+        )
+        profile["show_altgr_values"] = bool(show_altgr_values)
+        profile["show_shifted_values"] = show_shifted_values
+        profile["key_font_family"] = key_font_family
+    if appearance:
+        for profile_key, values in appearance.items():
+            if profile_key not in profiles or not isinstance(values, dict):
+                continue
+            for key, value in values.items():
+                profiles[profile_key][key] = copy.deepcopy(value)
+    if header_layout is not None:
+        for profile_key, header in header_layout.items():
+            if profile_key in profiles:
+                profiles[profile_key]["header"] = copy.deepcopy(header)
 
     settings = {
-        "appearance": appearance,
+        "appearance": profiles,
         "text_prediction_enabled": False,
+        "gesture_enabled": True,
+        "gesture_visual_feedback_enabled": True,
+        "gesture_algorithm": "shape-match",
         "start_minimized": False,
         "tray_icon_enabled": False,
+        "gnome_indicator_enabled": True,
         "layout_lock": False,
         "key_repeat_enabled": True,
         "key_repeat_interval_ms": 100,
@@ -136,6 +242,7 @@ def _settings(**overrides):
         "window_mode": "floating",
         "xkb_arrangement": "iso105",
         "dock_height": 320,
+        "dock_resize_handle_height": 14,
         "dock_monitor": "built_in",
         "dock_last_output": "",
         "hold_priority": "alternatives",
@@ -154,42 +261,74 @@ def _settings(**overrides):
     return {"version": 1, "settings": settings, "languages": {}}
 
 
-def _header_item(item_id):
-    return {"id": item_id, "options": {}}
+def _header_item(item_id, options=None):
+    return {"id": item_id, "options": dict(options or {})}
 
 
-def _header_layout(show_close=True, height=46, theme_selector=False):
+def _header_layout(
+    show_close=True,
+    height=46,
+    theme_selector=False,
+    include_key_item=False,
+    title_text=None,
+):
     left = [
         _header_item("layout_lock"),
         _header_item("key_repeat"),
         _header_item("auto_visibility"),
         _header_item("layout_selector"),
     ]
-    floating_right = ([_header_item("theme_selector")] if theme_selector else []) + [
-        _header_item("opacity"),
-        _header_item("menu"),
+    if include_key_item:
+        left.append(_header_item("key", {"key": "Esc", "label": "Esc"}))
+    title_options = {"text": title_text} if title_text else {}
+    center = [_header_item("title", title_options)]
+    floating_right = (
+        ([_header_item("theme_selector")] if theme_selector else [])
+        + [_header_item("opacity"), _header_item("menu")]
+    )
+    floating = {
+        "enabled": True,
+        "show_close": show_close,
+        "height": height,
+        "left": list(left),
+        "center": copy.deepcopy(center),
+        "right": floating_right,
+    }
+    docked_left = [
+        _header_item("layout_lock"),
+        _header_item("key_repeat"),
+        _header_item("auto_visibility"),
+        _header_item("layout_selector"),
     ]
+    docked = {
+        "enabled": True,
+        "show_close": False,
+        "height": 40,
+        "left": docked_left,
+        "center": copy.deepcopy(center),
+        "right": [
+            _header_item("theme_selector"),
+            _header_item("opacity"),
+            _header_item("menu"),
+        ],
+    }
+    # The real lock-screen backend cannot open popup surfaces, so only
+    # controls that work on the overlay are included here.
+    lockscreen = {
+        "enabled": True,
+        "show_close": True,
+        "height": 44,
+        "left": [_header_item("layout_lock"), _header_item("key_repeat")],
+        "center": copy.deepcopy(center),
+        "right": [_header_item("opacity")],
+    }
     return {
-        "floating": {
-            "enabled": True,
-            "show_close": show_close,
-            "height": height,
-            "left": list(left),
-            "center": [_header_item("title")],
-            "right": floating_right,
-        },
-        "docked": {
-            "enabled": True,
-            "show_close": False,
-            "height": 40,
-            "left": list(left),
-            "center": [_header_item("title")],
-            "right": [
-                _header_item("theme_selector"),
-                _header_item("opacity"),
-                _header_item("menu"),
-            ],
-        },
+        "floating_portrait": copy.deepcopy(floating),
+        "floating_landscape": copy.deepcopy(floating),
+        "docked_portrait": copy.deepcopy(docked),
+        "docked_landscape": copy.deepcopy(docked),
+        "lockscreen_portrait": copy.deepcopy(lockscreen),
+        "lockscreen_landscape": copy.deepcopy(lockscreen),
     }
 
 
@@ -242,6 +381,7 @@ def _write_config(config):
 
 def _make_keyboard(config, **kwargs):
     _write_config(config)
+    kwargs.setdefault("desktop_backend", CaptureDesktopBackend())
     keyboard = window_module.VirtualKeyboard(**kwargs)
     pump()
     return keyboard
@@ -429,7 +569,7 @@ def main_onboard():
     keyboard.get_size = lambda: (960, 430)
     keyboard.layouts.set_keyboard_layout("en")
     pump()
-    _apply_suggestions(keyboard, "en", ["en_US"], "you")
+    _apply_suggestions(keyboard, "en", ["en_US"], "wor")
     keyboard.header_ui.use_content_header(True)
     pump()
 
@@ -447,8 +587,7 @@ def main_lavender():
     _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
-        style_variant="enhanced",
-        bg_color="230,230,250",
+        theme="lavender",
         text_prediction_enabled=True,
         gesture_enabled=True,
         gesture_visual_feedback_enabled=True,
@@ -464,7 +603,6 @@ def main_lavender():
     pump()
 
     content = keyboard.get_child()
-    header = keyboard.header_ui.header
     _detach(content)
     offscreen = _offscreen(content, "viboard-main", 960, 420)
     out = SCREENSHOTS_DIR / "viboard-main-lavender.png"
@@ -476,7 +614,7 @@ def main_lavender():
 
 def alternatives():
     _prepare_generated_language("hu", "hu", styles=("compact",))
-    config = _settings(language="hu", style_variant="onboard")
+    config = _settings(language="hu", theme="onboard")
     config["languages"] = _language_config("hu", "xkb-hu-compact")
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (960, 420)
@@ -522,7 +660,7 @@ def alternatives():
 
 
 def modifier_options():
-    config = _settings(language="en", style_variant="onboard")
+    config = _settings(language="en", theme="onboard")
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (960, 400)
     keyboard.layouts.set_keyboard_layout("en")
@@ -572,6 +710,305 @@ def modifier_options():
     return out
 
 
+def _render_gesture_keyboard(theme_id, raw_path):
+    width, height = 960, 430
+    config = _settings(
+        language="en",
+        theme=theme_id,
+        text_prediction_enabled=True,
+        gesture_enabled=True,
+        gesture_visual_feedback_enabled=True,
+        header_layout=_header_layout(show_close=True, theme_selector=True),
+    )
+    keyboard = _make_keyboard(config)
+    keyboard.get_size = lambda: (width, height)
+    keyboard.layouts.set_keyboard_layout("en")
+    pump()
+
+    engine = HunspellDictionary("en", ("en_US",))
+    engine.ensure_loaded()
+    keyboard.suggestions_ui.text_prediction_enabled = True
+    keyboard.suggestions_ui.suggestion_engine = engine
+    _ORIGINAL_ENABLE_GESTURE_TYPING(
+        keyboard.input, sync_controls=False, save=False
+    )
+    keyboard.header_ui.use_content_header(True)
+    pump()
+
+    content = keyboard.get_child()
+    _detach(content)
+    offscreen = _offscreen(content, "viboard-main", width, height)
+
+    controller = keyboard.input.gesture_controller
+    word = "hello"
+    centers = []
+    for letter in word.upper():
+        button = keyboard.grid_ui.key_buttons.get(letter)
+        if button is None:
+            continue
+        x, y = controller.translate_widget_point_to_overlay(button)
+        allocation = button.get_allocation()
+        centers.append(
+            (
+                x + allocation.width / 2.0,
+                y + allocation.height / 2.0,
+            )
+        )
+
+    samples = []
+    for index in range(len(centers) - 1):
+        x0, y0 = centers[index]
+        x1, y1 = centers[index + 1]
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / length, dx / length
+        arch = 10.0 if index % 2 == 0 else -10.0
+        for step in range(10):
+            t = step / 10.0
+            offset = arch * math.sin(math.pi * t)
+            samples.append(
+                TraceSample(
+                    x0 + dx * t + nx * offset,
+                    y0 + dy * t + ny * offset,
+                    index * 100.0 + t * 100.0,
+                )
+            )
+    if centers:
+        samples.append(
+            TraceSample(centers[-1][0], centers[-1][1], len(centers) * 100.0)
+        )
+
+    controller.show_gesture_feedback(
+        [(sample.x, sample.y) for sample in samples], immediate=True
+    )
+    layout = controller.ensure_layout_snapshot()
+    suggestions = controller._decode_gesture(samples, layout, "h")
+    if suggestions:
+        formatted = [controller.apply_word_case(item) for item in suggestions]
+        keyboard.suggestions_ui.current_word = formatted[0]
+        keyboard.suggestions_ui.suggestion_override = formatted[:5]
+    else:
+        keyboard.suggestions_ui.current_word = "hello"
+        keyboard.suggestions_ui.suggestion_override = [
+            "hello",
+            "hell",
+            "help",
+            "held",
+            "helm",
+        ]
+    revealer = keyboard.suggestions_ui.suggestion_revealer
+    if revealer is not None:
+        revealer.set_reveal_child(True)
+    keyboard.suggestions_ui.update_suggestion_bar_visibility()
+    keyboard.suggestions_ui.update_suggestions()
+    controller.queue_overlay_draw()
+    pump()
+
+    _capture_pixbuf(offscreen, raw_path)
+    _destroy_offscreen(offscreen, keyboard)
+    return Image.open(raw_path).convert("RGBA")
+
+
+def gesture_typing():
+    raw_path = Path(CAPTURE_HOME) / "gesture-typing-lavender.png"
+    frame = _render_gesture_keyboard("lavender", raw_path)
+    out = SCREENSHOTS_DIR / "viboard-gesture-typing.png"
+    frame.save(out, optimize=True)
+    raw_path.unlink(missing_ok=True)
+    _decorate(out, out, dark=False)
+
+    gif_frames = []
+    gif_path = SCREENSHOTS_DIR / "viboard-gesture-typing.gif"
+    for _label, theme_id in THEME_GALLERY:
+        raw_path = Path(CAPTURE_HOME) / f"gesture-typing-{theme_id}.png"
+        frame = _render_gesture_keyboard(theme_id, raw_path)
+        background = _gradient(
+            frame.width, frame.height, (26, 30, 41), (11, 13, 19)
+        ).convert("RGBA")
+        background.alpha_composite(frame, (0, 0))
+        gif_frames.append(
+            background.convert("P", palette=Image.ADAPTIVE, colors=256)
+        )
+        raw_path.unlink(missing_ok=True)
+    gif_frames[0].save(
+        gif_path,
+        save_all=True,
+        append_images=gif_frames[1:],
+        duration=1400,
+        loop=0,
+        optimize=False,
+        disposal=2,
+    )
+    return out, gif_path
+
+
+def modifier_states():
+    config = _settings(
+        language="en",
+        theme="onboard",
+        header_layout=_header_layout(show_close=True),
+    )
+    keyboard = _make_keyboard(config)
+    keyboard.get_size = lambda: (960, 400)
+    keyboard.layouts.set_keyboard_layout("en")
+    keyboard.input.set_modifier_state("Shift_L", MODIFIER_ONESHOT)
+    keyboard.input.set_modifier_state("Ctrl_L", MODIFIER_LOCKED)
+    keyboard.input.set_modifier_state("Alt_L", MODIFIER_DIRECT_LOCKED)
+    keyboard.input.set_caps_lock_active(True, update_system=False)
+    keyboard.header_ui.use_content_header(True)
+    pump()
+
+    content = keyboard.get_child()
+    _detach(content)
+    offscreen = _offscreen(content, "viboard-main", 960, 400)
+    out = SCREENSHOTS_DIR / "viboard-modifier-states.png"
+    _capture_pixbuf(offscreen, out)
+    _destroy_offscreen(offscreen, keyboard)
+    _decorate(out, out, dark=True)
+    return out
+
+
+def _glass_desktop(width=1280, height=760):
+    canvas = _gradient(width, height, (255, 150, 86), (64, 62, 196))
+    draw = ImageDraw.Draw(canvas)
+    for cx, cy, radius, color in (
+        (120, 110, 190, (247, 214, 80)),
+        (1140, 150, 230, (255, 86, 158)),
+        (90, 690, 210, (22, 196, 188)),
+        (1170, 700, 190, (255, 166, 62)),
+        (660, 40, 130, (138, 110, 255)),
+    ):
+        draw.ellipse(
+            (cx - radius, cy - radius, cx + radius, cy + radius),
+            fill=color,
+        )
+
+    # A mock document behind the keyboard so that text and colours both stay
+    # sharp outside the glass and become visibly blurred underneath it.
+    window_box = (110, 80, 1170, 690)
+    draw.rounded_rectangle(
+        (window_box[0] + 12, window_box[1] + 18, window_box[2] + 12, window_box[3] + 18),
+        radius=24,
+        fill=(40, 34, 70),
+    )
+    draw.rounded_rectangle(window_box, radius=22, fill=(250, 250, 252))
+    draw.rounded_rectangle(
+        (window_box[0], window_box[1], window_box[2], window_box[1] + 54),
+        radius=22,
+        fill=(238, 240, 247),
+    )
+    draw.rectangle(
+        (window_box[0], window_box[1] + 32, window_box[2], window_box[1] + 54),
+        fill=(238, 240, 247),
+    )
+    for index, color in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
+        cx = window_box[0] + 34 + index * 30
+        cy = window_box[1] + 27
+        draw.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), fill=color)
+    title_font = _font(22)
+    body_font = _font(20)
+    heading_font = _font(34)
+    draw.text(
+        (window_box[0] + 130, window_box[1] + 15),
+        "Project notes — background content",
+        font=title_font,
+        fill=(52, 57, 72),
+    )
+    draw.text(
+        (window_box[0] + 42, window_box[1] + 92),
+        "Sharp desktop content behind the glass keyboard",
+        font=heading_font,
+        fill=(30, 34, 48),
+    )
+    for row, line in enumerate(
+        (
+            "This text stays crisp above the floating keyboard.",
+            "Through the glass you see the same colours and letter shapes softened by blur.",
+            "The keyboard itself remains readable because its labels and keys are only translucent.",
+        )
+    ):
+        draw.text(
+            (window_box[0] + 44, window_box[1] + 144 + row * 34),
+            line,
+            font=body_font,
+            fill=(76, 82, 100),
+        )
+
+    card_colors = (
+        (255, 86, 130),
+        (255, 170, 44),
+        (26, 188, 182),
+        (76, 116, 255),
+        (166, 104, 255),
+    )
+    for index, color in enumerate(card_colors):
+        x = window_box[0] + 44 + index * 200
+        y = window_box[1] + 300
+        draw.rounded_rectangle((x, y, x + 170, y + 120), radius=18, fill=color)
+        draw.text(
+            (x + 18, y + 20),
+            f"{index + 1}",
+            font=_font(34),
+            fill=(255, 255, 255),
+        )
+        draw.text(
+            (x + 18, y + 72),
+            "blurred card",
+            font=_font(17),
+            fill=(255, 255, 255),
+        )
+    for row in range(4):
+        y = window_box[1] + 460 + row * 34
+        draw.rounded_rectangle(
+            (window_box[0] + 44, y, window_box[0] + 44 + 900, y + 14),
+            radius=7,
+            fill=(222, 226, 238),
+        )
+    return canvas.convert("RGBA")
+
+
+def glass_theme():
+    config = _settings(
+        language="en",
+        theme="glass-slate",
+        opacity="1.00",
+        header_layout=_header_layout(show_close=True, theme_selector=True),
+    )
+    keyboard = _make_keyboard(config)
+    width, height = 1000, 390
+    keyboard.get_size = lambda: (width, height)
+    keyboard.layouts.set_keyboard_layout("en")
+    keyboard.header_ui.use_content_header(True)
+    pump()
+
+    content = keyboard.get_child()
+    _detach(content)
+    offscreen = _offscreen(content, "viboard-main", width, height)
+    raw_path = Path(CAPTURE_HOME) / "glass-keyboard.png"
+    _capture_pixbuf(offscreen, raw_path)
+    _destroy_offscreen(offscreen, keyboard)
+
+    desktop = _glass_desktop(1280, 760)
+    keyboard_image = Image.open(raw_path).convert("RGBA")
+    x = (desktop.width - keyboard_image.width) // 2
+    y = desktop.height - keyboard_image.height - 56
+
+    blurred = desktop.filter(ImageFilter.GaussianBlur(16))
+    mask = Image.new("L", desktop.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (x, y, x + keyboard_image.width - 1, y + keyboard_image.height - 1),
+        radius=0,
+        fill=255,
+    )
+    desktop = Image.composite(blurred, desktop, mask)
+    desktop.alpha_composite(keyboard_image, (x, y))
+
+    out = SCREENSHOTS_DIR / "viboard-glass.png"
+    desktop.convert("RGB").save(out, optimize=True)
+    raw_path.unlink(missing_ok=True)
+    return out
+
+
 def compact_rows():
     _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
@@ -605,6 +1042,7 @@ def lockscreen():
     _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
+        theme="slate",
         lockscreen_height=370,
         text_prediction_enabled=False,
         header_layout=_header_layout(show_close=True),
@@ -629,9 +1067,8 @@ def docked():
     _prepare_generated_language("hu", "hu", styles=("compact",))
     config = _settings(
         language="hu",
+        theme="slate",
         window_mode="dock_bottom",
-        style_variant="enhanced",
-        bg_color="51,65,85",
         header_layout=_header_layout(show_close=False),
     )
     config["languages"] = _language_config("hu", "xkb-hu-compact")
@@ -639,6 +1076,8 @@ def docked():
     keyboard.get_size = lambda: (1440, 360)
     keyboard.layouts.set_keyboard_layout("xkb-hu-compact")
     keyboard.header_ui.use_content_header(True)
+    keyboard.panel_mode.dock_edge = "bottom"
+    keyboard.panel_mode.install_resize_handle()
     pump()
 
     content = keyboard.get_child()
@@ -804,16 +1243,34 @@ def generated_layouts():
 # ---------------------------------------------------------------------------
 
 
-def _capture_settings(name, page_index, size=(700, 620)):
+def _settings_base_config(header_layout=None, **overrides):
     _prepare_generated_language("hu", "hu", styles=("compact",))
+    if header_layout is None:
+        header_layout = _header_layout(show_close=True)
     config = _settings(
         language="hu",
         text_prediction_enabled=True,
         gesture_enabled=True,
         gesture_visual_feedback_enabled=True,
+        header_layout=header_layout,
+        **overrides,
     )
     config["languages"] = _language_config("hu", "xkb-hu-compact")
+    return config
+
+
+def _find_settings_page(notebook, label):
+    for index in range(notebook.get_n_pages()):
+        page = notebook.get_nth_page(index)
+        if notebook.get_tab_label_text(page) == label:
+            return index
+    raise RuntimeError(f"Settings tab not found: {label}")
+
+
+def _capture_settings(name, page_label, size, config, prepare=None):
     keyboard = _make_keyboard(config)
+    if prepare is not None:
+        prepare(keyboard)
 
     # The settings dialog uses the desktop GTK theme, so switch to the light
     # Breeze variant for the screenshots and restore it afterwards.
@@ -827,7 +1284,7 @@ def _capture_settings(name, page_index, size=(700, 620)):
     dialog = keyboard.settings_ui.settings_dialog
     dialog.hide()
     notebook = keyboard.settings_ui.settings_notebook
-    notebook.set_current_page(page_index)
+    notebook.set_current_page(_find_settings_page(notebook, page_label))
 
     child = dialog.get_child()
     _detach(child)
@@ -853,20 +1310,77 @@ def _capture_settings(name, page_index, size=(700, 620)):
     return out
 
 
-def settings_general():
-    return _capture_settings("general", 0, size=(700, 500))
-
-
 def settings_typing():
-    return _capture_settings("typing", 1, size=(700, 500))
+    return _capture_settings(
+        "typing", "Typing", (760, 520), _settings_base_config()
+    )
+
+
+def settings_prediction():
+    config = _settings_base_config()
+    config["languages"]["hu"]["dictionary"] = {
+        "source": "auto",
+        "generation": "pre_generate",
+        "pre_generate_limit": 500000,
+        "forms": {
+            "prefixes": True,
+            "suffixes": True,
+            "suffix_chains": True,
+            "cross_product": True,
+        },
+    }
+
+    def prepare(keyboard):
+        engine = HunspellDictionary(
+            "hu",
+            ("hu_HU",),
+            dictionary_config=config["languages"]["hu"]["dictionary"],
+        )
+        engine.ensure_loaded()
+        keyboard.suggestions_ui.text_prediction_enabled = True
+        keyboard.suggestions_ui.suggestion_engine = engine
+
+    return _capture_settings(
+        "prediction", "Prediction", (820, 820), config, prepare=prepare
+    )
 
 
 def settings_layout():
-    return _capture_settings("layout", 2, size=(720, 640))
+    return _capture_settings(
+        "layout", "Layout", (800, 660), _settings_base_config()
+    )
+
+
+def settings_appearance():
+    config = _settings_base_config(
+        theme="lavender",
+        opacity="0.95",
+        show_altgr_values=True,
+        show_shifted_values="non_letters",
+        key_font_family="Noto Sans",
+    )
+    return _capture_settings(
+        "appearance", "Appearance", (760, 560), config
+    )
 
 
 def settings_header():
-    return _capture_settings("header", 4, size=(760, 720))
+    config = _settings_base_config(
+        header_layout=_header_layout(
+            show_close=True,
+            include_key_item=True,
+            title_text="<b>Viboard</b>",
+        )
+    )
+    return _capture_settings(
+        "header", "Header", (880, 840), config
+    )
+
+
+def settings_system():
+    return _capture_settings(
+        "system", "System", (760, 560), _settings_base_config()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -875,17 +1389,17 @@ def settings_header():
 
 
 THEME_GALLERY = [
-    ("Onboard Droid", {"style_variant": "onboard"}),
-    ("Black", {"style_variant": "enhanced", "bg_color": "0,0,0"}),
-    ("Slate", {"style_variant": "enhanced", "bg_color": "51,65,85"}),
-    ("Blue", {"style_variant": "enhanced", "bg_color": "0,0,110"}),
-    ("Lavender", {"style_variant": "enhanced", "bg_color": "230,230,250"}),
-    ("White", {"style_variant": "enhanced", "bg_color": "255,255,255"}),
+    ("Onboard Droid", "onboard"),
+    ("Black", "black"),
+    ("Slate", "slate"),
+    ("Blue", "blue"),
+    ("Lavender", "lavender"),
+    ("White", "white"),
 ]
 
 
-def _render_theme(theme_settings, path, width=760, height=340):
-    config = _settings(language="en", **theme_settings)
+def _render_theme(theme_id, path, width=760, height=340):
+    config = _settings(language="en", theme=theme_id)
     keyboard = _make_keyboard(config)
     keyboard.get_size = lambda: (width, height)
     keyboard.layouts.set_keyboard_layout("en")
@@ -902,9 +1416,9 @@ def _render_theme(theme_settings, path, width=760, height=340):
 
 def themes_gallery():
     frames = []
-    for label, theme in THEME_GALLERY:
+    for label, theme_id in THEME_GALLERY:
         frame_path = SCREENSHOTS_DIR / f".theme-{label.lower().replace(' ', '-')}.png"
-        frames.append((label, _render_theme(theme, frame_path)))
+        frames.append((label, _render_theme(theme_id, frame_path)))
         frame_path.unlink(missing_ok=True)
 
     cell_width = 820
@@ -971,18 +1485,23 @@ SCENARIOS = {
     "main-lavender": main_lavender,
     "alternatives": alternatives,
     "modifier-options": modifier_options,
+    "modifier-states": modifier_states,
+    "gesture-typing": gesture_typing,
     "compact-rows": compact_rows,
     "lockscreen": lockscreen,
     "docked": docked,
+    "glass": glass_theme,
     "layout-mini": layout_mini,
     "layout-compact": layout_compact,
     "layout-full": layout_full,
     "layout-full-numpad": layout_full_numpad,
     "generated-layouts": generated_layouts,
-    "settings-general": settings_general,
     "settings-typing": settings_typing,
+    "settings-prediction": settings_prediction,
     "settings-layout": settings_layout,
+    "settings-appearance": settings_appearance,
     "settings-header": settings_header,
+    "settings-system": settings_system,
     "themes": themes_gallery,
 }
 
@@ -995,28 +1514,37 @@ def parse_args(argv=None):
         choices=sorted(SCENARIOS),
         help="render only this scenario (repeatable)",
     )
+    parser.add_argument(
+        "--output-dir",
+        help="write screenshots to this directory instead of screenshots/",
+    )
     parser.add_argument("--list", action="store_true", help="list scenarios")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
+    global SCREENSHOTS_DIR
     args = parse_args(argv)
     if args.list:
         for name in sorted(SCENARIOS):
             print(name)
         return 0
 
+    if args.output_dir:
+        SCREENSHOTS_DIR = Path(args.output_dir).expanduser().resolve()
     Gtk.init([])
     SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
     selected = args.only or list(SCENARIOS)
     for name in selected:
         print(f"Rendering {name}…", flush=True)
         result = SCENARIOS[name]()
-        if isinstance(result, tuple):
-            for path in result:
-                print(f"  wrote {path.relative_to(REPO_ROOT)}")
-        else:
-            print(f"  wrote {result.relative_to(REPO_ROOT)}")
+        paths = result if isinstance(result, tuple) else (result,)
+        for path in paths:
+            try:
+                shown = path.relative_to(REPO_ROOT)
+            except ValueError:
+                shown = path
+            print(f"  wrote {shown}")
     return 0
 
 

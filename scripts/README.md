@@ -51,6 +51,8 @@ This directory contains helper scripts used by viboard installation and integrat
     sample layouts are generated from the system XKB data, so `xkb-data` /
     `xkeyboard-config` and `python3-uinput` are needed as well.
   - `--list` shows the scenarios; repeat `--only NAME` to render a subset.
+  - `--output-dir DIR` renders into another directory for review without
+    overwriting `screenshots/`.
   - Hardware integration (uinput, tray, focus detection) is stubbed like in the
     GUI test suite.
 
