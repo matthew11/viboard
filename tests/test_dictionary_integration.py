@@ -276,7 +276,7 @@ def test_loading_shows_the_spinner_and_hides_the_buttons(keyboard):
     assert keyboard.suggestions_ui._dictionary_loading is False
     assert keyboard.suggestions_ui.suggestion_spinner.get_visible() is False
     assert all(
-        button.get_visible()
+        not button.get_visible()
         for button in keyboard.suggestions_ui.suggestion_buttons
     )
 

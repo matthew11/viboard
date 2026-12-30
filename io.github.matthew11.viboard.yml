@@ -27,8 +27,10 @@ finish-args:
   - --talk-name=org.kde.keyboard
   - --talk-name=org.freedesktop.ScreenSaver
 
-  # Optional GNOME Shell extension bridge.
+  # Optional GNOME Shell extension bridge and the app-owned control name
+  # used by the extension's Quick Settings toggle.
   - --talk-name=io.github.matthew11.Viboard.Shell
+  - --own-name=io.github.matthew11.Viboard.Control
 
   # Tray icon via StatusNotifierItem. The sandbox process PID is normally 2,
   # so the item owns the matching well-known name.

@@ -53,10 +53,12 @@ Flathub, replace it with a pinned Git or archive source.
   **Export Desktop Support…**. This saves a `.kwinrule` file on KDE for import
   in Plasma's Window Rules settings or a GNOME Shell extension `.zip` for
   installation with `gnome-extensions install` on GNOME.
-- **GNOME bridge:** the manifest should allow talking to the optional GNOME
-  Shell extension bridge with `--talk-name=io.github.matthew11.Viboard.Shell`.
-  The extension itself is host-side and is installed/exported outside the
-  Flatpak sandbox.
+- **GNOME bridge:** the manifest allows talking to the optional GNOME Shell
+  extension bridge with `--talk-name=io.github.matthew11.Viboard.Shell` and
+  lets the sandboxed app own `io.github.matthew11.Viboard.Control`, which the
+  extension uses for Quick Settings show/hide, Settings and Quit. The
+  extension itself is host-side and is installed/exported outside the Flatpak
+  sandbox.
 - **Scope:** the Flatpak build primarily targets KDE Plasma Wayland. GNOME
   Wayland integration requires the host-side GNOME Shell extension to be
   installed outside the Flatpak sandbox; it is not installed by the Flatpak.

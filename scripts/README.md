@@ -8,7 +8,7 @@ This directory contains helper scripts used by viboard installation and integrat
   - Cleans up empty config state where possible.
   - Triggers `qdbus6 ... reconfigure` or falls back to `qdbus ... reconfigure` when available.
   - Note: installing/repairing the rule is done natively by the application
-    (see `viboard/desktop_kde.py`), so there is no install-kwin-rule.sh.
+    (see `viboard/platform/desktop_kde.py`), so there is no install-kwin-rule.sh.
 
 - setup-uinput.sh
   - Prepares the uinput environment.
@@ -32,12 +32,12 @@ This directory contains helper scripts used by viboard installation and integrat
 - meson-post-install.sh
   - Meson post-install hook entrypoint.
   - Refreshes the desktop database for the Meson install destination.
-  - Runs `setup-uinput.sh` (root installs), then KDE/Plasma integration helpers when in KDE/Plasma session.
+  - Runs `setup-uinput.sh` (root installs), then refreshes the KDE Plasma cache when in a KDE/Plasma session.
   - Skips mutating behavior when `DESTDIR` is set.
 
 - meson-uninstall.sh
   - Meson uninstall helper used by `uninstall-local` target.
-  - Runs uninstall integration scripts, removes installed viboard files, refreshes the desktop database, and prunes empty directories.
+  - Runs uninstall integration scripts, removes installed viboard modules, subpackages and data, refreshes the desktop database, and prunes empty directories.
 
 - meson-install.sh
   - Convenience helper for local development installs.

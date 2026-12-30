@@ -10,7 +10,7 @@ APP_TRAY_ICON_NAME = f"{BASE_APP_ID}-symbolic"
 APP_TRAY_ICON_FILE = f"{APP_TRAY_ICON_NAME}.svg"
 APP_HOMEPAGE_URL = "https://github.com/matthew11/viboard"
 APP_ISSUE_TRACKER_URL = "https://github.com/matthew11/viboard/issues"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 MENU_ICON_SHOW = "window-restore-symbolic"
 MENU_ICON_HIDE = "window-minimize-symbolic"
@@ -97,6 +97,7 @@ KEY_WIDTHS = {
 
 SUPPORTED_WORD_CHARS = set("'-")
 SUGGESTION_LIMIT = 5
+SUGGESTION_MAX_LIMIT = 8
 SUGGESTION_DICTIONARY_CACHE_SIZE = 2
 
 ORIENTATION_PORTRAIT = "portrait"

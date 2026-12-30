@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Viboard — customizable virtual keyboard for Linux desktops</title>
-  <meta name="description" content="Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, GNOME Wayland integration through a bundled Shell extension, and partial X11 support. Modifier keys, gestures, word suggestions and XKB layouts included.">
+  <title>Viboard — compact, customizable on-screen keyboard for Linux desktops</title>
+  <meta name="description" content="Viboard is a compact, customizable on-screen keyboard for GNU/Linux that fits naturally into your desktop, with full KDE Plasma Wayland integration, GNOME Wayland integration through a bundled Shell extension, and partial X11 support. Modifier keys, gestures, word suggestions and XKB layouts included.">
   <meta name="theme-color" content="#0b1219">
-  <meta property="og:title" content="Viboard — customizable virtual keyboard for Linux desktops">
-  <meta property="og:description" content="A lightweight, customizable on-screen keyboard for GNU/Linux with full KDE Plasma Wayland integration, GNOME Wayland integration through a bundled extension, and partial X11 support.">
+  <meta property="og:title" content="Viboard — compact, customizable on-screen keyboard for Linux desktops">
+  <meta property="og:description" content="A compact, customizable on-screen keyboard for GNU/Linux that fits naturally into your desktop, with full KDE Plasma Wayland integration, GNOME Wayland integration through a bundled extension, and partial X11 support.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://matthew11.github.io/viboard/assets/viboard-main-onboard.png">
   <link rel="icon" href="assets/viboard.svg" type="image/svg+xml">
@@ -23,6 +23,7 @@
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#features">Features</a>
         <a href="#screenshots">Screenshots</a>
+        <a href="#support">Support</a>
         <a href="#install">Install</a>
         <a class="nav-cta" href="https://github.com/matthew11/viboard">GitHub</a>
       </nav>
@@ -33,14 +34,14 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> Virtual keyboard for KDE Plasma, X11 and GNOME sessions</p>
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> On-screen keyboard for KDE Plasma, X11 and GNOME sessions</p>
           <h1>Type anywhere.<br><span class="accent-text">Feel at home</span> on your desktop.</h1>
           <p class="lead">
-            Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux.
-            It brings real modifier keys, desktop-aware docking, word suggestions,
-            gesture typing and system XKB layouts to KDE Plasma Wayland and GNOME
-            Wayland (through a bundled Shell extension), with partial X11 support —
-            without getting in your way.
+            Viboard is a compact, customizable on-screen keyboard for GNU/Linux
+            that fits naturally into your desktop. It brings real modifier keys,
+            desktop-aware docking, word suggestions, gesture typing and system XKB
+            layouts to KDE Plasma Wayland and GNOME Wayland (through a bundled Shell
+            extension), with partial X11 support — without getting in your way.
           </p>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/matthew11/viboard/releases">
@@ -73,8 +74,8 @@
       <div class="container">
         <div class="section-head">
           <p class="kicker">Built for the desktop</p>
-          <h2>Everything a virtual keyboard should be</h2>
-          <p>Not just a grid of letters. Viboard is designed to work like a real part of your Plasma session.</p>
+          <h2>Everything an on-screen keyboard should be</h2>
+          <p>Not just a grid of letters. Viboard is designed to feel like a natural part of your desktop.</p>
         </div>
 
         <div class="features-grid">
@@ -83,7 +84,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>
             </div>
             <h3>Modifier keys that work</h3>
-            <p>Ctrl, Alt, Tab and Super (Meta/Win) are all there for real desktop shortcuts. Configure single-click, double-click and long-press modifier gestures to suit your workflow.</p>
+            <p>Ctrl, Alt, Tab and Super (Meta/Win) are all there for real desktop shortcuts. Configure single-click, double-click and long-press gestures, with distinct visual states for one-key, locked and direct modifiers.</p>
           </article>
 
           <article class="feature-card">
@@ -91,7 +92,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 15h18M7 18h10"/></svg>
             </div>
             <h3>Docked panel mode</h3>
-            <p>Dock the keyboard to the top or bottom edge of the screen and reserve workspace just like a system panel. Resize it with the pointer and keep it exactly where you want it.</p>
+            <p>Dock to the top or bottom edge and resize the panel like a system panel. Plasma uses layer-shell, GNOME adds workarea struts, monitor policies and a resize guide, and X11 uses EWMH struts.</p>
           </article>
 
           <article class="feature-card">
@@ -99,7 +100,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
             </div>
             <h3>Focus-aware visibility</h3>
-            <p>On KDE Plasma and GNOME Wayland (with the bundled extension), show automatically when a text field gets focus and hide again when focus leaves. On Plasma Wayland, Viboard can also appear above the active session's lock screen.</p>
+            <p>Show the keyboard when a text field gets focus and hide it when focus leaves. Works with KWin on Plasma and the bundled GNOME Shell extension — including the Overview and app grid. Plasma Wayland also gets a lock-screen overlay.</p>
           </article>
 
           <article class="feature-card">
@@ -107,7 +108,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/><path d="M4 17c2.5-1.5 5-1.5 8 0s5.5 1.5 8 0"/></svg>
             </div>
             <h3>Suggestions &amp; gesture typing</h3>
-            <p>Get word completions from your installed Hunspell dictionaries, per language, with instant switching. Swipe across letter keys to decode whole words with experimental gesture typing.</p>
+            <p>Hunspell dictionaries load per language, with custom dictionary support, affix forms and optional pre-generation. Swipe words with Shape Match or Contour Match and see a theme-aware trail while you type.</p>
           </article>
 
           <article class="feature-card">
@@ -115,7 +116,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2"/></svg>
             </div>
             <h3>Layouts from your system</h3>
-            <p>Viboard imports the active system XKB layout and can generate mini, compact, full and full + numpad variants, with ISO 105 and ANSI 104 arrangements. English compact is bundled as a fallback.</p>
+            <p>Viboard imports the active KDE, GNOME or X11 XKB layout and can generate mini, compact, full and full + numpad variants in ANSI 104 or ISO 105. Long-press alternatives keep accents and hidden keys within reach.</p>
           </article>
 
           <article class="feature-card">
@@ -123,9 +124,36 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.5 0 2.5-1 2.5-2.2 0-.7-.3-1.2-.7-1.7-.4-.4-.7-.9-.7-1.6 0-1.1.9-2 2-2h2.2A4.7 4.7 0 0 0 22 8.8C21.5 5.5 17.2 3 12 3Z"/><circle cx="7.5" cy="10.5" r=".8"/><circle cx="10.5" cy="7.5" r=".8"/><circle cx="15" cy="8" r=".8"/></svg>
             </div>
             <h3>Make it yours</h3>
-            <p>Themes, opacity, keyboard font, per-mode appearance, custom header buttons, key alternatives, configurable key repeat and an optional tray icon — all saved between sessions.</p>
+            <p>Built-in colour and glass themes, custom themes, per-profile opacity, keyboard font and header layouts. Edit the header bar, preview profiles live and copy appearance or header settings between profiles.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 20h8M12 17v3"/></svg>
+            </div>
+            <h3>Desktop support built in</h3>
+            <p>KWin window rules, the GNOME Shell extension and X11 EWMH docking are handled for you. <strong>Settings → System → Desktop support</strong> can install, repair or export the right integration for your session.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+            </div>
+            <h3>Typing comfort</h3>
+            <p>Tune key repeat and hold priority, pick long-press alternatives, and add custom header keys with their own alternatives. Hide the header or tray icon when you want a cleaner workspace.</p>
           </article>
         </div>
+
+        <ul class="feature-tags" aria-label="More features">
+          <li>Configurable key repeat</li>
+          <li>Long-press alternatives</li>
+          <li>Custom header keys</li>
+          <li>Per-profile live preview</li>
+          <li>Theme editor &amp; selector</li>
+          <li>XKB generation</li>
+          <li>Tray icon &amp; <code>--toggle</code></li>
+          <li>Sandbox-aware support export</li>
+        </ul>
       </div>
     </section>
 
@@ -141,7 +169,21 @@
           <figure class="media-card media-wide">
             <img src="assets/viboard-themes.gif" width="760" height="340" alt="Viboard switching between its built-in keyboard themes" loading="lazy">
             <figcaption>
-              <strong>Built-in themes.</strong> Onboard Droid, Black, Slate, Blue, Lavender, White and more — with adjustable opacity and keyboard font.
+              <strong>Built-in themes.</strong> Onboard Droid, Black, Slate, Blue, Lavender, White and more — switch themes from the header selector or Settings → Appearance.
+            </figcaption>
+          </figure>
+
+          <figure class="media-card media-wide">
+            <img src="assets/viboard-glass.png" width="1280" height="760" alt="Viboard with the Glass Slate theme showing the desktop blurred behind the keyboard" loading="lazy">
+            <figcaption>
+              <strong>Glass themes.</strong> Translucent backgrounds with compositor backdrop blur on KDE Plasma, adjustable through per-theme component opacities.
+            </figcaption>
+          </figure>
+
+          <figure class="media-card">
+            <img src="assets/viboard-gesture-typing.gif" width="960" height="430" alt="Viboard decoding a swipe gesture and showing ranked word suggestions" loading="lazy">
+            <figcaption>
+              <strong>Gesture typing.</strong> Swipe across letter keys and pick from ranked word suggestions; gesture typing is experimental.
             </figcaption>
           </figure>
 
@@ -158,27 +200,69 @@
               <strong>Lock-screen ready.</strong> A borderless keyboard above Plasma's lock screen in the active session.
             </figcaption>
           </figure>
+
+          <figure class="media-card">
+            <img src="assets/viboard-alternatives.png" width="1016" height="476" alt="Viboard showing the long-press character alternatives popup over the keyboard" loading="lazy">
+            <figcaption>
+              <strong>Long-press alternatives.</strong> Hold a key to pick accented characters and other layout-specific alternatives without switching layouts.
+            </figcaption>
+          </figure>
+
+          <figure class="media-card media-wide">
+            <img src="assets/viboard-generated-layouts.png" width="1792" height="872" alt="The generated mini, compact, full and full plus numpad Hungarian layouts" loading="lazy">
+            <figcaption>
+              <strong>Generated layouts.</strong> Mini, compact, full and full + numpad layouts generated from the system XKB layout in ANSI 104 or ISO 105 geometry.
+            </figcaption>
+          </figure>
+
+          <figure class="media-card">
+            <img src="assets/viboard-settings-appearance.png" width="816" height="862" alt="Viboard Appearance settings with theme, opacity, Alt Gr, shifted values and font controls" loading="lazy">
+            <figcaption>
+              <strong>Per-profile appearance.</strong> Themes, opacity, Alt Gr/shifted hints and keyboard font — with live profile preview and copying between profiles.
+            </figcaption>
+          </figure>
+
+          <figure class="media-card">
+            <img src="assets/viboard-settings-prediction.png" width="876" height="883" alt="Viboard Prediction settings with Hunspell dictionary and inflected-form controls" loading="lazy">
+            <figcaption>
+              <strong>Prediction settings.</strong> Per-language Hunspell dictionaries, custom dictionary files, affix generation options and pre-generation.
+            </figcaption>
+          </figure>
         </div>
       </div>
     </section>
 
-    <section class="section section-tight">
+    <section id="support" class="section section-tight">
       <div class="container">
         <div class="status-panel">
           <div class="status-item">
             <span class="status-pill status-full">Full support</span>
             <h3>KDE Plasma Wayland</h3>
-            <p>Core keyboard, layout detection, docked panel, lock-screen overlay, focus-driven show/hide, KWin window rules and the <code>zwp_input_panel_v1</code> overlay.</p>
+            <ul class="status-list">
+              <li>Core keyboard, themes, XKB detection/configuration, suggestions and gesture typing</li>
+              <li>Layer-shell docked panel with monitor policies, drag resizing and KWin window rules</li>
+              <li>Focus-driven automatic show/hide, lock-screen overlay and <code>zwp_input_panel_v1</code> applet sync</li>
+            </ul>
           </div>
           <div class="status-item">
             <span class="status-pill status-core">Supported with extension</span>
             <h3>GNOME Wayland</h3>
-            <p>Focus-driven show/hide, window-list cleanup, saved floating geometry, docked panel with workarea struts and resize guide, Overview/app-grid input, a Quick Settings indicator and built-in OSK visibility sync via the bundled <strong>Viboard GNOME Shell Integration</strong> extension. Lock-screen overlay and built-in OSK replacement are deferred; docked mode uses standard GNOME workarea semantics.</p>
+            <ul class="status-list">
+              <li>Core keyboard, GSettings layout detection and XKB configuration</li>
+              <li>Bundled <strong>Viboard GNOME Shell Integration</strong> extension for focus-driven visibility, window-list cleanup, saved geometry and Overview/app-grid input</li>
+              <li>Docked panel with workarea struts, monitor policies and resize guide; optional Quick Settings indicator and built-in OSK visibility sync</li>
+              <li>Lock-screen overlay and explicit built-in OSK replacement are not implemented; docked mode follows GNOME workarea semantics</li>
+            </ul>
           </div>
           <div class="status-item">
             <span class="status-pill status-partial">Partial</span>
             <h3>KDE Plasma X11 / GNOME X11 / Generic sessions</h3>
-            <p>Core keyboard, automatic layout detection, XKB configuration and EWMH docking work on X11, with window-manager-dependent workarea hints. GNOME X11 keeps EWMH docking; focus reporting, lock-screen overlay and desktop-specific window rules are not available on generic X11. Generic Wayland sessions get the core keyboard and optional tray icon, with desktop-specific detection and docking unavailable.</p>
+            <ul class="status-list">
+              <li>KDE Plasma X11: core keyboard, layout detection, KWin rules, KDE focus integration and EWMH docking</li>
+              <li>GNOME X11: EWMH docking fallback; the extension can add focus/window integration and Shell-side docking</li>
+              <li>Generic X11: core keyboard, XKB detection/configuration and EWMH docking, with window-manager-dependent workarea hints</li>
+              <li>Generic Wayland: core keyboard and optional tray icon; desktop-specific detection, focus sync and docking are unavailable</li>
+            </ul>
           </div>
         </div>
       </div>
@@ -196,7 +280,10 @@
           </p>
           <p>
             After installing, open <strong>System Settings → Virtual Keyboard</strong>
-            on KDE Plasma and select <strong>Viboard</strong>.
+            on KDE Plasma and select <strong>Viboard</strong>. On GNOME, the bundled
+            <strong>Viboard GNOME Shell Integration</strong> extension can be installed
+            from <strong>Settings → System → Desktop support</strong>; log out and back
+            in once so GNOME Shell loads it.
           </p>
           <div class="actions actions-compact">
             <a class="btn btn-primary" href="https://github.com/matthew11/viboard/releases">Release downloads</a>
@@ -209,7 +296,7 @@
             <span>Install the package</span>
             <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </div>
-          <pre><code><span class="prompt">$</span> sudo apt install ./viboard_0.2.0-1_all.deb</code></pre>
+          <pre><code><span class="prompt">$</span> sudo apt install ./viboard_0.3.0-1_all.deb</code></pre>
           <div class="code-divider"></div>
           <p class="code-note">Prefer to build it yourself? Build the package locally in a disposable Docker or Podman container:</p>
           <pre><code><span class="prompt">$</span> bash scripts/build-deb-container.sh</code></pre>

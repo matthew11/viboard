@@ -51,6 +51,7 @@ class VirtualKeyboard(Gtk.Window):
     BASE_SUGGESTION_MARGIN = 3
     BASE_SUGGESTION_MARGIN_BOTTOM = 1
     MIN_SUGGESTION_FONT_SIZE = 10
+    MIN_SUGGESTION_FONT_SCALE = 0.5
     # The suggestion strip is kept slightly shorter than a key row.
     SUGGESTION_KEY_HEIGHT_GAP = 4
     MAX_LAYOUT_SCALE = 2.0

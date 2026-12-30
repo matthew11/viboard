@@ -99,7 +99,7 @@ remove_dir() {
 }
 
 # Remove all installed Python modules from the dedicated package directory,
-# including modules added after this script was written.
+# including top-level modules and every installed subpackage/data directory.
 if [[ -d "$VIBOARD_PYTHON_DIR" ]]; then
   for path in "$VIBOARD_PYTHON_DIR"/*.py; do
     if [[ -e "$path" || -L "$path" ]]; then
@@ -107,17 +107,25 @@ if [[ -d "$VIBOARD_PYTHON_DIR" ]]; then
       echo "removed: $path"
     fi
   done
-  remove_dir "$VIBOARD_PYTHON_DIR/__pycache__"
+  for subdir in \
+    __pycache__ \
+    data \
+    dictionary \
+    gesture_algorithms \
+    languages \
+    platform \
+    renderers \
+    styles \
+    ui
+  do
+    remove_dir "$VIBOARD_PYTHON_DIR/$subdir"
+  done
 fi
-
-# Remove the packaged language layouts (system data directory only).
-remove_dir "$VIBOARD_PYTHON_DIR/languages"
 
 # Remove the bundled GNOME Shell extension sources.
 remove_dir "$VIBOARD_DATA_DIR/gnome-extension"
 
 # Prune empty directories we touched; ignore non-empty dirs.
-rmdir "$VIBOARD_PYTHON_DIR/layouts" 2>/dev/null || true
 rmdir "$VIBOARD_PYTHON_DIR" 2>/dev/null || true
 rmdir "$VIBOARD_DATA_DIR/udev" 2>/dev/null || true
 rmdir "$SCRIPTS_DIR" 2>/dev/null || true

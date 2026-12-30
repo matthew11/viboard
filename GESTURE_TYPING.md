@@ -20,11 +20,11 @@ The implementation lives in:
   — the newer corner-weighted, subsequence-aware contour matcher
 - [viboard/keyboard_input.py](./viboard/keyboard_input.py) — press/motion/release
   handling, gesture start threshold and pending trace capture
-- [viboard/suggestion_bar.py](./viboard/suggestion_bar.py) — suggestion strip,
+- [viboard/ui/suggestion_bar.py](./viboard/ui/suggestion_bar.py) — suggestion strip,
   dictionary ownership and alternative selection
-- [viboard/dictionaries.py](./viboard/dictionaries.py) — Hunspell dictionary
+- [viboard/dictionary/dictionaries.py](./viboard/dictionary/dictionaries.py) — Hunspell dictionary
   loading and word lists
-- [viboard/window.py](./viboard/window.py) — gesture start distance constants
+- [viboard/ui/window.py](./viboard/ui/window.py) — gesture start distance constants
 
 ## High-Level Idea
 
@@ -137,7 +137,8 @@ swipes while the dictionary is still loading, decoding is skipped rather than
 blocking the UI.
 
 Each language has dictionary settings under **Settings → Prediction**:
-automatic system Hunspell discovery or a custom `.dic`/`.aff` file, and an
+automatic system Hunspell discovery or a custom `.dic` file (a matching sibling
+`.aff` file is used automatically when present), and an
 inflected-form generation mode: **Never** (base words only), **On demand**
 (default) or **Pre-generate** (expand in the background with a configurable
 pre-generation limit, default 500 000 words, entered in thousands in the UI
@@ -199,7 +200,7 @@ initial touch rather than only the part after the threshold was crossed.
 
 The drag becomes a swipe once it moves farther than the threshold computed
 from `GESTURE_START_MIN_DISTANCE` and `GESTURE_START_DISTANCE_FACTOR` in
-[viboard/window.py](./viboard/window.py), using the controller's reference key
+[viboard/ui/window.py](./viboard/ui/window.py), using the controller's reference key
 size. The pending samples are handed to
 `GestureTypingController.begin_gesture_with_samples()`.
 
@@ -428,7 +429,7 @@ Contour Match constants live at the top of
 
 The controller-level gesture start threshold comes from
 `GESTURE_START_MIN_DISTANCE` and `GESTURE_START_DISTANCE_FACTOR` in
-[viboard/window.py](./viboard/window.py).
+[viboard/ui/window.py](./viboard/ui/window.py).
 
 ## Adding A New Algorithm
 

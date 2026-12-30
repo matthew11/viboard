@@ -2,9 +2,9 @@
 
 _pkgname=viboard
 pkgname="${_pkgname}-git"
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
-pkgdesc='Virtual keyboard for GNU/Linux with KDE Plasma Wayland, GNOME Wayland and X11 support'
+pkgdesc='Compact, customizable on-screen keyboard with KDE Plasma, GNOME and X11 support'
 arch=('any')
 url='https://github.com/matthew11/viboard'
 license=('GPL3')

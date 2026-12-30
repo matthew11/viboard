@@ -27,8 +27,8 @@ Depends: ${misc:Depends},
  xkb-data,
  python3-uinput
 Recommends: hunspell-en-us, libxkbcommon-x11-0, gir1.2-ayatanaappindicator3-0.1 | gir1.2-appindicator3-0.1
-Description: virtual keyboard for GNU/Linux with KDE Plasma and GNOME support
- Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux.
+Description: compact, customizable on-screen keyboard with KDE Plasma and GNOME support
+ Viboard is a compact, customizable on-screen keyboard for GNU/Linux.
  It provides full KDE Plasma Wayland integration, GNOME Wayland integration
  through a bundled GNOME Shell extension, and partial support for KDE Plasma
  X11, GNOME X11 and generic X11 sessions.

@@ -371,6 +371,7 @@ def test_undo_button_removes_committed_gesture_and_leading_space(keyboard):
     commit_gesture(keyboard, controller, ["alma", "almafa"])
     assert [event[0] for event in backend.events] == ["A", "L", "M", "A"]
     assert undo_button.get_visible() is True
+    assert undo_button.get_sensitive() is True
     backend.events.clear()
 
     keyboard.suggestions_ui.on_suggestion_undo_clicked(undo_button)

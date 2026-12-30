@@ -60,8 +60,9 @@ and [layouts.md](layouts.md).
 - **GNOME lock screen:** Viboard has no GNOME lock-screen overlay and stays out
   of `unlock-dialog` session mode; use GNOME's built-in lock-screen keyboard.
 - **GNOME Wayland display:** Viboard starts through XWayland (`GDK_BACKEND=x11`, unless already set) for reliable floating placement, saved-position restore and extension window hints. Key injection uses `uinput` independently; native Wayland window placement/window-management integration is not implemented or tested, forcing `GDK_BACKEND=wayland` is unsupported, and the current default requires XWayland.
-- **GNOME X11:** uses the EWMH docked-panel fallback and has no lock-screen
-  overlay; the extension can still provide focus/window-list cleanup.
+- **GNOME X11:** uses the EWMH docked-panel fallback when the extension is not
+  active and has no lock-screen overlay; when enabled, the extension can also
+  provide focus/window-list cleanup and Shell-side docking.
 
 On X11, translucent windows require a running compositing manager such as
 `picom` or `xcompmgr`. Docked-panel workspace reservation uses EWMH struts and

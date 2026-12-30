@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Any
 
-from .constants import SUGGESTION_LIMIT
+from .constants import SUGGESTION_MAX_LIMIT
 from .gesture_algorithms import (
     DEFAULT_GESTURE_ALGORITHM_ID,
     normalize_algorithm_id,
@@ -541,7 +541,7 @@ class GestureTypingController:
             layout=layout,
             lexicon=lexicon,
             start_char=start_char,
-            limit=SUGGESTION_LIMIT,
+            limit=SUGGESTION_MAX_LIMIT,
         )
         try:
             result = algorithm.decode(request)

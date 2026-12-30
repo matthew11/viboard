@@ -56,6 +56,10 @@ class TextContext(ABC):
     def handle_backspace(self) -> None:
         """Handle one Backspace in the active context."""
 
+    def undo_character_count(self) -> int:
+        """Return how many Backspaces undo the current typed group."""
+        return len(self.word_before_cursor)
+
 
 class TrackedTextContext(TextContext):
     """Text context reconstructed from keys typed on the virtual keyboard.
@@ -110,3 +114,8 @@ class TrackedTextContext(TextContext):
         self._separator_buffer = ""
         if self._word:
             self._word = self._word[:-1]
+
+    def undo_character_count(self) -> int:
+        if self._word:
+            return len(self._word)
+        return len(self._restore_word) + len(self._separator_buffer)

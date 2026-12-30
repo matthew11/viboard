@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from ..constants import COMMAND_MODIFIER_KEYS, SUGGESTION_LIMIT
+from ..constants import (
+    COMMAND_MODIFIER_KEYS,
+    SUGGESTION_LIMIT,
+    SUGGESTION_MAX_LIMIT,
+)
 from ..context import ControllerBase, SuggestionHost
 from ..dictionary.dictionaries import DICTIONARY_GENERATION_PRE_GENERATE
-from ..gtk import GLib, Gtk
+from ..gtk import GLib, Gtk, Pango
 from ..text_context import (
     TextContext,
     TrackedTextContext,
@@ -19,6 +24,100 @@ from .widgets import ShrinkableLabel, SuggestionHeightSpacer
 # Give the spinner one frame before the loader thread starts competing for the
 # GIL. Without this delay the dictionary can finish before the first paint.
 DICTIONARY_LOAD_START_DELAY_MS = 100
+
+
+def _suggestion_row_width(
+    text_widths,
+    count,
+    button_chrome,
+    min_button_width,
+    spacing,
+):
+    width = 0
+    for index in range(count):
+        text_width = max(0, int(text_widths[index]))
+        width += max(min_button_width, text_width + button_chrome)
+    return width + max(0, count - 1) * spacing
+
+
+def fit_suggestion_layout(
+    text_widths,
+    available_width,
+    preferred_font_size,
+    min_font_size,
+    button_chrome,
+    spacing,
+    normal_count=SUGGESTION_LIMIT,
+    min_button_width=None,
+    measure_text_widths=None,
+):
+    """Choose a ranked prefix of suggestions and one uniform font size.
+
+    The engine's ranking is never changed: only trailing suggestions are
+    dropped. Up to ``normal_count`` boxes the text shrinks down to
+    ``min_font_size`` before a box is removed. Boxes beyond ``normal_count``
+    are shown only when they fit at the preferred font size without any
+    shrinking. If even a single suggestion does not fit at the minimum size
+    it is still shown and the label falls back to start ellipsis.
+
+    ``measure_text_widths`` can supply exact Pango measurements for a given
+    font size; without it widths are scaled linearly from ``text_widths``.
+    """
+    if not text_widths or available_width <= 0:
+        return 0, preferred_font_size
+
+    preferred = max(1, int(preferred_font_size))
+    minimum = min(preferred, max(1, int(min_font_size)))
+    chrome = max(0, int(button_chrome))
+    gap = max(0, int(spacing))
+    floor_width = (
+        chrome
+        if min_button_width is None
+        else max(chrome, int(min_button_width))
+    )
+    upper_count = len(text_widths)
+    normal = min(upper_count, max(1, int(normal_count)))
+    widths_cache = {}
+
+    def row_width(count, font_size):
+        if font_size not in widths_cache:
+            if measure_text_widths is None:
+                widths_cache[font_size] = [
+                    max(0, int(width)) * font_size // preferred
+                    for width in text_widths
+                ]
+            else:
+                widths_cache[font_size] = [
+                    max(0, int(width))
+                    for width in measure_text_widths(font_size)
+                ]
+        return _suggestion_row_width(
+            widths_cache[font_size],
+            count,
+            chrome,
+            floor_width,
+            gap,
+        )
+
+    for count in range(upper_count, normal, -1):
+        if row_width(count, preferred) <= available_width:
+            return count, preferred
+
+    for count in range(normal, 0, -1):
+        if row_width(count, minimum) > available_width:
+            continue
+        if row_width(count, preferred) <= available_width:
+            return count, preferred
+        low, high = minimum, preferred
+        while low < high:
+            middle = (low + high + 1) // 2
+            if row_width(count, middle) <= available_width:
+                low = middle
+            else:
+                high = middle - 1
+        return count, low
+
+    return 1, minimum
 
 
 class SuggestionBarController(ControllerBase[SuggestionHost]):
@@ -42,6 +141,12 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         self._last_suggestion_scale = None
         self._suggestion_refresh_pending = False
         self._suggestion_scale_update_pending = False
+        self._suggestion_layout_update_pending = False
+        self._suggestion_texts = []
+        self._visible_suggestion_count = 0
+        self._last_suggestion_layout = None
+        self._last_suggestion_width = None
+        self._suggestion_completion_undo = None
         self._dictionary_loading = False
         self._suggestions_unavailable = False
         self._dictionary_listener_engine = None
@@ -72,24 +177,30 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             self.suggestion_spinner, True, True, 0
         )
         self.suggestion_spinner.hide()
-        for _ in range(SUGGESTION_LIMIT):
+        for _ in range(SUGGESTION_MAX_LIMIT):
             button = Gtk.Button()
             button.set_name("suggestion-button")
-            button.add(self.host.make_shrinkable(ShrinkableLabel(label=" ")))
+            label = ShrinkableLabel(label=" ")
+            self.host.make_shrinkable(label)
+            button.add(label)
             button.set_sensitive(False)
             button.connect("clicked", self.on_suggestion_clicked)
             self.host.make_shrinkable(button)
+            # The typed prefix is common to prediction candidates, so keep the
+            # distinguishing end of a word if ellipsis is unavoidable.
+            label.set_ellipsize(Pango.EllipsizeMode.START)
             list_box.pack_start(button, True, True, 0)
             self.suggestion_buttons.append(button)
+        list_box.connect("size-allocate", self.on_suggestion_list_size_allocate)
 
         undo_button = Gtk.Button(label="↶")
         undo_button.set_name("suggestion-button")
-        undo_button.get_style_context().add_class("has-suggestion")
         undo_button.set_no_show_all(True)
-        undo_button.set_tooltip_text("Undo swipe")
+        undo_button.get_style_context().add_class("has-suggestion")
+        undo_button.set_tooltip_text("Undo")
         accessible = undo_button.get_accessible()
         if accessible is not None:
-            accessible.set_name("Undo swipe")
+            accessible.set_name("Undo")
         undo_button.connect("clicked", self.on_suggestion_undo_clicked)
         undo_button.set_halign(Gtk.Align.END)
         undo_button.set_valign(Gtk.Align.FILL)
@@ -97,27 +208,73 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         undo_button.hide()
         self.suggestion_undo_button = undo_button
 
+    def _has_undoable_action(self) -> bool:
+        controller = self.host.input.gesture_controller
+        if controller is not None and controller.has_committed_text():
+            return True
+        if self._suggestion_completion_undo is not None:
+            return True
+        return int(self.text_context.undo_character_count()) > 0
+
     def sync_suggestion_undo_button(self) -> None:
         button = self.suggestion_undo_button
         if button is None:
             return
-        controller = self.host.input.gesture_controller
-        visible = bool(
-            controller is not None
-            and controller.has_committed_text()
-        )
-        if visible:
+        show = bool(self._suggestion_texts) or self._has_undoable_action()
+        was_visible = button.get_visible()
+        if show:
             button.show()
             button.set_sensitive(True)
+            button.set_opacity(1.0)
+            button.get_style_context().add_class("has-suggestion")
         else:
             button.hide()
+        if was_visible != show:
+            self.schedule_suggestion_layout_update()
 
     def on_suggestion_undo_clicked(self, widget: Any) -> None:
         controller = self.host.input.gesture_controller
-        if controller is None:
+        if controller is not None and controller.has_committed_text():
+            if controller.undo_committed_gesture():
+                self.sync_suggestion_undo_button()
             return
-        if controller.undo_committed_gesture():
+        if self._undo_suggestion_completion():
             self.sync_suggestion_undo_button()
+            return
+        if self._undo_typed_text():
+            self.sync_suggestion_undo_button()
+
+    def _undo_typed_text(self) -> bool:
+        count = int(self.text_context.undo_character_count())
+        if count <= 0:
+            return False
+        empty_modifiers = {
+            modifier: False for modifier in self.host.input.modifiers
+        }
+        for _ in range(count):
+            self.host.input.backend.emit_key(
+                "Backspace", empty_modifiers
+            )
+        self.text_context.reset()
+        self.update_suggestions()
+        return True
+
+    def _undo_suggestion_completion(self) -> bool:
+        undo = self._suggestion_completion_undo
+        if undo is None:
+            return False
+        prefix, inserted = undo
+        self._suggestion_completion_undo = None
+        empty_modifiers = {
+            modifier: False for modifier in self.host.input.modifiers
+        }
+        for _ in inserted:
+            self.host.input.backend.emit_key(
+                "Backspace", empty_modifiers
+            )
+        self.current_word = prefix
+        self.update_suggestions()
+        return True
 
     def set_suggestion_button_label(self, button, text):
         child = button.get_child()
@@ -146,6 +303,7 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         self.update_suggestion_bar_scale()
         self.schedule_suggestion_bar_scale_update()
         self._apply_suggestion_display_state()
+        self.sync_suggestion_undo_button()
 
     def set_text_prediction_enabled(self, enabled: bool) -> None:
         if self.host.lockscreen_mode:
@@ -556,11 +714,150 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             else:
                 self.suggestion_spinner.stop()
                 self.suggestion_spinner.hide()
-        for button in self.suggestion_buttons:
-            if loading:
-                button.hide()
-            else:
+        visible_count = 0 if loading else self._visible_suggestion_count
+        for index, button in enumerate(self.suggestion_buttons):
+            if index < visible_count:
                 button.show()
+            else:
+                button.hide()
+
+    def _apply_suggestion_text_scale(self, scale):
+        for button in self.suggestion_buttons:
+            child = button.get_child()
+            if isinstance(child, ShrinkableLabel):
+                child.set_text_scale(scale)
+
+    def _suggestion_button_metrics(self):
+        """Return ``(text_chrome, minimum_button_width)`` from button CSS."""
+        if not self.suggestion_buttons:
+            return 0, 0
+        context = self.suggestion_buttons[0].get_style_context()
+        state = context.get_state()
+        padding = context.get_padding(state)
+        border = context.get_border(state)
+        margin = context.get_margin(state)
+        chrome = max(
+            0,
+            padding.left
+            + padding.right
+            + border.left
+            + border.right
+            + margin.left
+            + margin.right,
+        )
+        try:
+            css_min_width = max(0, int(context.get_property("min-width", state)))
+        except (AttributeError, TypeError, ValueError):
+            css_min_width = 0
+        return chrome, chrome + css_min_width
+
+    def _measure_suggestion_text_widths(self, texts, font_size=None):
+        if not self.suggestion_buttons:
+            return []
+        child = self.suggestion_buttons[0].get_child()
+        if not isinstance(child, ShrinkableLabel):
+            return []
+        if font_size is None:
+            font_size = self.suggestion_font_size
+        # Reserve a pixel per label for Pango rounding and CSS scaling so a
+        # fitted label is never left a hair narrower than its natural width.
+        return [
+            child.measure_text_width(text, font_size) + 1
+            for text in texts
+        ]
+
+    def _suggestion_available_width(self):
+        list_box = self.suggestion_list_box
+        if list_box is None:
+            return 0
+        width = int(list_box.get_allocated_width())
+        if width <= 1:
+            return 0
+        spacing = max(0, int(list_box.get_spacing()))
+        spacer_width = 0
+        spacer = self.suggestion_height_spacer
+        if spacer is not None:
+            try:
+                spacer_width = max(
+                    0, int(spacer.get_preferred_width()[1])
+                )
+            except (AttributeError, TypeError, ValueError):
+                spacer_width = 0
+        # The always-visible height spacer adds one spacing gap before the
+        # first suggestion button.
+        return max(0, width - spacing - spacer_width)
+
+    def _apply_suggestion_layout(self):
+        if self._disposed:
+            return False
+        if self._dictionary_loading or not self._suggestion_bar_allowed():
+            self._apply_suggestion_display_state()
+            return False
+        texts = list(self._suggestion_texts)
+        preferred_font_size = self.suggestion_font_size
+        if not texts:
+            visible_count = 0
+            font_size = preferred_font_size
+        else:
+            widths = self._measure_suggestion_text_widths(texts)
+            spacing = 0
+            if self.suggestion_list_box is not None:
+                spacing = max(0, int(self.suggestion_list_box.get_spacing()))
+            button_chrome, min_button_width = (
+                self._suggestion_button_metrics()
+            )
+            min_font_size = max(
+                self.host.MIN_SUGGESTION_FONT_SIZE,
+                math.ceil(
+                    preferred_font_size
+                    * self.host.MIN_SUGGESTION_FONT_SCALE
+                ),
+            )
+            visible_count, font_size = fit_suggestion_layout(
+                widths,
+                self._suggestion_available_width(),
+                preferred_font_size,
+                min_font_size,
+                button_chrome,
+                spacing,
+                normal_count=SUGGESTION_LIMIT,
+                min_button_width=min_button_width,
+                measure_text_widths=lambda size: (
+                    self._measure_suggestion_text_widths(texts, size)
+                ),
+            )
+        state = (visible_count, font_size, tuple(texts))
+        if state != self._last_suggestion_layout:
+            self._last_suggestion_layout = state
+            self._visible_suggestion_count = visible_count
+            scale = font_size / max(1, preferred_font_size)
+            self._apply_suggestion_text_scale(scale)
+        self._apply_suggestion_display_state()
+        return False
+
+    def on_suggestion_list_size_allocate(self, widget, allocation):
+        width = int(allocation.width)
+        if width == self._last_suggestion_width:
+            return
+        self._last_suggestion_width = width
+        self.schedule_suggestion_layout_update()
+
+    def schedule_suggestion_layout_update(self):
+        if (
+            self._disposed
+            or self._suggestion_layout_update_pending
+            or self.suggestion_list_box is None
+        ):
+            return False
+        self._suggestion_layout_update_pending = True
+        GLib.idle_add(self._apply_scheduled_suggestion_layout_update)
+        return True
+
+    def _apply_scheduled_suggestion_layout_update(self):
+        self._suggestion_layout_update_pending = False
+        if not self._disposed:
+            self._apply_suggestion_layout()
+        return False
 
     def dispose(self):
         self._disposed = True
@@ -761,6 +1058,8 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
 
         if style_changed and not self.host.grid_ui._key_font_update_pending:
             self.host.theme.apply_css()
+        self._last_suggestion_layout = None
+        self.schedule_suggestion_layout_update()
         return False
 
     def schedule_suggestion_bar_scale_update(self):
@@ -812,7 +1111,6 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         self.update_suggestions()
 
     def update_suggestions(self):
-        self.sync_suggestion_undo_button()
         if not self.text_prediction_enabled:
             suggestions = []
         elif self.suggestion_override is not None:
@@ -827,24 +1125,31 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
         else:
             suggestions = self.suggestion_engine.get_suggestions(
                 self.current_word,
-                SUGGESTION_LIMIT,
+                SUGGESTION_MAX_LIMIT,
             )
+        suggestions = list(suggestions)[:SUGGESTION_MAX_LIMIT]
+        display_texts = []
+        for suggestion in suggestions:
+            if self.suggestion_override is None:
+                suggestion = self.apply_suggestion_case(suggestion)
+            display_texts.append(suggestion)
+        self._suggestion_texts = display_texts
+        self.sync_suggestion_undo_button()
 
         for index, button in enumerate(self.suggestion_buttons):
             style_context = button.get_style_context()
-            if index < len(suggestions):
-                label = suggestions[index]
-                if self.suggestion_override is None:
-                    label = self.apply_suggestion_case(label)
-                self.set_suggestion_button_label(button, label)
+            if index < len(display_texts):
+                self.set_suggestion_button_label(
+                    button, display_texts[index]
+                )
                 button.set_sensitive(True)
                 style_context.add_class("has-suggestion")
             else:
                 self.set_suggestion_button_label(button, " ")
                 button.set_sensitive(False)
                 style_context.remove_class("has-suggestion")
-            button.show()
 
+        self._apply_suggestion_layout()
         self._apply_suggestion_display_state()
 
     def apply_suggestion_case(self, suggestion):
@@ -870,24 +1175,35 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             and self.suggestion_override is not None
             and self.host.input.gesture_controller.has_committed_text()
         ):
+            self._suggestion_completion_undo = None
             self.host.input.gesture_controller.replace_committed_word(suggestion)
             return
 
-        if not self.current_word:
+        prefix = self.current_word
+        if not prefix:
             return
 
-        completion = suggestion[len(self.current_word):]
+        completion = suggestion[len(prefix):]
         if not completion:
             return
 
         self.host.input.consume_modifiers()
 
+        inserted = []
         for char in completion:
             key_event, modifiers = self.host.input.character_to_key_event(char)
             if key_event is None:
                 continue
             self.host.input.backend.emit_key(key_event, modifiers)
+            inserted.append(char)
 
+        if inserted:
+            self._suggestion_completion_undo = (
+                prefix,
+                "".join(inserted),
+            )
+        else:
+            self._suggestion_completion_undo = None
         self.current_word = suggestion
         self.update_suggestions()
 
@@ -897,7 +1213,13 @@ class SuggestionBarController(ControllerBase[SuggestionHost]):
             gesture_controller is not None
             and gesture_controller.has_committed_text()
         )
+        had_completion_undo = self._suggestion_completion_undo is not None
+        self._suggestion_completion_undo = None
         if self.suggestion_override is None and not has_gesture_commit:
+            if had_completion_undo:
+                self.sync_suggestion_undo_button()
+                if update:
+                    self.update_suggestions()
             return
 
         self.suggestion_override = None

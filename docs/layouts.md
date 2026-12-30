@@ -846,7 +846,7 @@ If your own language package already contains the matching `metadata.json`
 metadata file. If you want the layout to be the default for an orientation,
 update the metadata defaults (or override them in Settings).
 
-4. Restart Viboard. The new layout appears in the layout selectors for that
+3. Restart Viboard. The new layout appears in the layout selectors for that
    language and can be chosen as the portrait/landscape default. Reselecting
    the language alone does not rescan the layout directories.
 
@@ -923,9 +923,9 @@ If the desktop cannot detect a layout or XKB generation fails:
   layout when the detected `xkb_variant` is empty; other variants are
   generated normally.
 - Otherwise Viboard generates the **compact** layout for the source by
-  default. The Full, Full + Numpad and Mini styles are available on demand
-  from Settings. Generated files use the selected **Arrangement** setting
-  (`iso105` by default, or `ansi104`; see below).
+  default. The Full, Full + Numpad, Compact and Mini styles can all be
+  generated from Settings. Generated files use the selected **Arrangement**
+  setting (`iso105` by default, or `ansi104`; see below).
 
   | Style | Template | Contents |
   |---|---|---|
@@ -1217,14 +1217,15 @@ Useful files when modifying the layout system:
 | File | Responsibility |
 |---|---|
 | `viboard/layouts.py` | Discovery, schema validation, metadata reading, flattening key attributes. |
-| `viboard/layout_controller.py` | Language/layout selection, orientation defaults, Alt Gr maps, character lookup, alternative groups, row visibility/takeover. |
+| `viboard/layout_controller.py` | Language/layout selection, orientation defaults, Alt Gr maps, character lookup, row visibility/takeover. |
+| `viboard/key_alternatives.py` | Collection of explicit and generated long-press alternatives for the active layout. |
 | `viboard/keyboard_grid.py` | Grid geometry, widths/heights/shapes, labels, Shift/Alt Gr display, gap spacers, row gaps. |
 | `viboard/keymaps.py` | Built-in friendly key ID → symbolic evdev map. |
 | `viboard/key_templates.py` | Language-independent full/full-numpad/compact/mini geometry used by generated layouts. |
-| `viboard/xkb_layouts.py` | XKB import, layout generation, generated file/metadata writing, template use. |
-| `viboard/desktop.py` | Composite desktop facade delegating layout/panel/XKB work to display-server backends. |
-| `viboard/display_server.py` | X11/Wayland display-server abstraction and X11 XKB fallback. |
-| `viboard/x11_layout.py` | X11 XKB layout/config queries via libxkbcommon-x11 and `_XKB_RULES_NAMES`. |
+| `viboard/platform/xkb_layouts.py` | XKB import, layout generation, generated file/metadata writing, template use. |
+| `viboard/platform/desktop.py` | Composite desktop facade delegating layout/panel/XKB work to display-server backends. |
+| `viboard/platform/display_server.py` | X11/Wayland display-server abstraction and X11 XKB fallback. |
+| `viboard/platform/x11_layout.py` | X11 XKB layout/config queries via libxkbcommon-x11 and `_XKB_RULES_NAMES`. |
 | `viboard/language_detection.py` | KDE/GNOME/X11 system layout detection and XKB language resolution. |
 | `viboard/settings_io.py` | Language/layout preferences, hidden row state, settings persistence. |
-| `viboard/dictionaries.py` | Hunspell dictionary selection for suggestions and gesture typing. |
+| `viboard/dictionary/dictionaries.py` | Hunspell dictionary selection for suggestions and gesture typing. |

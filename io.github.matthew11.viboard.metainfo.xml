@@ -6,7 +6,7 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Viboard</name>
-  <summary>A customizable virtual keyboard for GNU/Linux</summary>
+  <summary>A compact, customizable on-screen keyboard for GNU/Linux</summary>
 
   <developer id="io.github.matthew11">
     <name>Viboard contributors</name>
@@ -14,7 +14,7 @@
 
   <description>
     <p>
-      Viboard is a lightweight, customizable on-screen keyboard for GNU/Linux,
+      Viboard is a compact, customizable on-screen keyboard for GNU/Linux,
       with full KDE Plasma Wayland integration, GNOME Wayland integration through
       a bundled GNOME Shell extension, and partial KDE Plasma X11, GNOME X11 and
       generic X11 support.
@@ -77,6 +77,11 @@
   </screenshots>
 
   <releases>
+    <release version="0.3.0" date="2026-12-30">
+      <description>
+        <p>Keyboard profiles, glass theme, improved predictions and swipe, quality improvements</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-25">
       <description>
         <p>Gnome support</p>

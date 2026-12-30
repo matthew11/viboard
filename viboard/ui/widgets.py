@@ -193,6 +193,33 @@ class ShrinkableLabel(Gtk.Label):
         self._fit_key = key
         self._fit_font = target_font.copy()
 
+    def set_text_scale(self, scale):
+        """Apply a relative font scale without overriding the widget font.
+
+        Suggestion labels get their base size from theme CSS, so shrinking
+        them with Pango attributes keeps the CSS font family and weight while
+        allowing a uniform strip-wide scale.
+        """
+        scale = max(0.01, float(scale))
+        attrs = Pango.AttrList.new()
+        if abs(scale - 1.0) > 1e-6:
+            attrs.insert(Pango.attr_scale_new(scale))
+        self.set_attributes(attrs)
+
+    def measure_text_width(self, text, font_size):
+        """Measure ``text`` width in pixels at an explicit font size."""
+        context = self.get_pango_context()
+        current_font = context.get_font_description()
+        if current_font is None:
+            return 0
+        font = current_font.copy()
+        font.set_absolute_size(max(1, int(font_size)) * Pango.SCALE)
+        layout = Pango.Layout.new(context)
+        layout.set_font_description(font)
+        layout.set_text(text or " ", -1)
+        _ink, logical = layout.get_pixel_extents()
+        return max(0, int(logical.width))
+
     def measure_text_size(self):
         font = self._fit_font
         if font is None:
