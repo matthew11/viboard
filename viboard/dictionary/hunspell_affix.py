@@ -231,6 +231,7 @@ class HunspellAffix:
         self._suffix_rule_index: dict[Flag, tuple[Any, ...]] = {}
         self._max_strip_cache: dict[tuple[Flag, int], int] = {}
         self._max_future_strip_cache: dict[tuple[Flags, int], int] = {}
+        self._wire_conditions: list[_Condition] = []
         self._parse()
 
     @classmethod

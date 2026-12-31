@@ -828,10 +828,10 @@ class HunspellDictionary(DictionaryEngine):
                 return
             first, chunk = data
             stems = staging.stems
-            target = staging.gesture_lists.setdefault(first, [])
+            gesture_target = staging.gesture_lists.setdefault(first, [])
             for route, stem_id in chunk:
                 pair = stems[stem_id]
-                target.append((route, pair[0], pair[1]))
+                gesture_target.append((route, pair[0], pair[1]))
             return
         if kind == "gesture_anchor_entries":
             staging = self._loader_staging
@@ -839,10 +839,10 @@ class HunspellDictionary(DictionaryEngine):
                 return
             first, chunk = data
             stems = staging.stems
-            target = staging.anchor_lists.setdefault(first, [])
+            anchor_target = staging.anchor_lists.setdefault(first, [])
             for route, stem_id in chunk:
                 pair = stems[stem_id]
-                target.append((route, pair[0], pair[1]))
+                anchor_target.append((route, pair[0], pair[1]))
             return
         if kind == "prefix_gesture_entries":
             staging = self._loader_staging

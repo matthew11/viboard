@@ -15,12 +15,16 @@ def is_word_character(char: str) -> bool:
 
 
 def is_word_text(text: str | None) -> bool:
-    return bool(text) and all(is_word_character(char) for char in text)
+    if not text:
+        return False
+    return all(is_word_character(char) for char in text)
 
 
 def is_soft_separator_text(text: str | None) -> bool:
     """Return whether text is printable non-word punctuation or digits."""
-    return bool(text) and all(
+    if not text:
+        return False
+    return all(
         char.isprintable()
         and not char.isspace()
         and not is_word_character(char)
