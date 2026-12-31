@@ -16,8 +16,8 @@ import marshal
 import os
 import re
 import select
-import struct
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -34,7 +34,6 @@ from .hunspell_affix import (
     DEFAULT_MAX_DEPTH,
     DEFAULT_MAX_FORMS_PER_STEM,
     DEFAULT_MAX_WORD_LENGTH,
-    AffixLimitExceeded,
     HunspellAffix,
     UnsupportedAffixError,
 )
@@ -1590,7 +1589,7 @@ class HunspellDictionary(DictionaryEngine):
         try:
             affix = HunspellAffix(affix_path)
             entries: dict[str, tuple[str, tuple[int, ...]]] = {}
-            for entry_index, (word, flags) in enumerate(
+            for _entry_index, (word, flags) in enumerate(
                 affix._iter_dictionary_entries(
                     dictionary_path,
                     self.normalize_word,

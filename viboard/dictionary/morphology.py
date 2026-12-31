@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
+from abc import ABC
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -158,7 +158,7 @@ class PrefixTarget(ExpansionTarget):
 
     def priority(self, form: str) -> tuple[int, ...]:
         matched = 0
-        for left, right in zip(form, self.prefix):
+        for left, right in zip(form, self.prefix, strict=False):
             if left != right:
                 break
             matched += 1

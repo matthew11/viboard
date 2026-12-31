@@ -750,9 +750,8 @@ def test_menu_button_stays_square_after_reinsert(make_keyboard):
     button = header_ui.menu_button
 
     def visible_size():
-        margin = button.get_style_context().get_property(
-            "margin", Gtk.StateFlags.NORMAL
-        )
+        style = button.get_style_context()
+        margin = style.get_margin(style.get_state())
         return (
             button.get_allocated_width() - margin.left - margin.right,
             button.get_allocated_height() - margin.top - margin.bottom,

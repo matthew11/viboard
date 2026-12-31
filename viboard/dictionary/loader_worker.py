@@ -8,13 +8,17 @@ transfer; all IPC travels through the anonymous pipe.
 from __future__ import annotations
 
 import json
+import logging
 import marshal
 import struct
 import sys
 from collections.abc import Iterable, Iterator
 from typing import Any, TypeVar
 
+from ..logging_setup import best_effort
+
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 _WORDS_CHUNK = 2048
 _STEMS_CHUNK = 1024
@@ -244,15 +248,13 @@ def main() -> int:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         run(payload)
     except Exception as exc:  # pragma: no cover - defensive
-        try:
+        with best_effort("write loader error frame", logger=logger):
             out = sys.stdout.buffer
             _write_frame(
                 out,
                 "error",
                 f"{type(exc).__name__}: {exc}",
             )
-        except Exception:
-            pass
         return 1
     return 0
 

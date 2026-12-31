@@ -52,6 +52,7 @@ install_data(
     'viboard/panel_mode.py',
     'viboard/settings.py',
     'viboard/settings_io.py',
+    'viboard/text_context.py',
   ),
   install_dir: viboard_python_dir,
 )

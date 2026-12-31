@@ -49,6 +49,9 @@ jobs:
             dbus \
             gir1.2-ayatanaappindicator3-0.1 \
             gir1.2-gtk-3.0 \
+            gnome-shell-common \
+            gsettings-desktop-schemas \
+            librsvg2-common \
             libgtk-layer-shell0 \
             libxkbcommon-x11-0 \
             python3-gi \

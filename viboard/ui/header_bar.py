@@ -940,9 +940,8 @@ class HeaderController(ControllerBase[HeaderHost]):
             self.header.queue_resize()
 
     def _square_menu_button_width(self, button, height):
-        margin = button.get_style_context().get_property(
-            "margin", Gtk.StateFlags.NORMAL
-        )
+        style = button.get_style_context()
+        margin = style.get_margin(style.get_state())
         visible_height = max(0, height - margin.top - margin.bottom)
         return visible_height + margin.left + margin.right
 

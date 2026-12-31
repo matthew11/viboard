@@ -7,7 +7,7 @@ from .app_lifecycle import ApplicationLifecycle
 from .constants import APP_DISPLAY_NAME, APP_ID
 from .dictionary.dictionaries import DictionaryService
 from .gtk import Gio, GLib, Gtk
-from .logging_setup import configure_logging
+from .logging_setup import best_effort, configure_logging
 from .platform.desktop import DesktopCallbacks, create_desktop_backend
 from .ui.window import VirtualKeyboard
 
@@ -125,17 +125,12 @@ class ViboardApplication(Gio.Application):
             )
         )
         if self.desktop.name == "gnome":
-            try:
+            with best_effort("start GNOME control server", logger=logger):
                 from .platform.gnome_control import GnomeControlServer
 
-                self._control_server = GnomeControlServer(self)
-                self._control_server.start()
-            except Exception:
-                logger.debug(
-                    "Recovered from error in ViboardApplication.do_startup",
-                    exc_info=True,
-                )
-                self._control_server = None
+                control_server = GnomeControlServer(self)
+                control_server.start()
+                self._control_server = control_server
         lifecycle.arm_startup_active_guard()
         if not self.desktop.supports_layout_signals():
             # No reliable change signal was available: fall back to a periodic
@@ -168,12 +163,10 @@ class ViboardApplication(Gio.Application):
         control_server = self._control_server
         self._control_server = None
         if control_server is not None:
-            try:
+            with best_effort(
+                "GNOME control server shutdown", logger=logger
+            ):
                 control_server.shutdown()
-            except Exception:
-                logger.debug(
-                    "GNOME control server shutdown failed", exc_info=True
-                )
 
     def rebuild_normal_window(
         self,

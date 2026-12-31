@@ -129,7 +129,7 @@ def test_affix_expander_supports_aliases_continuation_and_prefixes(
     affix = HunspellAffix(tmp_path / "xx.aff")
     dictionary = HunspellDictionary("xx", search_dirs=(tmp_path,))
 
-    forms = expand_affix(affix, 
+    forms = expand_affix(affix,
         "alma",
         affix.aliases[2],
         dictionary.normalize_word,
@@ -141,7 +141,7 @@ def test_affix_expander_supports_aliases_continuation_and_prefixes(
     assert "legalma" in forms
     assert "legalmak" in forms
 
-    prefix_forms = expand_affix(affix, 
+    prefix_forms = expand_affix(affix,
         "szer",
         affix.aliases[4],
         dictionary.normalize_word,
@@ -157,7 +157,7 @@ def test_affix_form_options_limit_prefix_suffix_and_chain_use(tmp_path):
     flags = affix.aliases[2]
 
     def expand(options):
-        return expand_affix(affix, 
+        return expand_affix(affix,
             "almafa",
             flags,
             dictionary.normalize_word,
@@ -313,7 +313,7 @@ PFX K 0 szem .
 
     # The intermediate ``almax`` ends in x, but its continuation suffix adds
     # n, so pruning only leaf rules must still keep the chain.
-    chained = expand_affix(affix, 
+    chained = expand_affix(affix,
         "alma",
         affix.aliases[1],
         dictionary.normalize_word,
@@ -322,7 +322,7 @@ PFX K 0 szem .
     )
     assert "almaxn" in chained
 
-    leaf_forms = expand_affix(affix, 
+    leaf_forms = expand_affix(affix,
         "alma",
         affix.aliases[3],
         dictionary.normalize_word,
@@ -332,7 +332,7 @@ PFX K 0 szem .
     assert "alman" in leaf_forms
     assert "almaq" not in leaf_forms
 
-    prefixed = expand_affix(affix, 
+    prefixed = expand_affix(affix,
         "szer",
         affix.aliases[2],
         dictionary.normalize_word,
@@ -342,7 +342,7 @@ PFX K 0 szem .
     assert "szemlegszer" in prefixed
     assert "legszer" not in prefixed
 
-    cross = expand_affix(affix, 
+    cross = expand_affix(affix,
         "alma",
         affix.aliases[2],
         dictionary.normalize_word,
@@ -356,7 +356,7 @@ PFX K 0 szem .
         },
     )
     assert "legalma" in cross
-    cross_from_x = expand_affix(affix, 
+    cross_from_x = expand_affix(affix,
         "alma",
         affix.aliases[4],
         dictionary.normalize_word,
@@ -409,7 +409,7 @@ SFX A 0 aa .
     dictionary = HunspellDictionary("xx", search_dirs=(tmp_path,))
 
     with pytest.raises(AffixLimitExceeded):
-        expand_affix(affix, 
+        expand_affix(affix,
             "x",
             (ord("A"),),
             dictionary.normalize_word,
@@ -434,23 +434,23 @@ PFX P 0 pre .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a", (ord("A"),), normalize, max_word_length=3
     ) == {"a", "abc"}
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("A"),),
         normalize,
         max_word_length=3,
         word_filter=lambda word: word != "abc",
     ) == {"a"}
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("P"),),
         normalize,
         form_options={"prefixes": True, "suffixes": False},
     ) == {"a", "pra", "prea"}
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("P"),),
         normalize,
@@ -472,7 +472,7 @@ SFX A 0 s .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("A"),),
         normalize,
@@ -497,10 +497,10 @@ PFX P 0 q .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a", (ord("A"),), normalize, max_steps=1
     ) == {"a", "ab"}
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("P"),),
         normalize,
@@ -526,14 +526,14 @@ PFX P 0 q .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("A"),),
         normalize,
         max_forms=1,
         raise_on_limit=False,
     ) == {"a", "ab"}
-    assert expand_affix(affix, 
+    assert expand_affix(affix,
         "a",
         (ord("P"),),
         normalize,
@@ -584,7 +584,7 @@ SFX S 0 s .
     affix = HunspellAffix(tmp_path / "xx.aff")
     normalize = HunspellDictionary("xx").normalize_word
 
-    forms = expand_affix(affix, 
+    forms = expand_affix(affix,
         "x", (ord("A"), ord("B"), ord("S")), normalize
     )
 
@@ -692,7 +692,7 @@ SFX B onk x .
 def test_targeted_expansion_skips_irrelevant_chain_rules(tmp_path):
     write_dictionary(tmp_path, "xx", ["kern/PA"])
     noisy_rules = "".join(
-        f"SFX B 0 bx .\n" for _ in range(1600)
+        "SFX B 0 bx .\n" for _ in range(1600)
     )
     write_affix(
         tmp_path,
